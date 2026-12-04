@@ -3,12 +3,16 @@ import { useDatabaseStore, SidebarItem, SidebarItemType } from '../store/databas
 import { Layout, Eye, Code, FileCode, ChevronDown, ChevronRight, Search, Pin, PinOff, Settings } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
+import { RoutineDefinitionDialog, type RoutineDefinitionTarget } from './RoutineDefinitionDialog';
 
 type TreeObject = SidebarItem & { label?: string };
+const pinKey = (item: SidebarItem) => item.routine
+  ? JSON.stringify([item.routine.database, item.name, item.routine.arguments])
+  : item.name;
 
 interface TreeItemProps {
   item: TreeObject;
-  onClick: (item: SidebarItem) => void;
+  onClick: (item: TreeObject, trigger: HTMLButtonElement) => void;
   onPin: (itemName: string) => void;
   isPinned: boolean;
   isActive: boolean;
@@ -18,25 +22,33 @@ interface TreeItemProps {
 
 const TreeItem = ({ item, onClick, onPin, isPinned, isActive, textStyle, rowStyle }: TreeItemProps) => {
   const Icon = item.item_type === 'Table' ? Layout : item.item_type === 'View' ? Eye : item.item_type === 'Function' ? Code : FileCode;
+  const label = item.label ?? item.name;
+  const canOpen = item.item_type === 'Table' || item.item_type === 'View' || Boolean(item.routine);
 
   return (
     <div 
-      className={`group flex items-center gap-2 px-6 py-1 cursor-pointer text-[11px] transition-colors ${
+      className={`group flex items-center gap-2 px-6 py-1 text-[11px] transition-colors ${
         isActive 
           ? 'bg-accent/20 text-accent font-medium' 
           : 'text-text-secondary hover:bg-surface hover:text-text-primary'
       }`}
       style={rowStyle}
-      onClick={() => onClick(item)}
     >
-      <Icon size={12} className={`shrink-0 ${isActive ? 'text-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`} />
-      <span className="truncate flex-1" title={item.label ?? item.name} style={textStyle}>{item.label ?? item.name}</span>
+      <button
+        type="button"
+        disabled={!canOpen}
+        onClick={event => onClick(item, event.currentTarget)}
+        title={label}
+        aria-haspopup={item.routine ? 'dialog' : undefined}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-visible:outline focus-visible:outline-accent"
+      >
+        <Icon size={12} className={`shrink-0 ${isActive ? 'text-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`} />
+        <span className="truncate" style={textStyle}>{label}</span>
+      </button>
       <button 
-        onClick={(e) => {
-          e.stopPropagation();
-          onPin(item.name);
-        }}
-        className={`opacity-0 group-hover:opacity-100 p-0.5 hover:text-accent transition-all ${isPinned ? 'opacity-100 text-accent' : ''}`}
+        type="button"
+        onClick={() => onPin(pinKey(item))}
+        className={`opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-0.5 hover:text-accent transition-all ${isPinned ? 'opacity-100 text-accent' : ''}`}
         title={isPinned ? "Unpin from top" : "Pin to top"}
       >
         {isPinned ? <PinOff size={10} /> : <Pin size={10} />}
@@ -50,7 +62,7 @@ interface TreeSectionProps {
   items: TreeObject[];
   isOpen: boolean;
   onToggle: () => void;
-  onItemClick: (item: SidebarItem) => void;
+  onItemClick: (item: TreeObject, trigger: HTMLButtonElement) => void;
   onPin: (itemName: string) => void;
   pinnedItems: string[];
   activeItemName: string | null;
@@ -78,6 +90,7 @@ const TreeSection = ({
     <div className="mb-2">
       <button 
         onClick={onToggle}
+        aria-expanded={isOpen}
         className="w-full flex items-center gap-1.5 px-3 py-1 text-[10px] font-bold text-text-muted hover:text-text-primary uppercase tracking-wider group"
         style={headerStyle}
       >
@@ -89,12 +102,12 @@ const TreeSection = ({
         <div className="mt-0.5">
           {items.map(item => (
             <TreeItem 
-              key={`${item.name}-${item.item_type}`}
+              key={JSON.stringify([item.name, item.item_type, item.routine?.oid])}
               item={item} 
               onClick={onItemClick} 
               onPin={onPin}
-              isPinned={pinnedItems.includes(item.name)}
-              isActive={activeItemName === item.name}
+              isPinned={pinnedItems.includes(pinKey(item))}
+              isActive={!item.routine && activeItemName === item.name}
               textStyle={itemTextStyle}
               rowStyle={itemRowStyle}
             />
@@ -109,6 +122,7 @@ export const SidebarTree = () => {
   const { 
     selectedConnectionId, 
     sidebarItems, 
+    sidebarErrors,
     savedConnections,
     sidebarSettings, 
     toggleSidebarSetting,
@@ -142,6 +156,7 @@ export const SidebarTree = () => {
   });
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [routineTarget, setRoutineTarget] = useState<RoutineDefinitionTarget | null>(null);
   const openAiPreferences = useDatabaseStore(state => state.openAiPreferences);
   const sidebarAppearance = appearanceSettings.sidebars;
   const sectionHeaderStyle = useMemo<CSSProperties>(() => ({
@@ -162,14 +177,6 @@ export const SidebarTree = () => {
     fontFamily: sidebarAppearance.fontFamily,
     fontSize: `${sidebarAppearance.fontSize}px`,
   }), [sidebarAppearance.fontFamily, sidebarAppearance.fontSize]);
-  // Database switching fix walkthrough:
-  // - **`databaseStore.ts`**:
-  //   - Added state for `openConnectionIds` (connections in the rail) and `selectedConnectionId`.
-  //   - **Connection-Aware Context**: Implemented `activeDatabases` and `activeTables` mappings. This ensures that switching connections correctly restores the active database and table for that specific connection context.
-  //   - Updated `setActiveConnection` and `selectConnection` to synchronize the backend database state automatically upon switching.
-  //   - Added `sidebarItems` storage per connection.
-  // This comment block describes changes made to `databaseStore.ts` to support database switching.
-
   const currentSettings = selectedConnectionId ? sidebarSettings[selectedConnectionId] : null;
 
   const currentItems = useMemo(() => {
@@ -179,7 +186,8 @@ export const SidebarTree = () => {
     if (databaseType === 'DuckDb' || databaseType === 'Postgres') {
       items = items.map(item => {
         const name = sidebarTableName(item.name, item.schema, databaseType);
-        return { ...item, name, label: tableDisplayName(name, databaseType) };
+        const label = tableDisplayName(name, databaseType);
+        return { ...item, name, label: item.routine ? `${label}(${item.routine.arguments})` : label };
       });
     }
     
@@ -209,7 +217,7 @@ export const SidebarTree = () => {
     const pinnedNames = pinnedItems[selectedConnectionId || ''] || [];
     
     currentItems.forEach(item => {
-      if (pinnedNames.includes(item.name)) {
+      if (pinnedNames.includes(pinKey(item))) {
         grouped.Pinned.push(item);
       }
       grouped[item.item_type as SidebarItemType].push(item);
@@ -218,7 +226,7 @@ export const SidebarTree = () => {
     return grouped;
   }, [currentItems, pinnedItems, selectedConnectionId]);
 
-  const handleItemClick = (item: SidebarItem) => {
+  const handleItemClick = (item: TreeObject, trigger: HTMLButtonElement) => {
     if (!selectedConnectionId) return;
     
     if (item.item_type === 'Table' || item.item_type === 'View') {
@@ -229,6 +237,16 @@ export const SidebarTree = () => {
         connectionId: selectedConnectionId,
         database: activeDatabase || undefined,
         viewMode: 'data'
+      });
+    } else if (item.routine && item.schema) {
+      setRoutineTarget({
+        connectionId: selectedConnectionId,
+        expectedDatabase: item.routine.database,
+        schema: item.schema,
+        oid: item.routine.oid,
+        label: item.label ?? item.name,
+        kind: item.item_type,
+        trigger,
       });
     }
   };
@@ -245,14 +263,19 @@ export const SidebarTree = () => {
     );
   }
 
+  const loadError = sidebarErrors[selectedConnectionId];
+  const isInitialLoad = !sidebarItems[selectedConnectionId] && !loadError;
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-background relative">
+      {routineTarget && <RoutineDefinitionDialog target={routineTarget} onClose={() => setRoutineTarget(null)} />}
       <div className="p-2">
         <div className="relative">
           <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-text-muted" />
           <input
             type="text"
-            placeholder="Search tables, views..."
+            placeholder="Search database objects..."
+            aria-label="Search database objects"
             value={sidebarSearchTerm}
             onChange={(e) => setSidebarSearchTerm(e.target.value)}
             autoComplete="off"
@@ -266,6 +289,25 @@ export const SidebarTree = () => {
       </div>
 
       <div className="flex-1 overflow-y-auto overflow-x-hidden py-2 custom-scrollbar">
+        {loadError ? (
+          <div className="px-3 py-2 text-xs">
+            <div role="alert">
+              <div className="font-medium text-text-primary">Could not load database objects</div>
+              <p className="mt-1 break-words text-text-secondary">{loadError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void fetchSidebarItems(selectedConnectionId)}
+              className="mt-2 rounded border border-border-strong px-2 py-1 text-accent hover:bg-surface"
+            >
+              Retry
+            </button>
+          </div>
+        ) : currentItems.length === 0 && (
+          <p role="status" className="px-3 py-2 text-xs text-text-secondary">
+            {isInitialLoad ? 'Loading database objects...' : sidebarSearchTerm ? 'No matching objects.' : 'No database objects to show.'}
+          </p>
+        )}
         <TreeSection 
           title="Pinned" 
           items={sections.Pinned} 
@@ -300,7 +342,7 @@ export const SidebarTree = () => {
           title="Views" 
           items={sections.View} 
           isOpen={openSections.View}
-          onToggle={() => toggleSection('Views')}
+          onToggle={() => toggleSection('View')}
           onItemClick={handleItemClick}
           onPin={(name) => togglePinnedItem(selectedConnectionId, name)}
           pinnedItems={pinnedItems[selectedConnectionId] || []}
@@ -314,7 +356,7 @@ export const SidebarTree = () => {
           title="Functions" 
           items={sections.Function} 
           isOpen={openSections.Function}
-          onToggle={() => toggleSection('Functions')}
+          onToggle={() => toggleSection('Function')}
           onItemClick={handleItemClick}
           onPin={(name) => togglePinnedItem(selectedConnectionId, name)}
           pinnedItems={pinnedItems[selectedConnectionId] || []}
@@ -328,7 +370,7 @@ export const SidebarTree = () => {
           title="Procedures" 
           items={sections.Procedure} 
           isOpen={openSections.Procedure}
-          onToggle={() => toggleSection('Procedures')}
+          onToggle={() => toggleSection('Procedure')}
           onItemClick={handleItemClick}
           onPin={(name) => togglePinnedItem(selectedConnectionId, name)}
           pinnedItems={pinnedItems[selectedConnectionId] || []}

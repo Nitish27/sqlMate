@@ -763,6 +763,25 @@ async fn get_sidebar_items(
 }
 
 #[tauri::command]
+async fn get_postgres_routine_definition(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    expected_database: String,
+    schema: String,
+    oid: u32,
+) -> Result<Option<String>, String> {
+    QueryEngine::get_postgres_routine_definition(
+        &state.connection_manager,
+        &connection_id,
+        &expected_database,
+        &schema,
+        oid,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_sql_completion_tables(
     state: State<'_, AppState>,
     connection_id: Uuid,
@@ -1432,6 +1451,7 @@ pub fn run() {
             get_comparison_rows,
             get_relationships,
             get_sidebar_items,
+            get_postgres_routine_definition,
             get_sql_completion_tables,
             get_sql_completion_columns,
             commit_row_changes,

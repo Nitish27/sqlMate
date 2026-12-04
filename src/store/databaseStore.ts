@@ -59,6 +59,7 @@ export interface SidebarItem {
   name: string;
   item_type: SidebarItemType;
   schema?: string;
+  routine?: { oid: number; arguments: string; database: string };
 }
 
 export interface SidebarSettings {
@@ -256,6 +257,7 @@ interface DatabaseState {
   activeTables: Record<string, string | null>;    // Connection ID -> Table Name
   savedConnections: SavedConnection[];
   sidebarItems: Record<string, SidebarItem[]>;
+  sidebarErrors: Record<string, string | undefined>;
   sidebarSettings: Record<string, SidebarSettings>;
   pinnedItems: Record<string, string[]>;
   databases: string[];
@@ -446,6 +448,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   activeTables: {},
   savedConnections: loadConnectionsFromStorage(),
   sidebarItems: {},
+  sidebarErrors: {},
   sidebarSettings: {},
   pinnedItems: {},
   databases: [],
@@ -807,11 +810,16 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
           [id]: state.sidebarSettings[id] || { showFunctions: true, showRecent: true, showSystem: false }
         }
       })))
-      .catch(err => { console.error('Failed to fetch sidebar items:', err); })
+      .catch(err => set((state) => ({
+        sidebarErrors: { ...state.sidebarErrors, [id]: String(err) || 'Unknown error' },
+      })))
       .finally(() => {
         if (sidebarRequests.get(id) === request) sidebarRequests.delete(id);
       });
     sidebarRequests.set(id, request);
+    if (get().sidebarErrors[id]) {
+      set((state) => ({ sidebarErrors: { ...state.sidebarErrors, [id]: undefined } }));
+    }
     return request;
   },
 

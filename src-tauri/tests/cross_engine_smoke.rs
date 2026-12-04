@@ -12,7 +12,7 @@ use sqlmate_db_lib::core::row_commit::{
     commit_row_changes, MutationKind, RowMutation, RowMutationBatch,
 };
 use sqlmate_db_lib::core::schema_snapshot::get_schema_snapshot;
-use sqlmate_db_lib::core::{ConnectionConfig, DatabaseType};
+use sqlmate_db_lib::core::{ConnectionConfig, DatabaseType, SidebarItemType};
 use uuid::Uuid;
 
 fn smoke_config(database_type: DatabaseType, port: u16) -> ConnectionConfig {
@@ -462,6 +462,156 @@ async fn run_smoke(database_type: DatabaseType, port: u16) {
 #[ignore = "requires the disposable smoke Compose stack and SQLMATE_SMOKE=1"]
 async fn postgres_release_smoke() {
     run_smoke(DatabaseType::Postgres, 15433).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable smoke Compose stack and SQLMATE_SMOKE=1"]
+async fn postgres_sidebar_lists_relations_and_routines() {
+    assert_eq!(std::env::var("SQLMATE_SMOKE").as_deref(), Ok("1"));
+    let config = smoke_config(DatabaseType::Postgres, 15433);
+    let id = config.id;
+    let manager = ConnectionManager::new();
+    manager
+        .connect(config, Some("sqlmate-smoke-only".to_string()))
+        .await
+        .unwrap();
+
+    let schema = format!("smoke_sidebar_{}", Uuid::new_v4().simple());
+    let private_schema = format!("{schema}_private");
+    let role = format!("{schema}_reader");
+    let pool = manager.get_postgres_pools().await.get(&id).unwrap().clone();
+    sqlx::raw_sql(&format!(
+        "CREATE SCHEMA {schema};
+         CREATE SCHEMA {private_schema};
+         CREATE ROLE {role} LOGIN PASSWORD 'sidebar-smoke-only';
+         GRANT USAGE ON SCHEMA {schema} TO {role};
+         CREATE TABLE {schema}.products (id integer PRIMARY KEY);
+         CREATE VIEW {schema}.product_ids AS SELECT id FROM {schema}.products;
+         CREATE MATERIALIZED VIEW {schema}.product_cache AS SELECT id FROM {schema}.products;
+         CREATE TABLE {private_schema}.hidden (id integer);
+         CREATE FUNCTION {private_schema}.hidden_fn() RETURNS integer LANGUAGE sql AS 'SELECT 3';
+         CREATE FUNCTION {schema}.sample_id() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+         CREATE FUNCTION {schema}.sample_id(value integer) RETURNS integer LANGUAGE sql AS 'SELECT value + 42';
+         CREATE PROCEDURE {schema}.sample_proc() LANGUAGE sql AS 'SELECT 1';
+         CREATE AGGREGATE {schema}.sample_count(bigint) (SFUNC = int8pl, STYPE = bigint, INITCOND = '0');
+         REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA {schema} FROM PUBLIC;"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut reader = smoke_config(DatabaseType::Postgres, 15433);
+    let reader_id = reader.id;
+    reader.username = Some(role.clone());
+    manager
+        .connect(reader, Some("sidebar-smoke-only".to_string()))
+        .await
+        .unwrap();
+    let items = QueryEngine::get_sidebar_items(&manager, &reader_id)
+        .await
+        .unwrap();
+    for (name, kind) in [
+        ("products", SidebarItemType::Table),
+        ("product_ids", SidebarItemType::View),
+        ("product_cache", SidebarItemType::View),
+        ("sample_id", SidebarItemType::Function),
+        ("sample_proc", SidebarItemType::Procedure),
+    ] {
+        assert!(
+            items.iter().any(|item| {
+                item.schema.as_deref() == Some(schema.as_str())
+                    && item.name == name
+                    && std::mem::discriminant(&item.item_type) == std::mem::discriminant(&kind)
+            }),
+            "missing sidebar item {schema}.{name}"
+        );
+    }
+    assert!(!items.iter().any(|item| {
+        matches!(
+            item.schema.as_deref(),
+            Some("pg_catalog" | "information_schema")
+        ) || item.schema.as_deref() == Some(private_schema.as_str())
+    }));
+
+    let reader_pool = manager
+        .get_postgres_pools()
+        .await
+        .get(&reader_id)
+        .unwrap()
+        .clone();
+    let error = sqlx::query_scalar::<_, i32>(&format!("SELECT id FROM {schema}.products"))
+        .fetch_all(&reader_pool)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().code().as_deref(),
+        Some("42501")
+    );
+
+    let routine = |name: &str, arguments: &str| {
+        items
+            .iter()
+            .find(|item| {
+                item.name == name
+                    && item.schema.as_deref() == Some(schema.as_str())
+                    && item.routine.as_ref().is_some_and(|routine| routine.arguments == arguments)
+            })
+            .unwrap()
+            .routine
+            .as_ref()
+            .unwrap()
+    };
+    for (name, args, ddl, body) in [
+        ("sample_id", "", "CREATE OR REPLACE FUNCTION", "SELECT 1"),
+        ("sample_id", "value integer", "CREATE OR REPLACE FUNCTION", "SELECT value + 42"),
+        ("sample_proc", "", "CREATE OR REPLACE PROCEDURE", "SELECT 1"),
+    ] {
+        let item = routine(name, args);
+        assert_eq!(item.database, "sqlmate_smoke");
+        let definition = QueryEngine::get_postgres_routine_definition(
+            &manager, &reader_id, &item.database, &schema, item.oid,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(definition.starts_with(ddl) && definition.contains(body));
+    }
+    let aggregate = routine("sample_count", "bigint");
+    assert!(QueryEngine::get_postgres_routine_definition(
+        &manager, &reader_id, &aggregate.database, &schema, aggregate.oid,
+    )
+    .await
+    .unwrap()
+    .is_none());
+    let item = routine("sample_id", "");
+    assert!(QueryEngine::get_postgres_routine_definition(
+        &manager, &reader_id, "postgres", &schema, item.oid,
+    )
+    .await
+    .is_err());
+    let private_oid = QueryEngine::get_sidebar_items(&manager, &id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|item| item.name == "hidden_fn" && item.schema.as_deref() == Some(private_schema.as_str()))
+        .unwrap()
+        .routine
+        .unwrap()
+        .oid;
+    assert!(QueryEngine::get_postgres_routine_definition(
+        &manager, &reader_id, &item.database, &private_schema, private_oid,
+    )
+    .await
+    .is_err());
+
+    manager.disconnect(&reader_id).await.unwrap();
+    sqlx::raw_sql(&format!(
+        "DROP SCHEMA {schema}, {private_schema} CASCADE; DROP ROLE {role};"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    manager.disconnect(&id).await.unwrap();
 }
 
 #[tokio::test]

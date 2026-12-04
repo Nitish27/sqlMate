@@ -169,6 +169,15 @@ pub struct SidebarItem {
     pub name: String,
     pub item_type: SidebarItemType,
     pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine: Option<SidebarRoutine>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SidebarRoutine {
+    pub oid: u32,
+    pub arguments: String,
+    pub database: String,
 }
 
 #[derive(Debug, Clone)]
