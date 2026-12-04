@@ -186,6 +186,7 @@ pub fn sidebar(connection: &Connection) -> Result<Vec<SidebarItem>> {
         Ok(SidebarItem {
             name,
             schema: Some(schema),
+            routine: None,
             item_type: if kind == "VIEW" {
                 SidebarItemType::View
             } else {

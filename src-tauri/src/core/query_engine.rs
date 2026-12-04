@@ -1,13 +1,14 @@
 use crate::core::{
     connection_manager::ConnectionManager, duckdb_adapter, postgres_table, query_parameters::ParameterValue,
     read_only_sql::validate_read_only_sql, AiSchemaTable, DatabaseType, FilterConfig,
-    ForeignKeyStructure, QueryPlanResult, QueryResult, SidebarItem, SidebarItemType,
+    ForeignKeyStructure, QueryPlanResult, QueryResult, SidebarItem, SidebarItemType, SidebarRoutine,
     StreamingBatch, StreamingComplete, StreamingMetadata, TableColumnStructure,
     TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure,
 };
 use anyhow::{anyhow, Result};
 use futures::{StreamExt, TryStreamExt};
 use serde_json::Value;
+use sqlx::postgres::types::Oid;
 use sqlx::{Acquire, Column, ConnectOptions, Executor, Row, Statement, TypeInfo, ValueRef};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -3200,58 +3201,66 @@ impl QueryEngine {
         let mut items = Vec::new();
 
         // Check Postgres
-        {
-            let pools = manager.get_postgres_pools().await;
-            if let Some(pool) = pools.get(connection_id) {
-                // Tables and Views
-                let sql = r#"
-                    SELECT table_name, table_type, table_schema
-                    FROM information_schema.tables
-                    WHERE table_schema NOT IN ('information_schema', 'pg_catalog')
-                    ORDER BY table_name;
-                "#;
-                let rows = sqlx::query(sql).fetch_all(pool).await?;
-                for row in rows {
-                    let name: String = row.get(0);
-                    let table_type: String = row.get(1);
-                    let schema: String = row.get(2);
-                    let item_type = if table_type == "VIEW" {
-                        SidebarItemType::View
-                    } else {
-                        SidebarItemType::Table
-                    };
-                    items.push(SidebarItem {
-                        name,
-                        item_type,
-                        schema: Some(schema),
-                    });
-                }
-
-                // Functions and Procedures
-                let sql = r#"
-                    SELECT routine_name, routine_type, routine_schema
-                    FROM information_schema.routines
-                    WHERE routine_schema NOT IN ('information_schema', 'pg_catalog')
-                    ORDER BY routine_name;
-                "#;
-                let rows = sqlx::query(sql).fetch_all(pool).await?;
-                for row in rows {
-                    let name: String = row.get(0);
-                    let routine_type: String = row.get(1);
-                    let schema: String = row.get(2);
-                    let item_type = if routine_type == "PROCEDURE" {
-                        SidebarItemType::Procedure
-                    } else {
-                        SidebarItemType::Function
-                    };
-                    items.push(SidebarItem {
-                        name,
-                        item_type,
-                        schema: Some(schema),
-                    });
-                }
-                return Ok(items);
+        let postgres_pool = manager
+            .get_postgres_pools()
+            .await
+            .get(connection_id)
+            .cloned();
+        if let Some(pool) = postgres_pool {
+            // Discovery uses schema visibility; PostgreSQL still checks permissions when using an object.
+            let rows = sqlx::query(
+                r#"
+                WITH visible_schemas AS (
+                    SELECT oid, nspname::text AS schema_name
+                    FROM pg_catalog.pg_namespace
+                    WHERE nspname <> 'information_schema'
+                      AND pg_catalog.left(nspname::text, 3) <> 'pg_'
+                      AND pg_catalog.has_schema_privilege(oid, 'USAGE')
+                )
+                SELECT c.relname::text AS name, s.schema_name,
+                       CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END AS kind,
+                       NULL::oid AS routine_oid, NULL::text AS routine_arguments,
+                       NULL::text AS routine_database
+                FROM pg_catalog.pg_class c
+                JOIN visible_schemas s ON s.oid = c.relnamespace
+                WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm')
+                UNION ALL
+                SELECT p.proname::text, s.schema_name,
+                       CASE WHEN p.prokind = 'p' THEN 'procedure' ELSE 'function' END,
+                       p.oid, pg_catalog.pg_get_function_identity_arguments(p.oid),
+                       pg_catalog.current_database()::text
+                FROM pg_catalog.pg_proc p
+                JOIN visible_schemas s ON s.oid = p.pronamespace
+                ORDER BY name, schema_name, kind, routine_arguments, routine_oid
+                "#,
+            )
+            .fetch_all(&pool)
+            .await?;
+            for row in rows {
+                let item_type = match row.try_get::<&str, _>("kind")? {
+                    "table" => SidebarItemType::Table,
+                    "view" => SidebarItemType::View,
+                    "function" => SidebarItemType::Function,
+                    "procedure" => SidebarItemType::Procedure,
+                    _ => return Err(anyhow!("Unexpected PostgreSQL sidebar object kind")),
+                };
+                let routine = if let Some(Oid(oid)) = row.try_get("routine_oid")? {
+                    Some(SidebarRoutine {
+                        oid,
+                        arguments: row.try_get("routine_arguments")?,
+                        database: row.try_get("routine_database")?,
+                    })
+                } else {
+                    None
+                };
+                items.push(SidebarItem {
+                    name: row.try_get("name")?,
+                    item_type,
+                    schema: Some(row.try_get("schema_name")?),
+                    routine,
+                });
             }
+            return Ok(items);
         }
 
         // Check MySQL
@@ -3279,6 +3288,7 @@ impl QueryEngine {
                         name,
                         item_type,
                         schema: Some(schema),
+                        routine: None,
                     });
                 }
 
@@ -3303,6 +3313,7 @@ impl QueryEngine {
                         name,
                         item_type,
                         schema: Some(schema),
+                        routine: None,
                     });
                 }
                 return Ok(items);
@@ -3327,6 +3338,7 @@ impl QueryEngine {
                         name,
                         item_type,
                         schema: None,
+                        routine: None,
                     });
                 }
                 return Ok(items);
@@ -3334,6 +3346,43 @@ impl QueryEngine {
         }
 
         Err(anyhow!("Connection not found"))
+    }
+
+    pub async fn get_postgres_routine_definition(
+        manager: &ConnectionManager,
+        connection_id: &Uuid,
+        expected_database: &str,
+        schema: &str,
+        oid: u32,
+    ) -> Result<Option<String>> {
+        let _guard = manager.execution_guard(connection_id).await;
+        let (database, _) = manager.execution_context(connection_id).await?;
+        if database != expected_database {
+            return Err(anyhow!("The active database changed. Refresh the sidebar and try again."));
+        }
+        let pool = manager
+            .get_postgres_pools()
+            .await
+            .get(connection_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("Routine definitions are only available for PostgreSQL"))?;
+
+        sqlx::query_scalar(
+            r#"
+            SELECT CASE WHEN p.prokind <> 'a' THEN pg_catalog.pg_get_functiondef(p.oid) END
+            FROM pg_catalog.pg_proc p
+            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            WHERE p.oid = $1 AND n.nspname = $2
+              AND n.nspname <> 'information_schema'
+              AND pg_catalog.left(n.nspname::text, 3) <> 'pg_'
+              AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+            "#,
+        )
+        .bind(Oid(oid))
+        .bind(schema)
+        .fetch_optional(&pool)
+        .await?
+        .ok_or_else(|| anyhow!("Routine not found or its schema is no longer accessible. Refresh the sidebar."))
     }
 
     pub async fn get_sql_completion_columns(
