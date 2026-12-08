@@ -27,14 +27,13 @@ impl QueryExportFormat {
 fn check_size(content: &str) -> Result<()> {
     ensure!(
         content.len() <= MAX_EXPORT_BYTES,
-        "Export is too large. Select fewer rows or run a smaller query before exporting."
+        "Export is too large. Reduce what you are exporting and try again."
     );
     Ok(())
 }
 
-fn write_export(path: &Path, format: QueryExportFormat, content: &str) -> Result<()> {
+fn write_export(path: &Path, extension: &str, content: &str) -> Result<()> {
     check_size(content)?;
-    let extension = format.extension();
     ensure!(
         path.extension()
             .and_then(|value| value.to_str())
@@ -55,13 +54,42 @@ pub async fn export_query_results(
     format: QueryExportFormat,
     content: String,
 ) -> Result<bool, String> {
-    check_size(&content).map_err(|error| error.to_string())?;
     let extension = format.extension();
+    save_text_export(
+        window,
+        "Export Query Results",
+        &format!("query-results.{extension}"),
+        extension,
+        content,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn export_migration_preview(window: Window, content: String) -> Result<bool, String> {
+    save_text_export(
+        window,
+        "Export Migration Preview",
+        "sqlmate-migration.sql",
+        "sql",
+        content,
+    )
+    .await
+}
+
+async fn save_text_export(
+    window: Window,
+    title: &str,
+    filename: &str,
+    extension: &'static str,
+    content: String,
+) -> Result<bool, String> {
+    check_size(&content).map_err(|error| error.to_string())?;
     let dialog = window
         .dialog()
         .file()
-        .set_title("Export Query Results")
-        .set_file_name(format!("query-results.{extension}"))
+        .set_title(title)
+        .set_file_name(filename)
         .add_filter(extension.to_ascii_uppercase(), &[extension]);
     #[cfg(desktop)]
     let dialog = dialog.set_parent(&window);
@@ -79,10 +107,10 @@ pub async fn export_query_results(
     let path = destination
         .into_path()
         .map_err(|_| "Choose a local export file.")?;
-    tokio::task::spawn_blocking(move || write_export(&path, format, &content))
+    tokio::task::spawn_blocking(move || write_export(&path, extension, &content))
         .await
-        .map_err(|_| "Could not finish saving query results.")?
-        .map_err(|error| format!("Could not save query results: {error}"))?;
+        .map_err(|_| "Could not finish saving the export.")?
+        .map_err(|error| format!("Could not save the export: {error}"))?;
     Ok(true)
 }
 
@@ -97,7 +125,7 @@ mod tests {
         let path = dir.path().join("results.JSON");
         fs::write(&path, "previous export").unwrap();
         let content = "[{\"city\":\"Z\u{00fc}rich\"}]\n";
-        write_export(&path, QueryExportFormat::Json, content).unwrap();
+        write_export(&path, "json", content).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), content);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
@@ -107,7 +135,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("database.db");
         fs::write(&path, "keep me").unwrap();
-        assert!(write_export(&path, QueryExportFormat::Csv, "id\r\n").is_err());
+        assert!(write_export(&path, "sql", "SELECT 1;\n").is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep me");
     }
 
@@ -116,8 +144,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("directory.csv");
         fs::create_dir(&path).unwrap();
-        assert!(write_export(&path, QueryExportFormat::Csv, "id\r\n").is_err());
+        assert!(write_export(&path, "csv", "id\r\n").is_err());
         assert!(path.is_dir());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn writes_migration_preview_to_sql_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("migration.sql");
+        let content = "-- SqlMate PostgreSQL migration preview\n";
+        write_export(&path, "sql", content).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), content);
     }
 }

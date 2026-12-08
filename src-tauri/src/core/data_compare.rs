@@ -366,12 +366,14 @@ mod tests {
         let table = SchemaTable {
             schema: Some("public".into()),
             name: "odd\"name".into(),
+            migration_standalone: None,
             columns: vec![SchemaColumn {
                 name: "key\"id".into(),
                 data_type: "integer".into(),
                 is_nullable: false,
                 default_value: None,
                 is_primary_key: true,
+                migration_type: None,
             }],
         };
         let (sql, keys, _) = comparison_sql(&table, "Postgres", 100, None).unwrap();
@@ -389,12 +391,14 @@ mod tests {
         let mut table = SchemaTable {
             schema: Some("public".into()),
             name: "items".into(),
+            migration_standalone: None,
             columns: vec![SchemaColumn {
                 name: "id".into(),
                 data_type: "bigint".into(),
                 is_nullable: false,
                 default_value: None,
                 is_primary_key: true,
+                migration_type: None,
             }],
         };
         let mut range = PrimaryKeyRange {

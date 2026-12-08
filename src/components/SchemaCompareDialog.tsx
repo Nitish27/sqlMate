@@ -3,11 +3,15 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeftRight, Database, GitCompareArrows, Loader2, Search, X } from 'lucide-react';
 import { useDatabaseStore, type SavedConnection } from '../store/databaseStore';
+import { connectionTargetFingerprint } from '../utils/connectionTarget';
 import { comparableTargets, compareSchemas, type ColumnDiff, type SchemaDiff, type SchemaSnapshot, type TableDiff } from '../utils/schemaCompare';
+import { MigrationPreviewPanel } from './MigrationPreviewPanel';
 
 interface ComparisonResult {
   sourceId: string;
   targetId: string;
+  sourceScope: string;
+  targetScope: string;
   source: SchemaSnapshot;
   target: SchemaSnapshot;
   diff: SchemaDiff;
@@ -50,6 +54,10 @@ function connectionLabel(connection: SavedConnection, database: string | null | 
   return `${connection.name} · ${connection.environment || 'unlabeled'} · ${database || connection.database || 'default database'}`;
 }
 
+function connectionScope(connection: SavedConnection | undefined, database: string | null | undefined) {
+  return connection ? JSON.stringify([connectionTargetFingerprint(connection), database ?? null]) : '';
+}
+
 function statusTextTone(status: TableDiff['status']) {
   if (status === 'source-only') return 'text-amber-300';
   if (status === 'target-only') return 'text-sky-300';
@@ -73,12 +81,16 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
   const [showMatching, setShowMatching] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showMigration, setShowMigration] = useState(false);
   const requestId = useRef(0);
 
   const openConnections = savedConnections.filter(connection => openConnectionIds.includes(connection.id));
   const sourceConnection = openConnections.find(connection => connection.id === sourceId);
   const targets = comparableTargets(sourceConnection, savedConnections, openConnectionIds);
   const targetConnection = targets.find(connection => connection.id === targetId);
+  const resultIsCurrent = result && result.sourceId === sourceId && result.targetId === targetId
+    && connectionScope(sourceConnection, activeDatabases[sourceId]) === result.sourceScope
+    && connectionScope(targetConnection, activeDatabases[targetId]) === result.targetScope;
 
   const clearComparison = () => {
     requestId.current += 1;
@@ -86,6 +98,7 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
     setSelectedKey(null);
     setError(null);
     setLoading(false);
+    setShowMigration(false);
   };
 
   const compare = async () => {
@@ -93,23 +106,31 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
     const currentRequest = ++requestId.current;
     const sourceDatabase = activeDatabases[sourceId];
     const targetDatabase = activeDatabases[targetId];
+    const sourceScope = connectionScope(sourceConnection, sourceDatabase);
+    const targetScope = connectionScope(targetConnection, targetDatabase);
+    const includeMigration = sourceConnection.type === 'Postgres';
     setLoading(true);
     setError(null);
     setResult(null);
+    setShowMigration(false);
     try {
       const [source, target] = await Promise.all([
-        invoke<SchemaSnapshot>('get_schema_snapshot', { connectionId: sourceId }),
-        invoke<SchemaSnapshot>('get_schema_snapshot', { connectionId: targetId }),
+        invoke<SchemaSnapshot>('get_schema_snapshot', { connectionId: sourceId, includeMigration }),
+        invoke<SchemaSnapshot>('get_schema_snapshot', { connectionId: targetId, includeMigration }),
       ]);
       if (currentRequest !== requestId.current) return;
       const state = useDatabaseStore.getState();
+      const currentScope = (id: string) => connectionScope(
+        state.savedConnections.find(connection => connection.id === id), state.activeDatabases[id],
+      );
       if (!state.openConnectionIds.includes(sourceId) || !state.openConnectionIds.includes(targetId)
-        || state.activeDatabases[sourceId] !== sourceDatabase
-        || state.activeDatabases[targetId] !== targetDatabase) {
+        || currentScope(sourceId) !== sourceScope || currentScope(targetId) !== targetScope
+        || (includeMigration && ((sourceDatabase && source.database !== sourceDatabase)
+          || (targetDatabase && target.database !== targetDatabase)))) {
         throw new Error('A connection or selected database changed during comparison. Run it again.');
       }
       const diff = compareSchemas(source, target);
-      setResult({ sourceId, targetId, source, target, diff });
+      setResult({ sourceId, targetId, sourceScope, targetScope, source, target, diff });
       setSelectedKey(diff.tables.find(table => table.status !== 'unchanged')?.key ?? null);
     } catch (cause) {
       if (currentRequest === requestId.current) setError(String(cause));
@@ -184,12 +205,21 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
               <p className="text-sm text-text-secondary">{loading ? 'Reading schema metadata from both connections...' : 'Select two connections and compare their schemas.'}</p>
               <p className="max-w-md text-xs">Only table and column definitions are compared. Changes are never applied from this view.</p>
             </div>
+          ) : !resultIsCurrent ? (
+            <p role="status" className="p-5 text-xs text-text-secondary">A connection or selected database changed. Compare again to review current metadata.</p>
           ) : (
             <>
               <div className="shrink-0 border-b border-border px-5 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <p className="min-w-0 break-all text-text-secondary"><span className="font-semibold text-text-primary">{sourceLabel}</span> / {result.source.database} <span className="mx-2 text-text-muted">→</span> <span className="font-semibold text-text-primary">{targetLabel}</span> / {result.target.database}</p>
-                  <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">Read-only</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">Read-only</span>
+                    {result.source.engine === 'Postgres' && (
+                      <button type="button" aria-pressed={showMigration} onClick={() => setShowMigration(value => !value)} className="rounded-md border border-border-strong px-3 py-1.5 font-semibold text-text-primary hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent/10">
+                        Migration Preview
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
                   <span className="rounded-md border border-amber-400/20 bg-amber-400/5 px-2.5 py-1.5 text-amber-300">{result.diff.summary.sourceOnly} only in source</span>
@@ -198,7 +228,14 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
                   <span className="rounded-md border border-emerald-400/20 bg-emerald-400/5 px-2.5 py-1.5 text-emerald-300">{result.diff.summary.unchanged} with no checked drift</span>
                 </div>
               </div>
-              <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+              {showMigration && sourceConnection && targetConnection ? (
+                <MigrationPreviewPanel
+                  source={result.source}
+                  target={result.target}
+                  sourceLabel={connectionLabel(sourceConnection, result.source.database)}
+                  targetLabel={connectionLabel(targetConnection, result.target.database)}
+                />
+              ) : <div className="flex min-h-0 flex-1 flex-col md:flex-row">
                 <aside className="flex min-h-[180px] w-full shrink-0 flex-col border-b border-border bg-surface md:min-h-0 md:w-[300px] md:border-b-0 md:border-r" aria-label="Compared tables">
                   <div className="space-y-2 border-b border-border p-3">
                     <label className="flex items-center gap-2 rounded-md border border-border-strong bg-background px-2.5 text-text-muted focus-within:border-accent"><Search size={14} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Find a table" aria-label="Find a compared table" className="h-8 w-full bg-transparent text-xs text-text-primary outline-none placeholder:text-text-muted" /></label>
@@ -232,7 +269,7 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
                     </>
                   ) : <div className="flex h-full items-center justify-center text-center text-xs text-text-muted">Choose a table to inspect its columns.</div>}
                 </section>
-              </div>
+              </div>}
             </>
           )}
         </Dialog.Content>

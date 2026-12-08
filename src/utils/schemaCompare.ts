@@ -4,12 +4,14 @@ export interface SchemaColumn {
   is_nullable: boolean;
   default_value: string | null;
   is_primary_key: boolean;
+  migration_type?: string;
 }
 
 export interface SchemaTable {
   schema: string | null;
   name: string;
   columns: SchemaColumn[];
+  migration_standalone?: boolean;
 }
 
 export interface SchemaSnapshot {
