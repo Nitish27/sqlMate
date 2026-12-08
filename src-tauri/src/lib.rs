@@ -18,7 +18,7 @@ use crate::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
 use crate::core::query_engine::QueryEngine;
 use crate::core::query_parameters::{compile_query, DatabaseDialect, QueryParameter};
 use crate::core::relationships::{get_relationships as read_relationships, Relationship};
-use crate::core::schema_snapshot::{get_schema_snapshot as read_schema_snapshot, SchemaSnapshot};
+use crate::core::schema_snapshot::{get_schema_snapshot_with_options, SchemaSnapshot};
 use crate::core::{
     connection_manager::ConnectionManager, telemetry, AiSchemaCacheEntry, AiSchemaTable, AppState,
     ConnectionConfig, DatabaseType, FilterConfig, QueryPlanResult, QueryResult, SidebarItem,
@@ -908,10 +908,16 @@ async fn get_table_structure(
 async fn get_schema_snapshot(
     state: State<'_, AppState>,
     connection_id: Uuid,
+    include_migration: Option<bool>,
 ) -> Result<SchemaSnapshot, String> {
-    read_schema_snapshot(&state.connection_manager, &connection_id)
-        .await
-        .map_err(|error| error.to_string())
+    let _guard = state.connection_manager.execution_guard(&connection_id).await;
+    get_schema_snapshot_with_options(
+        &state.connection_manager,
+        &connection_id,
+        include_migration.unwrap_or(false),
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1465,6 +1471,7 @@ pub fn run() {
             row_drafts::save_saved_queries,
             export_table_data,
             exporter::query_results::export_query_results,
+            exporter::query_results::export_migration_preview,
             list_ai_provider_status,
             save_ai_provider_key,
             delete_ai_provider_key,

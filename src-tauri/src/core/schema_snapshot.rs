@@ -12,6 +12,8 @@ pub struct SchemaColumn {
     pub is_nullable: bool,
     pub default_value: Option<String>,
     pub is_primary_key: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub migration_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -19,6 +21,8 @@ pub struct SchemaTable {
     pub schema: Option<String>,
     pub name: String,
     pub columns: Vec<SchemaColumn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub migration_standalone: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,6 +35,14 @@ pub struct SchemaSnapshot {
 pub async fn get_schema_snapshot(
     manager: &ConnectionManager,
     connection_id: &Uuid,
+) -> Result<SchemaSnapshot> {
+    get_schema_snapshot_with_options(manager, connection_id, false).await
+}
+
+pub async fn get_schema_snapshot_with_options(
+    manager: &ConnectionManager,
+    connection_id: &Uuid,
+    include_migration: bool,
 ) -> Result<SchemaSnapshot> {
     if let Some(pool) = manager
         .get_postgres_pools()
@@ -48,6 +60,32 @@ pub async fn get_schema_snapshot(
                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
                    NOT a.attnotnull AS is_nullable,
                    pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_value,
+                   CASE WHEN $1 THEN c.relkind = 'r' AND c.relpersistence = 'p' AND c.reloftype = 0
+                    AND NOT EXISTS (
+                        SELECT 1 FROM pg_catalog.pg_inherits h
+                        WHERE h.inhparent = c.oid OR h.inhrelid = c.oid
+                    ) END AS migration_standalone,
+                   CASE WHEN $1 THEN CASE
+                     WHEN NOT a.attnotnull AND a.attidentity = '' AND d.oid IS NULL
+                     AND a.atttypmod = -1 AND a.attcollation = t.typcollation
+                     AND t.typnamespace = 'pg_catalog'::pg_catalog.regnamespace
+                     AND NOT EXISTS (
+                         SELECT 1 FROM pg_catalog.pg_constraint k
+                         WHERE k.conrelid = c.oid AND a.attnum = ANY(k.conkey)
+                     )
+                     AND NOT EXISTS (
+                         SELECT 1 FROM pg_catalog.pg_index i
+                         WHERE i.indrelid = c.oid AND (
+                             a.attnum = ANY(i.indkey) OR EXISTS (
+                                 SELECT 1 FROM pg_catalog.pg_depend dep
+                                 WHERE dep.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+                                   AND dep.objid = i.indexrelid
+                                   AND dep.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+                                   AND dep.refobjid = c.oid AND dep.refobjsubid = a.attnum
+                             )
+                         )
+                     )
+                   THEN t.typname::text END END AS migration_type,
                    EXISTS (
                        SELECT 1 FROM pg_catalog.pg_index i
                        WHERE i.indrelid = c.oid AND i.indisprimary
@@ -58,6 +96,7 @@ pub async fn get_schema_snapshot(
             LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
                 AND a.attnum > 0 AND NOT a.attisdropped
             LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+            LEFT JOIN pg_catalog.pg_type t ON $1 AND t.oid = a.atttypid
             WHERE c.relkind IN ('r', 'p')
               AND n.nspname NOT IN ('pg_catalog', 'information_schema')
               AND n.nspname NOT LIKE 'pg_toast%'
@@ -65,6 +104,7 @@ pub async fn get_schema_snapshot(
             ORDER BY n.nspname, c.relname, a.attnum
             "#,
         )
+        .bind(include_migration)
         .fetch_all(&pool)
         .await?;
         let mut tables = BTreeMap::<(String, String), SchemaTable>::new();
@@ -77,6 +117,7 @@ pub async fn get_schema_snapshot(
                     schema: Some(schema),
                     name,
                     columns: Vec::new(),
+                    migration_standalone: row.get("migration_standalone"),
                 });
             if let Some(column_name) = row.get::<Option<String>, _>("column_name") {
                 table.columns.push(SchemaColumn {
@@ -85,6 +126,7 @@ pub async fn get_schema_snapshot(
                     is_nullable: row.get("is_nullable"),
                     default_value: row.get("default_value"),
                     is_primary_key: row.get("is_primary_key"),
+                    migration_type: row.get("migration_type"),
                 });
             }
         }
@@ -120,6 +162,7 @@ pub async fn get_schema_snapshot(
                 schema: None,
                 name,
                 columns: Vec::new(),
+                migration_standalone: None,
             });
             if let Some(column_name) = row.get::<Option<String>, _>("column_name") {
                 table.columns.push(SchemaColumn {
@@ -128,6 +171,7 @@ pub async fn get_schema_snapshot(
                     is_nullable: row.get::<String, _>("is_nullable") == "YES",
                     default_value: row.get("default_value"),
                     is_primary_key: row.get::<String, _>("column_key") == "PRI",
+                    migration_type: None,
                 });
             }
         }
@@ -166,12 +210,14 @@ pub async fn get_schema_snapshot(
                     is_nullable: column.get::<i32, _>("notnull") == 0,
                     default_value: column.get("dflt_value"),
                     is_primary_key: column.get::<i32, _>("pk") > 0,
+                    migration_type: None,
                 })
                 .collect();
             tables.push(SchemaTable {
                 schema: None,
                 name,
                 columns,
+                migration_standalone: None,
             });
         }
         return Ok(SchemaSnapshot {

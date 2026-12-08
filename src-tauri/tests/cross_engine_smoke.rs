@@ -11,7 +11,9 @@ use sqlmate_db_lib::core::relationships::get_relationships;
 use sqlmate_db_lib::core::row_commit::{
     commit_row_changes, MutationKind, RowMutation, RowMutationBatch,
 };
-use sqlmate_db_lib::core::schema_snapshot::get_schema_snapshot;
+use sqlmate_db_lib::core::schema_snapshot::{
+    get_schema_snapshot, get_schema_snapshot_with_options,
+};
 use sqlmate_db_lib::core::{ConnectionConfig, DatabaseType, SidebarItemType};
 use uuid::Uuid;
 
@@ -462,6 +464,78 @@ async fn run_smoke(database_type: DatabaseType, port: u16) {
 #[ignore = "requires the disposable smoke Compose stack and SQLMATE_SMOKE=1"]
 async fn postgres_release_smoke() {
     run_smoke(DatabaseType::Postgres, 15433).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable smoke Compose stack and SQLMATE_SMOKE=1"]
+async fn postgres_snapshot_marks_only_plain_migration_candidates() {
+    assert_eq!(std::env::var("SQLMATE_SMOKE").as_deref(), Ok("1"));
+    let config = smoke_config(DatabaseType::Postgres, 15433);
+    let id = config.id;
+    let manager = ConnectionManager::new();
+    manager
+        .connect(config, Some("sqlmate-smoke-only".to_string()))
+        .await
+        .unwrap();
+    let pool = manager.get_postgres_pools().await.get(&id).unwrap().clone();
+    let schema = format!("smoke_migration_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(&format!(
+        r#"CREATE SCHEMA {schema};
+        CREATE DOMAIN {schema}."text" AS text;
+        CREATE TABLE {schema}.plain (
+            id integer PRIMARY KEY,
+            note text,
+            custom {schema}."text",
+            limited varchar(15),
+            defaulted text DEFAULT 'review',
+            alternate text COLLATE "C",
+            generated integer GENERATED ALWAYS AS (id + 1) STORED,
+            checked integer CHECK (checked > 0),
+            indexed text,
+            expression_key text
+        );
+        CREATE INDEX ON {schema}.plain (indexed);
+        CREATE INDEX ON {schema}.plain (lower(expression_key));
+        CREATE TABLE {schema}.family (id integer) PARTITION BY RANGE (id);
+        CREATE TABLE {schema}.child PARTITION OF {schema}.family FOR VALUES FROM (1) TO (100);
+        CREATE TABLE {schema}.ancestor (id integer);
+        CREATE TABLE {schema}.descendant () INHERITS ({schema}.ancestor);"#
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let snapshot = get_schema_snapshot_with_options(&manager, &id, true)
+        .await
+        .unwrap();
+    let table = |name: &str| {
+        snapshot
+            .tables
+            .iter()
+            .find(|table| table.schema.as_deref() == Some(schema.as_str()) && table.name == name)
+            .unwrap()
+    };
+    assert_eq!(table("plain").migration_standalone, Some(true));
+    for name in ["family", "child", "ancestor", "descendant"] {
+        assert_eq!(table(name).migration_standalone, Some(false));
+    }
+    let candidates: Vec<_> = table("plain")
+        .columns
+        .iter()
+        .filter_map(|column| {
+            column
+                .migration_type
+                .as_deref()
+                .map(|ty| (column.name.as_str(), ty))
+        })
+        .collect();
+    assert_eq!(candidates, vec![("note", "text")]);
+
+    sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    manager.disconnect(&id).await.unwrap();
 }
 
 #[tokio::test]
