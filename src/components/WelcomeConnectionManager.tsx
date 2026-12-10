@@ -5,6 +5,7 @@ import { useRecoveryStore } from '../store/recoveryStore';
 import { parseRowDraftContext } from '../utils/rowDrafts';
 import { invoke } from '@tauri-apps/api/core';
 import { needsCredentialPrompt, type CredentialStatus } from '../utils/connectionCredentials';
+import { BulkConnectionImportDialog } from './BulkConnectionImportDialog';
 
 export const WelcomeConnectionManager = () => {
   const { 
@@ -40,7 +41,7 @@ export const WelcomeConnectionManager = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'f' && !document.querySelector('[role="dialog"]')) {
         e.preventDefault();
         inputRef.current?.focus();
       }
@@ -372,7 +373,7 @@ export const WelcomeConnectionManager = () => {
       )}
 
       {/* Footer Actions */}
-      <div className="p-6 border-t border-border flex items-center gap-6 bg-sidebar">
+      <div className="p-6 border-t border-border flex flex-wrap items-center gap-x-6 gap-y-3 bg-sidebar">
         <button 
           onClick={() => setShowConnectionModal(true)}
           className="flex items-center gap-2 text-[12px] text-text-muted hover:text-accent transition-colors group"
@@ -396,6 +397,7 @@ export const WelcomeConnectionManager = () => {
           </div>
           Import from URL
         </button>
+        <BulkConnectionImportDialog />
       </div>
     </div>
   );

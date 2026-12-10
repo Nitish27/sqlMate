@@ -16,6 +16,7 @@ import { isThemePreference, resolveThemePreference, type ResolvedTheme, type The
 import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
 import { sanitizeConnections } from '../utils/connectionCredentials';
+import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
 import { tablePageCache } from '../utils/tablePageCache';
@@ -315,6 +316,7 @@ interface DatabaseState {
   setActiveSchema: (schema: string | null) => void;
   setActiveTable: (table: string | null) => void;
   addConnection: (connection: SavedConnection) => void;
+  importConnections: (profiles: BulkConnectionProfile[]) => number;
   updateConnection: (id: string, updates: Partial<SavedConnection>) => void;
   removeConnection: (id: string) => Promise<void>;
   setSidebarViewMode: (mode: 'items' | 'queries' | 'history') => void;
@@ -916,6 +918,25 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     saveConnectionsToStorage(newConnections);
     return { savedConnections: newConnections };
   }),
+
+  importConnections: (profiles) => {
+    const saved = get().savedConnections;
+    const additions = newBulkConnectionProfiles(profiles, saved).map(({ type, host, port, username, database, ssl_mode }): SavedConnection => ({
+      id: uuidv4(),
+      name: database ? `${database} @ ${host}` : `${username} @ ${host}`,
+      type, host, port, username, database, ssl_mode,
+      ssl_enabled: ssl_mode !== 'disable',
+      color: 'blue',
+      safetyMode: 'Alert',
+      aiEnabled: false,
+      rememberCredentials: false,
+    }));
+    if (!additions.length) return 0;
+    const savedConnections = [...saved, ...additions];
+    saveConnectionsToStorage(savedConnections);
+    set({ savedConnections });
+    return additions.length;
+  },
 
   updateConnection: (id, updates) => set((state) => {
     const previous = state.savedConnections.find(connection => connection.id === id);

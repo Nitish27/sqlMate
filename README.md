@@ -44,6 +44,7 @@
   - **Replay**: Instant replay of any historical query into a new editor tab.
 - **Unified Quick Open**: Press `Cmd+P` on macOS or `Ctrl+P` on Windows to find open connections, databases, tables, tabs, saved SQL, and recent history. Opening a query fills an editor for review; it never runs automatically.
 - **Persistence**: Your connection settings and query history are saved locally for a seamless experience across restarts.
+- **Bulk Connection Import**: On the welcome screen, paste up to 100 PostgreSQL, MySQL or MariaDB URLs (one per line). Preview new profiles and skipped lines before saving. Passwords are discarded and nothing connects automatically. Imported profiles verify the server identity by default; use `sslmode` to specify a different TLS mode.
 - **Unsaved SQL Protection**: Modified query tabs show a dot and offer to save a library copy before closing. Use `Cmd/Ctrl+W` to close the active tab and `Cmd/Ctrl+Shift+T` to reopen a recently closed tab in the current database during the same session.
 - **Connection Removal Review**: Deleting a saved connection requires confirmation and review of unsaved SQL. It removes the profile and stored credentials, not the database or local database file.
 - **SSH Host Verification**: Verify the server's SHA256 host key fingerprint before SqlMate authenticates. A changed key blocks the connection until it is verified again.
