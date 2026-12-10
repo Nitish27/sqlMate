@@ -6,6 +6,7 @@ import { parseRowDraftContext } from '../utils/rowDrafts';
 import { invoke } from '@tauri-apps/api/core';
 import { needsCredentialPrompt, type CredentialStatus } from '../utils/connectionCredentials';
 import { BulkConnectionImportDialog } from './BulkConnectionImportDialog';
+import { defaultConnectionPort } from '../utils/connectionTypes';
 
 export const WelcomeConnectionManager = () => {
   const { 
@@ -157,7 +158,7 @@ export const WelcomeConnectionManager = () => {
       return conn.database || 'No file selected';
     }
     const host = conn.host || 'localhost';
-    const port = conn.port || (conn.type === 'Postgres' ? 5432 : 3306);
+    const port = conn.port || defaultConnectionPort(conn.type);
     return `${host}:${port}`;
   };
 
@@ -211,7 +212,7 @@ export const WelcomeConnectionManager = () => {
                   color: `var(--color-${conn.color || 'blue'}-500, #3b82f6)`
                 }}
               >
-                {conn.type.substring(0, 2)}
+                {conn.type === 'SqlServer' ? 'MS' : conn.type.substring(0, 2)}
               </div>
               
               <div className="flex-1 min-w-0">

@@ -50,7 +50,7 @@ export const scanSqlStatements = (sql: string, databaseType: DatabaseType): SqlS
       continue;
     }
     if (blockDepth) {
-      if (databaseType === 'Postgres' && character === '/' && nextCharacter === '*') {
+      if ((databaseType === 'Postgres' || databaseType === 'SqlServer') && character === '/' && nextCharacter === '*') {
         blockDepth += 1;
         index += 1;
       } else if (character === '*' && nextCharacter === '/') {
@@ -65,12 +65,12 @@ export const scanSqlStatements = (sql: string, databaseType: DatabaseType): SqlS
           index += 1;
           continue;
         }
-        if (databaseType !== 'Sqlite') {
+        if (databaseType !== 'Sqlite' && databaseType !== 'SqlServer') {
           return unsupported('Backslash escaping depends on session settings. Select the complete SQL explicitly.');
         }
       }
       if (character === quote) {
-        if (nextCharacter === quote && quote !== ']') index += 1;
+        if (nextCharacter === quote && (quote !== ']' || databaseType === 'SqlServer')) index += 1;
         else quote = null;
       }
       continue;
@@ -104,7 +104,7 @@ export const scanSqlStatements = (sql: string, databaseType: DatabaseType): SqlS
     }
     if (character === "'" || character === '"' ||
       (character === '`' && databaseType !== 'Postgres') ||
-      (character === '[' && databaseType === 'Sqlite')) {
+      (character === '[' && (databaseType === 'Sqlite' || databaseType === 'SqlServer'))) {
       hasCode = true;
       quote = character === '[' ? ']' : character;
       escapeString = databaseType === 'Postgres' && character === "'" &&

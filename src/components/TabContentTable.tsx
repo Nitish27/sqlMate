@@ -20,7 +20,8 @@ import { invokeWithExecutionPolicy } from '../utils/executionPolicy';
 import { buildRowMutationBatch } from '../utils/rowMutations';
 import { integerKeysetCursor, tablePageCache, tablePageKeys } from '../utils/tablePageCache';
 import { tableStructureCache } from '../utils/tableStructureCache';
-import { quoteTableReference, sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
+import { quoteIdentifier, quoteTableReference, sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
+import { isReadOnlyPreview } from '../utils/connectionTypes';
 import {
   clampTableConsoleHeight, DEFAULT_TABLE_CONSOLE_HEIGHT,
   maxTableConsoleHeight, MIN_TABLE_CONSOLE_HEIGHT,
@@ -123,7 +124,8 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
   const consoleRef = useRef<HTMLDivElement>(null);
   const consoleDragRef = useRef<{ pointerId: number; y: number; height: number; available: number } | null>(null);
   const databaseType = connection?.type || 'Postgres';
-  const isSafeMode = connection?.safetyMode === 'Safe' || connection?.type === 'DuckDb';
+  const readOnlyPreview = isReadOnlyPreview(connection?.type);
+  const isSafeMode = connection?.safetyMode === 'Safe' || readOnlyPreview;
   const dirtyRef = useRef(false);
   const commitInFlightRef = useRef(false);
   const loadedRowsRef = useRef<any[][]>(initialPage?.value.rows || []);
@@ -303,7 +305,7 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
             offset: offset - limit, generation: refreshTrigger,
           }) : null;
           const previous = previousKeys ? tablePageCache.getPage(id, previousKeys.page) : undefined;
-          const seekAfter = previous?.fresh
+          const seekAfter = databaseType !== 'SqlServer' && previous?.fresh
             ? integerKeysetCursor(previous.value, pkColumns, columnTypes, sortConfig?.column || null)
             : undefined;
           const result = await invoke<any>('get_table_data', {
@@ -337,7 +339,15 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
             updateTab(id, { totalRows: count });
           }
 
-          const sql = `SELECT * FROM ${quoteTableReference(tableName, databaseType)}${filters.length ? ' WHERE ...' : ''} LIMIT ${limit} OFFSET ${offset};`;
+          const tableSql = quoteTableReference(tableName, databaseType);
+          const sortColumn = sortConfig?.column;
+          const orderColumns = [
+            ...(sortColumn ? [`${quoteIdentifier(sortColumn, databaseType)} ${sortConfig?.direction || 'ASC'}`] : []),
+            ...pkColumns.filter(column => column !== sortColumn).map(column => quoteIdentifier(column, databaseType)),
+          ];
+          const sql = databaseType === 'SqlServer'
+            ? `SELECT * FROM ${tableSql} ORDER BY ${orderColumns.join(', ') || '(SELECT NULL)'} OFFSET ${offset} ROWS FETCH NEXT ${limit + 1} ROWS ONLY;`
+            : `SELECT * FROM ${tableSql}${filters.length ? ' WHERE ...' : ''} LIMIT ${limit} OFFSET ${offset};`;
           setLastExecutedSql(sql);
           addToHistory({
             sql, connectionId, database: activeDatabase || undefined,
@@ -725,13 +735,13 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
         onCountRows={handleCountRows}
         onPageChange={handlePageChange}
         executionTime={executionTime}
-        onToggleFilters={databaseType === 'DuckDb' ? undefined : handleToggleFilters}
+        onToggleFilters={readOnlyPreview ? undefined : handleToggleFilters}
         isFiltersVisible={activeTab?.isFilterVisible}
         onToggleColumns={() => id && toggleColumnsPopover(id)}
         isColumnsVisible={activeTab?.isColumnsPopoverVisible}
-        onExport={databaseType === 'DuckDb' ? undefined : () => setShowExportModal(true)}
-        onViewRelationships={databaseType === 'DuckDb' ? undefined : () => setShowRelationshipMap(true)}
-        onProfileData={() => setShowDataProfiler(true)}
+        onExport={readOnlyPreview ? undefined : () => setShowExportModal(true)}
+        onViewRelationships={readOnlyPreview ? undefined : () => setShowRelationshipMap(true)}
+        onProfileData={databaseType === 'SqlServer' ? undefined : () => setShowDataProfiler(true)}
       />
 
       {showExportModal && (

@@ -1,3 +1,5 @@
+import type { ConnectionType } from './connectionTypes';
+
 export type SafetyMode = 'Silent' | 'Alert' | 'Safe';
 
 export const safetyModeLabel: Record<SafetyMode, string> = {
@@ -8,7 +10,7 @@ export const safetyModeLabel: Record<SafetyMode, string> = {
 
 type ConnectionIdentityInput = {
   name?: string;
-  type: 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb';
+  type: ConnectionType;
   environment?: string;
   host?: string;
   port?: number;

@@ -9,9 +9,17 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 });
-const { quoteTableReference } = await import(
+const { quoteTableReference, sidebarTableName, tableDisplayName } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
 );
+
+test('SQL Server table references distinguish schemas and quote bracketed identifiers', () => {
+  const ref = sidebarTableName('orders]2026', 'sales.eu', 'SqlServer');
+  assert.notEqual(ref, sidebarTableName('orders]2026', 'dbo', 'SqlServer'));
+  assert.equal(quoteTableReference(ref, 'SqlServer'), '[sales.eu].[orders]]2026]');
+  assert.equal(tableDisplayName(sidebarTableName('Orders', 'dbo', 'SqlServer'), 'SqlServer'), 'dbo.Orders');
+  assert.equal(quoteTableReference('orders', 'SqlServer'), '[dbo].[orders]');
+});
 
 test('DuckDB table references quote schema and table separately', () => {
   assert.equal(quoteTableReference('archive.orders', 'DuckDb'), '"archive"."orders"');

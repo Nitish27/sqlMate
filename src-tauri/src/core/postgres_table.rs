@@ -24,13 +24,17 @@ fn read_identifier(input: &str) -> Option<(String, &str)> {
 }
 
 // Legacy workspace entries and plain CSV input name tables in public.
-pub fn parts(reference: &str) -> (String, String) {
+pub(super) fn qualified_parts(reference: &str) -> Option<(String, String)> {
     if let Some((schema, rest)) = read_identifier(reference) {
         if let Some((table, "")) = rest.strip_prefix('.').and_then(read_identifier) {
-            return (schema, table);
+            return Some((schema, table));
         }
     }
-    ("public".into(), reference.into())
+    None
+}
+
+pub fn parts(reference: &str) -> (String, String) {
+    qualified_parts(reference).unwrap_or_else(|| ("public".into(), reference.into()))
 }
 
 pub fn sql(reference: &str) -> String {

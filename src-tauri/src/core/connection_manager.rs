@@ -1,4 +1,4 @@
-use crate::core::{duckdb_adapter, execution_policy::SafetyMode, ConnectionConfig, DatabaseType};
+use crate::core::{duckdb_adapter, execution_policy::SafetyMode, sql_server_adapter, ConnectionConfig, DatabaseType};
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine as _};
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
@@ -162,7 +162,7 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
                 return Err(anyhow!("Database file path is required"));
             }
         }
-        DatabaseType::Postgres | DatabaseType::MySql => {
+        DatabaseType::Postgres | DatabaseType::MySql | DatabaseType::SqlServer => {
             if config.host.as_deref().unwrap_or_default().trim().is_empty() {
                 return Err(anyhow!("Database host is required"));
             }
@@ -178,7 +178,7 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
             {
                 return Err(anyhow!("Database user is required"));
             }
-            if matches!(config.db_type, DatabaseType::Postgres)
+            if matches!(config.db_type, DatabaseType::Postgres | DatabaseType::SqlServer)
                 && config
                     .database
                     .as_deref()
@@ -186,7 +186,15 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
                     .trim()
                     .is_empty()
             {
-                return Err(anyhow!("PostgreSQL database is required"));
+                return Err(anyhow!("Database name is required"));
+            }
+            if matches!(config.db_type, DatabaseType::SqlServer) {
+                if config.ssh_enabled || config.ssl_cert_path.is_some() || config.ssl_key_path.is_some() {
+                    return Err(anyhow!("SQL Server preview supports direct SQL authentication without SSH or client certificates"));
+                }
+                if !config.ssl_enabled || config.ssl_mode.as_deref() != Some("verify-full") {
+                    return Err(anyhow!("SQL Server requires TLS with server identity verification"));
+                }
             }
             if config.ssl_enabled {
                 match config.db_type {
@@ -196,6 +204,7 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
                     DatabaseType::MySql => {
                         mysql_ssl_mode(config)?;
                     }
+                    DatabaseType::SqlServer => {},
                     DatabaseType::Sqlite | DatabaseType::DuckDb => unreachable!(),
                 }
                 if config.ssh_enabled && config.ssl_mode.as_deref() == Some("verify-full") {
@@ -298,7 +307,7 @@ impl ConnectionManager {
         password: Option<String>,
     ) -> Result<()> {
         validate_connection_config(&config)?;
-        if matches!(config.db_type, DatabaseType::DuckDb) {
+        if config.db_type.is_read_only_preview() {
             config.safety_mode = SafetyMode::Safe;
             config.ai_enabled = Some(false);
         }
@@ -317,6 +326,10 @@ impl ConnectionManager {
                     .clone()
                     .ok_or_else(|| anyhow!("DuckDB file path is required"))?;
                 duckdb_adapter::run(path, |_| Ok(())).await
+            }
+            DatabaseType::SqlServer => {
+                let mut client = sql_server_adapter::connect(&config, password.as_deref()).await?;
+                sql_server_adapter::verify_read_account(&mut client).await
             }
         };
         result?;
@@ -341,7 +354,7 @@ impl ConnectionManager {
                     pool.close().await;
                 }
             }
-            DatabaseType::Sqlite | DatabaseType::DuckDb => {
+            DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::SqlServer => {
                 let stale_postgres = self.postgres_pools.lock().await.remove(&id);
                 let stale_mysql = self.mysql_pools.lock().await.remove(&id);
                 if let Some(pool) = stale_postgres {
@@ -349,6 +362,12 @@ impl ConnectionManager {
                 }
                 if let Some(pool) = stale_mysql {
                     pool.close().await;
+                }
+                if !matches!(config.db_type, DatabaseType::Sqlite) {
+                    let stale_sqlite = self.sqlite_pools.lock().await.remove(&id);
+                    if let Some(pool) = stale_sqlite {
+                        pool.close().await;
+                    }
                 }
                 if let Some(tunnel) = self.tunnels.lock().await.remove(&id) {
                     tunnel.stop();
@@ -374,7 +393,7 @@ impl ConnectionManager {
                 DatabaseType::Postgres => "postgres".to_string(),
                 DatabaseType::MySql => String::new(),
                 DatabaseType::Sqlite => String::new(),
-                DatabaseType::DuckDb => String::new(),
+                DatabaseType::DuckDb | DatabaseType::SqlServer => String::new(),
             });
         Ok((database, config.safety_mode))
     }
@@ -385,8 +404,8 @@ impl ConnectionManager {
         let config = configs
             .get_mut(id)
             .ok_or_else(|| anyhow!("Connection not found"))?;
-        if matches!(config.db_type, DatabaseType::DuckDb) && mode != SafetyMode::Safe {
-            return Err(anyhow!("DuckDB connections are read-only"));
+        if config.db_type.is_read_only_preview() && mode != SafetyMode::Safe {
+            return Err(anyhow!("This connection is read-only"));
         }
         config.safety_mode = mode;
         Ok(())
@@ -533,7 +552,7 @@ impl ConnectionManager {
         let remote_db_port = config.port.unwrap_or(match config.db_type {
             DatabaseType::Postgres => 5432,
             DatabaseType::MySql => 3306,
-            DatabaseType::Sqlite | DatabaseType::DuckDb => unreachable!(),
+            DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::SqlServer => unreachable!(),
         });
 
         let sess_arc = Arc::new(std::sync::Mutex::new(sess));
@@ -834,6 +853,7 @@ impl ConnectionManager {
                 Ok(())
             }
             DatabaseType::DuckDb => Err(anyhow!("DuckDB file connections cannot switch databases")),
+            DatabaseType::SqlServer => Err(anyhow!("Create a separate SQL Server connection for another database")),
         };
 
         if result.is_ok() {
@@ -898,6 +918,19 @@ impl ConnectionManager {
             .ok_or_else(|| anyhow!("Connection config not found"))
     }
 
+    pub async fn sql_server_session(&self, id: &Uuid) -> Result<sql_server_adapter::Session> {
+        let (config, password) = {
+            let configs = self.configs.lock().await;
+            let config = configs.get(id).cloned().ok_or_else(|| anyhow!("Connection not found"))?;
+            let password = self.passwords.lock().await.get(id).cloned().flatten();
+            (config, password)
+        };
+        if !matches!(config.db_type, DatabaseType::SqlServer) {
+            return Err(anyhow!("Not a SQL Server connection"));
+        }
+        sql_server_adapter::connect(&config, password.as_deref()).await
+    }
+
     pub async fn get_mysql_pools(
         &self,
     ) -> tokio::sync::OwnedMutexGuard<HashMap<Uuid, Pool<MySql>>> {
@@ -951,6 +984,25 @@ mod connection_tests {
             "environment": "production", "color_tag": null, "safety_mode": "Alert"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn sql_server_requires_a_named_database_and_verified_tls_without_ssh() {
+        let mut connection = config();
+        connection.db_type = DatabaseType::SqlServer;
+        connection.port = Some(1433);
+        assert!(validate_connection_config(&connection).is_ok());
+        let mut invalid = connection.clone();
+        invalid.ssl_enabled = false;
+        assert!(validate_connection_config(&invalid).is_err());
+        invalid.ssl_enabled = true;
+        invalid.ssl_mode = Some("require".into());
+        assert!(validate_connection_config(&invalid).is_err());
+        invalid.ssl_mode = Some("verify-full".into());
+        invalid.ssh_enabled = true;
+        assert!(validate_connection_config(&invalid).is_err());
+        connection.database = None;
+        assert!(validate_connection_config(&connection).is_err());
     }
 
     #[tokio::test]

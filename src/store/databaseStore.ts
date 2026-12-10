@@ -16,6 +16,7 @@ import { isThemePreference, resolveThemePreference, type ResolvedTheme, type The
 import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
 import { sanitizeConnections } from '../utils/connectionCredentials';
+import { isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
@@ -146,7 +147,7 @@ export interface HistoryItem {
 export interface SavedConnection {
   id: string;
   name: string;
-  type: 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb';
+  type: ConnectionType;
   host?: string;
   port?: number;
   username?: string;
@@ -595,7 +596,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
   setShowConnectionModal: (show) => set({ showConnectionModal: show }),
   setShowConnectionSelector: (show) => set({ showConnectionSelector: show }),
-  setShowDatabaseSelector: (show) => set({ showDatabaseSelector: show }),
+  setShowDatabaseSelector: (show) => set((state) => ({ showDatabaseSelector: show
+    && !state.savedConnections.some(conn => conn.id === state.activeConnectionId && conn.type === 'SqlServer') })),
   setShowImportDialog: (show) => set({ showImportDialog: show }),
   setShowExportDialog: (show) => set({ showExportDialog: show }),
   setSidebarViewMode: (mode) => set({ sidebarViewMode: mode }),
@@ -682,7 +684,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   connect: async (conn, credentials) => {
     try {
       const remember = credentials?.remember ?? conn.rememberCredentials ?? false;
-      const initialDatabase = get().activeDatabases[conn.id] || conn.database || (conn.type === 'Postgres' ? 'postgres' : null);
+      const initialDatabase = (conn.type === 'SqlServer' ? conn.database : get().activeDatabases[conn.id] || conn.database)
+        || (conn.type === 'Postgres' ? 'postgres' : null);
       const config = {
         id: conn.id,
         name: conn.name,
@@ -707,8 +710,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
         ssh_host_fingerprint: conn.ssh_host_fingerprint || null,
         environment: conn.environment || 'local',
         color_tag: conn.color || 'blue',
-        safety_mode: conn.type === 'DuckDb' ? 'Safe' : conn.safetyMode || 'Silent',
-        ai_enabled: conn.type === 'DuckDb' ? false : conn.aiEnabled ?? null,
+        safety_mode: isReadOnlyPreview(conn.type) ? 'Safe' : conn.safetyMode || 'Silent',
+        ai_enabled: isReadOnlyPreview(conn.type) ? false : conn.aiEnabled ?? null,
       };
       await invoke('connect', {
         config,

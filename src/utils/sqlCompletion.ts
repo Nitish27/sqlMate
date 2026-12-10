@@ -43,7 +43,7 @@ const tokenize = (sql: string, databaseType: DatabaseType) => {
       index += 2;
       let depth = 1;
       while (index < sql.length && depth > 0) {
-        if (databaseType === 'Postgres' && sql[index] === '/' && sql[index + 1] === '*') {
+        if ((databaseType === 'Postgres' || databaseType === 'SqlServer') && sql[index] === '/' && sql[index + 1] === '*') {
           depth += 1;
           index += 2;
         } else if (sql[index] === '*' && sql[index + 1] === '/') {
@@ -65,7 +65,7 @@ const tokenize = (sql: string, databaseType: DatabaseType) => {
         continue;
       }
     }
-    const quoteEnd = char === '[' && databaseType === 'Sqlite' ? ']'
+    const quoteEnd = char === '[' && (databaseType === 'Sqlite' || databaseType === 'SqlServer') ? ']'
       : char === '`' && databaseType === 'MySql' ? '`'
         : char === '"' && databaseType !== 'MySql' ? '"' : null;
     if (char === '\'' || (char === '"' && databaseType === 'MySql') || quoteEnd) {
@@ -75,7 +75,7 @@ const tokenize = (sql: string, databaseType: DatabaseType) => {
       let closed = false;
       while (index < sql.length) {
         if (sql[index] === delimiter) {
-          if (sql[index + 1] === delimiter && delimiter !== ']') {
+          if (sql[index + 1] === delimiter && (delimiter !== ']' || databaseType === 'SqlServer')) {
             value += delimiter;
             index += 2;
             continue;

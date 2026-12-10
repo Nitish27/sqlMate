@@ -8,6 +8,7 @@ import { needsCredentialPrompt, type CredentialStatus } from '../utils/connectio
 import { connectionIdentity, requiresProtectionDowngradeConfirmation, safetyModeDescription, safetyModeLabel, type SafetyMode } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
+import { isReadOnlyPreview } from '../utils/connectionTypes';
 
 interface ToolbarProps {
   onQuickOpen?: () => void;
@@ -69,6 +70,7 @@ export const Toolbar = ({
   useOutsideClick(connDropdownRef, () => setConnDropdownOpen(false), connDropdownOpen);
   
   const connection = savedConnections.find(c => c.id === activeConnectionId);
+  const readOnlyPreview = isReadOnlyPreview(connection?.type);
   const connectionDetails = connection ? connectionIdentity(connection) : null;
 
   // Handle switching to a different saved connection
@@ -159,8 +161,9 @@ export const Toolbar = ({
         </button>
         <button 
           onClick={() => setShowDatabaseSelector(true)}
-          className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-          title="Open Database (⌘K)"
+          disabled={connection?.type === 'SqlServer'}
+          className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-30 disabled:hover:bg-transparent"
+          title={connection?.type === 'SqlServer' ? 'SQL Server uses one database per profile' : 'Open Database (⌘K)'}
           aria-label="Open database"
         >
           <Database size={16} />
@@ -170,7 +173,7 @@ export const Toolbar = ({
 
         <button 
           onClick={() => setShowImportDialog(true)}
-          disabled={!activeConnectionId || connection?.type === 'DuckDb'}
+          disabled={!activeConnectionId || readOnlyPreview}
           className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           title="Import Data"
           aria-label="Import data"
@@ -179,7 +182,7 @@ export const Toolbar = ({
         </button>
         <button 
           onClick={() => setShowExportDialog(true)}
-          disabled={!activeConnectionId || connection?.type === 'DuckDb'}
+          disabled={!activeConnectionId || readOnlyPreview}
           className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           title="Export Data"
           aria-label="Export data"
@@ -188,14 +191,14 @@ export const Toolbar = ({
         </button>
         <button
           onClick={onCompareSchema}
-          disabled={!activeConnectionId || connection?.type === 'DuckDb'}
+          disabled={!activeConnectionId || readOnlyPreview}
           className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           title="Compare schemas across open connections"
           aria-label="Compare schemas"
         >
           <GitCompareArrows size={16} />
         </button>
-        <button onClick={onCompareData} disabled={!activeConnectionId || connection?.type === 'DuckDb'} className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" title="Compare table data across open connections" aria-label="Compare table data"><GitCompare size={16} /></button>
+        <button onClick={onCompareData} disabled={!activeConnectionId || readOnlyPreview} className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" title="Compare table data across open connections" aria-label="Compare table data"><GitCompare size={16} /></button>
 
         {pendingChangesCount > 0 && <div className="mx-0.5 h-5 w-px bg-border-strong" />}
 
@@ -220,7 +223,7 @@ export const Toolbar = ({
 
         {/* Connection-scoped write protection */}
         <select
-          value={connection?.type === 'DuckDb' ? 'Safe' : safeMode}
+          value={readOnlyPreview ? 'Safe' : safeMode}
           onChange={async (event) => {
             const next = event.target.value as SafetyMode;
             if (requiresProtectionDowngradeConfirmation(safeMode, next) && await requestReview({
@@ -235,7 +238,7 @@ export const Toolbar = ({
               window.alert(`Could not change write protection: ${error}`);
             }
           }}
-          disabled={!activeConnectionId || connection?.type === 'DuckDb'}
+          disabled={!activeConnectionId || readOnlyPreview}
           aria-label={`Write protection for ${connection?.name || 'current connection'}`}
           className={`ml-1 h-8 max-w-44 rounded-full border px-2 text-[11px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
             safeMode === 'Silent' ? 'border-border-strong bg-background text-text-secondary hover:border-accent' :
@@ -320,9 +323,10 @@ export const Toolbar = ({
                   setConnDropdownOpen(false);
                   setShowDatabaseSelector(true);
                 }}
-                aria-label="Open database"
-                title="Open Database (Cmd/Ctrl+K)"
-                className="flex h-full min-w-0 items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors hover:bg-surface hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                disabled={connection?.type === 'SqlServer'}
+                aria-label={connection?.type === 'SqlServer' ? `Connected database: ${activeDatabase}` : 'Open database'}
+                title={connection?.type === 'SqlServer' ? 'SQL Server uses one database per profile' : 'Open Database (Cmd/Ctrl+K)'}
+                className="flex h-full min-w-0 items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Database size={12} className="shrink-0 opacity-70" />
                 <span className="max-w-[120px] truncate">{activeDatabase || 'Select database'}</span>

@@ -183,7 +183,7 @@ export const SidebarTree = () => {
     if (!selectedConnectionId) return [];
     let items: TreeObject[] = sidebarItems[selectedConnectionId] || [];
     const databaseType = savedConnections.find(connection => connection.id === selectedConnectionId)?.type;
-    if (databaseType === 'DuckDb' || databaseType === 'Postgres') {
+    if (databaseType === 'DuckDb' || databaseType === 'Postgres' || databaseType === 'SqlServer') {
       items = items.map(item => {
         const name = sidebarTableName(item.name, item.schema, databaseType);
         const label = tableDisplayName(name, databaseType);
