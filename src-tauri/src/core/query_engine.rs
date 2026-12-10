@@ -1,6 +1,6 @@
 use crate::core::{
     connection_manager::ConnectionManager, duckdb_adapter, postgres_table, query_parameters::ParameterValue,
-    read_only_sql::validate_read_only_sql, AiSchemaTable, DatabaseType, FilterConfig,
+    read_only_sql::validate_read_only_sql, sql_server_adapter, sql_server_policy, AiSchemaTable, DatabaseType, FilterConfig,
     ForeignKeyStructure, QueryPlanResult, QueryResult, SidebarItem, SidebarItemType, SidebarRoutine,
     StreamingBatch, StreamingComplete, StreamingMetadata, TableColumnStructure,
     TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure,
@@ -237,6 +237,7 @@ fn build_explain_sql(sql: &str, database_type: &DatabaseType) -> Result<String> 
         DatabaseType::MySql => "EXPLAIN",
         DatabaseType::Sqlite => "EXPLAIN QUERY PLAN",
         DatabaseType::DuckDb => return Err(anyhow!("EXPLAIN is not yet supported for DuckDB")),
+        DatabaseType::SqlServer => return Err(anyhow!("Query plans are not supported in the SQL Server preview")),
     };
     Ok(format!("{prefix} {statement}"))
 }
@@ -1326,6 +1327,16 @@ async fn duckdb_path(manager: &ConnectionManager, id: &Uuid) -> Result<Option<St
     })
 }
 
+async fn is_sql_server(manager: &ConnectionManager, id: &Uuid) -> Result<bool> {
+    Ok(matches!(manager.get_config(id).await?.db_type, DatabaseType::SqlServer))
+}
+
+async fn sql_server_query(manager: &ConnectionManager, id: &Uuid, sql: &str, limit: usize) -> Result<QueryResult> {
+    sql_server_policy::validate_select(sql).map_err(anyhow::Error::msg)?;
+    let mut client = manager.sql_server_session(id).await?;
+    sql_server_adapter::collect(&mut client, sql, limit, false).await
+}
+
 impl QueryEngine {
     pub async fn explain_query(
         manager: &ConnectionManager,
@@ -1399,6 +1410,7 @@ impl QueryEngine {
                 Value::Array(steps)
             }
             DatabaseType::DuckDb => return Err(anyhow!("EXPLAIN is not yet supported for DuckDB")),
+            DatabaseType::SqlServer => return Err(anyhow!("Query plans are not supported in the SQL Server preview")),
         };
 
         let database_type = match config.db_type {
@@ -1406,6 +1418,7 @@ impl QueryEngine {
             DatabaseType::MySql => "MySql",
             DatabaseType::Sqlite => "Sqlite",
             DatabaseType::DuckDb => "DuckDb",
+            DatabaseType::SqlServer => "SqlServer",
         };
         Ok(QueryPlanResult {
             database_type: database_type.to_string(),
@@ -1425,21 +1438,23 @@ impl QueryEngine {
         parameter_values: Option<&[ParameterValue]>,
     ) -> Result<()> {
         let config = manager.get_config(connection_id).await?;
-        if matches!(config.db_type, DatabaseType::DuckDb) {
+        if config.db_type.is_read_only_preview() {
             if parameter_values.is_some() {
-                return Err(anyhow!("Query parameters are not yet supported for DuckDB"));
+                return Err(anyhow!("Query parameters are not supported for this connection"));
             }
-            let path = config
-                .database
-                .ok_or_else(|| anyhow!("DuckDB file path is missing"))?;
-            let query_sql = sql.to_string();
-            let result = match duckdb_adapter::run_cancellable(path, token.clone(), move |conn| {
-                duckdb_adapter::query(conn, &query_sql, MAX_QUERY_RESULT_ROWS as usize, 0)
-            })
-            .await?
-            {
-                Some(result) => result,
-                None => return Ok(()),
+            let result = if matches!(config.db_type, DatabaseType::SqlServer) {
+                tokio::select! {
+                    biased;
+                    _ = token.cancelled() => return Ok(()),
+                    result = sql_server_query(manager, connection_id, sql, MAX_QUERY_RESULT_ROWS as usize) => result?,
+                }
+            } else {
+                let path = config.database.ok_or_else(|| anyhow!("DuckDB file path is missing"))?;
+                let query_sql = sql.to_string();
+                let Some(result) = duckdb_adapter::run_cancellable(path, token.clone(), move |conn| {
+                    duckdb_adapter::query(conn, &query_sql, MAX_QUERY_RESULT_ROWS as usize, 0)
+                }).await? else { return Ok(()); };
+                result
             };
             if token.is_cancelled() {
                 return Ok(());
@@ -1785,6 +1800,13 @@ impl QueryEngine {
         page: Option<u32>,
         page_size: Option<u32>,
     ) -> Result<QueryResult> {
+        if is_sql_server(manager, connection_id).await? {
+            if page.unwrap_or(0) > 0 {
+                return Err(anyhow!("SQL Server query results use a bounded preview; paginate in your SELECT"));
+            }
+            let limit = page_size.unwrap_or(MAX_QUERY_RESULT_ROWS as u32).clamp(1, MAX_QUERY_RESULT_ROWS as u32);
+            return sql_server_query(manager, connection_id, sql, limit as usize).await;
+        }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
             let sql = sql.to_string();
             let limit = page_size
@@ -1890,7 +1912,7 @@ impl QueryEngine {
         page: Option<u32>,
         page_size: Option<u32>,
     ) -> Result<QueryResult> {
-        if duckdb_path(manager, connection_id).await?.is_some() {
+        if manager.get_config(connection_id).await?.db_type.is_read_only_preview() {
             return Self::execute_read_only_query(manager, connection_id, sql, page, page_size)
                 .await;
         }
@@ -2143,6 +2165,9 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<String>> {
+        if is_sql_server(manager, connection_id).await? {
+            return Ok(manager.get_config(connection_id).await?.database.into_iter().collect());
+        }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
             return Ok(vec![path]);
         }
@@ -2194,6 +2219,13 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<String>> {
+        if is_sql_server(manager, connection_id).await? {
+            let mut client = manager.sql_server_session(connection_id).await?;
+            return Ok(sql_server_adapter::sidebar(&mut client).await?.into_iter()
+                .filter(|item| matches!(item.item_type, SidebarItemType::Table))
+                .map(|item| postgres_table::encode(item.schema.as_deref().unwrap_or("dbo"), &item.name))
+                .collect());
+        }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
             return duckdb_adapter::run(path, |conn| {
                 Ok(duckdb_adapter::sidebar(conn)?
@@ -2260,6 +2292,13 @@ impl QueryEngine {
         primary_keys: Vec<String>,
         seek_after: Option<Value>,
     ) -> Result<QueryResult> {
+        if is_sql_server(manager, connection_id).await? {
+            if filters.iter().any(|filter| filter.enabled) || seek_after.is_some() {
+                return Err(anyhow!("Use a SELECT in the editor for filtered SQL Server queries"));
+            }
+            let mut client = manager.sql_server_session(connection_id).await?;
+            return sql_server_adapter::table_data(&mut client, table_name, limit, offset, sort_column.as_deref(), sort_direction.as_deref()).await;
+        }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
             let table_name = table_name.to_string();
             return duckdb_adapter::run(path, move |conn| {
@@ -2392,6 +2431,12 @@ impl QueryEngine {
         table_name: &str,
         filters: Vec<FilterConfig>,
     ) -> Result<u64> {
+        if is_sql_server(manager, connection_id).await? {
+            if filters.iter().any(|filter| filter.enabled) {
+                return Err(anyhow!("Use a SELECT in the editor for filtered SQL Server queries"));
+            }
+            return sql_server_adapter::count(&mut manager.sql_server_session(connection_id).await?, table_name).await;
+        }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
             if filters.iter().any(|filter| filter.enabled) {
                 return Err(anyhow!("Filters are not yet supported for DuckDB tables"));
@@ -2454,6 +2499,10 @@ impl QueryEngine {
         connection_id: &Uuid,
         table_name: &str,
     ) -> Result<TableMetadata> {
+        if is_sql_server(manager, connection_id).await? {
+            return Ok(TableMetadata { total_size: None, data_size: None, index_size: None,
+                comment: Some("Read-only SQL Server preview".into()) });
+        }
         if duckdb_path(manager, connection_id).await?.is_some() {
             return Ok(TableMetadata {
                 total_size: None,
@@ -2723,6 +2772,9 @@ impl QueryEngine {
         connection_id: &Uuid,
         table_name: &str,
     ) -> Result<TableStructure> {
+        if is_sql_server(manager, connection_id).await? {
+            return sql_server_adapter::structure(&mut manager.sql_server_session(connection_id).await?, table_name).await;
+        }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
             let table = table_name.to_string();
             return duckdb_adapter::run(path, move |conn| duckdb_adapter::structure(conn, &table))
@@ -3195,6 +3247,9 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<SidebarItem>> {
+        if is_sql_server(manager, connection_id).await? {
+            return sql_server_adapter::sidebar(&mut manager.sql_server_session(connection_id).await?).await;
+        }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
             return duckdb_adapter::run(path, duckdb_adapter::sidebar).await;
         }
@@ -3391,6 +3446,10 @@ impl QueryEngine {
         table_name: &str,
         schema: Option<&str>,
     ) -> Result<Vec<String>> {
+        if is_sql_server(manager, connection_id).await? {
+            let reference = postgres_table::encode(schema.unwrap_or("dbo"), table_name);
+            return Ok(Self::get_table_structure(manager, connection_id, &reference).await?.columns.into_iter().map(|column| column.name).collect());
+        }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
             let table = schema.map_or_else(
                 || table_name.to_string(),

@@ -12,7 +12,7 @@ import { connectionTargetChanged } from '../utils/connectionTarget';
 import { connectionIdentity, safetyModeDescription, safetyModeLabel, requiresProtectionDowngradeConfirmation } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
 import { aiAccessAfterEnvironmentChange, effectiveAiAccess } from '../utils/aiConnectionPolicy';
-import { CONNECTION_TYPES, filterConnectionTypes, filterOtherDatabases, moveConnectionTypeSelection, type ConnectionType } from '../utils/connectionTypes';
+import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection, type ConnectionType } from '../utils/connectionTypes';
 import { SshHostVerification } from './SshHostVerification';
 
 const cn = (...inputs: any[]) => twMerge(clsx(inputs));
@@ -21,6 +21,7 @@ const driverColor: Record<ConnectionType, string> = {
   MySql: 'bg-orange-500/15 text-orange-400',
   Sqlite: 'bg-emerald-500/15 text-emerald-400',
   DuckDb: 'bg-amber-500/15 text-amber-400',
+  SqlServer: 'bg-red-500/15 text-red-400',
 };
 
 export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenChange: (open: boolean) => void }) => {
@@ -30,6 +31,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const [showOtherDatabases, setShowOtherDatabases] = useState(false);
   const [unsupportedChoice, setUnsupportedChoice] = useState<string | null>(null);
   const isLocalFile = selectedType === 'Sqlite' || selectedType === 'DuckDb';
+  const isSqlServer = selectedType === 'SqlServer';
+  const readOnlyPreview = isReadOnlyPreview(selectedType);
+  const supportsSsh = !isLocalFile && !isSqlServer;
   const [name, setName] = useState('');
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('5432');
@@ -84,8 +88,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const chooseType = (type: ConnectionType) => {
     if (selectedType !== type && (isLocalFile || type === 'Sqlite' || type === 'DuckDb')) setDatabase('');
     setSelectedType(type);
-    if (type === 'Postgres') setPort('5432');
-    if (type === 'MySql') setPort('3306');
+    if (type !== 'Sqlite' && type !== 'DuckDb') setPort(String(defaultConnectionPort(type)));
     setError(null);
     setTestStatus(null);
   };
@@ -159,7 +162,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       setSelectedType(prefilledConfig.db_type || 'Postgres');
       setName(prefilledConfig.name || '');
       setHost(prefilledConfig.host || '127.0.0.1');
-      setPort(String(prefilledConfig.port || (prefilledConfig.db_type === 'MySql' ? 3306 : 5432)));
+      setPort(String(prefilledConfig.port || defaultConnectionPort(prefilledConfig.db_type)));
       setUser(prefilledConfig.username || '');
       setDatabase(prefilledConfig.database || '');
       setColor(prefilledConfig.color_tag || 'blue');
@@ -194,23 +197,23 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     port: isLocalFile ? null : parseInt(port),
     username: isLocalFile ? null : user,
     database: database,
-    ssl_enabled: !isLocalFile && sslEnabled,
-    ssl_mode: sslMode,
+    ssl_enabled: isSqlServer || (!isLocalFile && sslEnabled),
+    ssl_mode: isSqlServer ? 'verify-full' : sslMode,
     ssl_ca_path: sslCA || null,
-    ssl_cert_path: sslCert || null,
-    ssl_key_path: sslKey || null,
-    ssh_enabled: !isLocalFile && sshEnabled,
-    ssh_host: !isLocalFile && sshEnabled ? sshHost.trim() || null : null,
-    ssh_port: !isLocalFile && sshEnabled ? Number(sshPort) : null,
-    ssh_host_fingerprint: !isLocalFile && sshEnabled ? sshFingerprint || null : null,
-    ssh_username: !isLocalFile && sshEnabled ? sshUser || null : null,
+    ssl_cert_path: !isSqlServer ? sslCert || null : null,
+    ssl_key_path: !isSqlServer ? sslKey || null : null,
+    ssh_enabled: supportsSsh && sshEnabled,
+    ssh_host: supportsSsh && sshEnabled ? sshHost.trim() || null : null,
+    ssh_port: supportsSsh && sshEnabled ? Number(sshPort) : null,
+    ssh_host_fingerprint: supportsSsh && sshEnabled ? sshFingerprint || null : null,
+    ssh_username: supportsSsh && sshEnabled ? sshUser || null : null,
     ssh_auth_method: sshAuth,
-    ssh_password: !isLocalFile && sshEnabled ? sshPass || null : null,
-    ssh_private_key_path: !isLocalFile && sshEnabled ? sshKey || null : null,
+    ssh_password: supportsSsh && sshEnabled ? sshPass || null : null,
+    ssh_private_key_path: supportsSsh && sshEnabled ? sshKey || null : null,
     environment: tag,
     color_tag: color,
-    safety_mode: selectedType === 'DuckDb' ? 'Safe' : safetyMode,
-    ai_enabled: selectedType === 'DuckDb' ? false : aiEnabled,
+    safety_mode: readOnlyPreview ? 'Safe' : safetyMode,
+    ai_enabled: readOnlyPreview ? false : aiEnabled,
   });
 
   const validateForm = (): string | null => {
@@ -219,29 +222,30 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       if (!host.trim()) return 'Enter a database host.';
       if (!Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535) return 'Enter a valid database port (1-65535).';
       if (!user.trim()) return 'Enter a database user.';
-      if (sshEnabled) {
+      if (supportsSsh && sshEnabled) {
         if (!sshHost.trim() || !sshUser.trim()) return 'Enter an SSH host and user.';
         if (!Number.isInteger(Number(sshPort)) || Number(sshPort) < 1 || Number(sshPort) > 65535) return 'Enter a valid SSH port (1-65535).';
         if (!sshFingerprint) return 'Verify the SSH host fingerprint in the SSH settings before connecting.';
         if (sshAuth === 'key' && !sshKey.trim()) return 'Choose an SSH private key.';
       }
-      if (sslEnabled && Boolean(sslCert) !== Boolean(sslKey)) return 'Choose both a client certificate and private key.';
-      if (sslEnabled && sshEnabled && sslMode === 'verify-full') return 'Verify-full is not supported over SSH forwarding. Use verify-ca or connect directly.';
+      if (!isSqlServer && sslEnabled && Boolean(sslCert) !== Boolean(sslKey)) return 'Choose both a client certificate and private key.';
+      if (supportsSsh && sslEnabled && sshEnabled && sslMode === 'verify-full') return 'Verify-full is not supported over SSH forwarding. Use verify-ca or connect directly.';
     }
     return null;
   };
 
   const targetCandidate = (previous: typeof savedConnections[number]) => ({
     ...previous, type: selectedType, host, port: Number(port), username: user,
-    database, ssh_enabled: !isLocalFile && sshEnabled,
+    database, ssh_enabled: supportsSsh && sshEnabled,
     ssh_host: sshHost, ssh_port: Number(sshPort), ssh_username: sshUser,
     ssh_auth_method: sshAuth, ssh_private_key_path: sshKey,
   });
 
   const canSaveMetadataOnly = (previous: typeof savedConnections[number] | undefined): boolean => {
     if (!previous || password || sshPass || connectionTargetChanged(previous, targetCandidate(previous))) return false;
-    if (!isLocalFile && sshEnabled && (previous.ssh_host_fingerprint || '') !== sshFingerprint) return false;
+    if (supportsSsh && sshEnabled && (previous.ssh_host_fingerprint || '') !== sshFingerprint) return false;
     if (Boolean(previous.rememberCredentials) !== (!isLocalFile && rememberCredentials)) return false;
+    if (isSqlServer) return Boolean(previous.ssl_enabled) && previous.ssl_mode === 'verify-full' && (previous.ssl_ca_path || '') === sslCA;
     if (Boolean(previous.ssl_enabled) !== (!isLocalFile && sslEnabled)) return false;
     if (!sslEnabled || isLocalFile) return true;
     return (previous.ssl_mode || 'prefer') === sslMode
@@ -322,15 +326,15 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
         ssl_enabled: config.ssl_enabled,
         ssl_mode: config.ssl_mode,
         ssl_ca_path: !isLocalFile ? sslCA || undefined : undefined,
-        ssl_cert_path: !isLocalFile ? sslCert || undefined : undefined,
-        ssl_key_path: !isLocalFile ? sslKey || undefined : undefined,
+        ssl_cert_path: config.ssl_cert_path || undefined,
+        ssl_key_path: config.ssl_key_path || undefined,
         ssh_enabled: config.ssh_enabled,
         ssh_host: config.ssh_host || undefined,
         ssh_port: config.ssh_port || undefined,
         ssh_host_fingerprint: config.ssh_host_fingerprint || undefined,
         ssh_username: config.ssh_username || undefined,
         ssh_auth_method: config.ssh_auth_method,
-        ssh_private_key_path: !isLocalFile ? sshKey || undefined : undefined,
+        ssh_private_key_path: config.ssh_private_key_path || undefined,
         environment: tag as 'local' | 'test' | 'dev' | 'staging' | 'production',
         color: color,
         safetyMode: config.safety_mode,
@@ -339,12 +343,12 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       };
       if (previous && canSaveMetadataOnly(previous)) {
         if (useDatabaseStore.getState().openConnectionIds.includes(previous.id)
-          && safetyMode !== (previous.safetyMode || 'Silent')) {
-          await invoke('set_connection_safety_mode', { connectionId: previous.id, mode: safetyMode });
+          && config.safety_mode !== (previous.safetyMode || 'Silent')) {
+          await invoke('set_connection_safety_mode', { connectionId: previous.id, mode: config.safety_mode });
         }
         if (useDatabaseStore.getState().openConnectionIds.includes(previous.id)) {
           savedConnection.aiEnabled = await invoke<boolean>('set_connection_ai_metadata', {
-            connectionId: previous.id, environment: tag, aiEnabled,
+            connectionId: previous.id, environment: tag, aiEnabled: config.ai_enabled,
           });
         }
         updateConnection(previous.id, savedConnection);
@@ -686,7 +690,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <label className="space-y-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
                       Write protection
-                      <select value={selectedType === 'DuckDb' ? 'Safe' : safetyMode} disabled={selectedType === 'DuckDb'} onChange={async (e) => {
+                      <select value={readOnlyPreview ? 'Safe' : safetyMode} disabled={readOnlyPreview} onChange={async (e) => {
                         const next = e.target.value as typeof safetyMode;
                         if (requiresProtectionDowngradeConfirmation(safetyMode, next) && await requestReview({
                           title: 'Lower write protection?', description: `${identity.description}\n${safetyModeDescription(next)}`,
@@ -698,7 +702,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         <option value="Alert">{safetyModeLabel.Alert}</option>
                         <option value="Silent">{safetyModeLabel.Silent}</option>
                       </select>
-                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{selectedType === 'DuckDb' ? 'DuckDB files are always read-only.' : safetyModeDescription(safetyMode)}</span>
+                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' ? 'DuckDB files are always read-only.' : safetyModeDescription(safetyMode)}</span>
                     </label>
                     {!isLocalFile && (
                       <label className="flex items-center gap-2 self-end min-h-[34px] text-xs text-gray-300 normal-case">
@@ -710,15 +714,15 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   <label className="flex items-start gap-2 rounded border border-[#333] bg-[#252525] px-3 py-2 text-xs text-gray-300">
                     <input
                       type="checkbox"
-                      checked={selectedType === 'DuckDb' ? false : aiEnabled}
-                      disabled={pendingProductionTransition || selectedType === 'DuckDb'}
+                      checked={!readOnlyPreview && aiEnabled}
+                      disabled={pendingProductionTransition || readOnlyPreview}
                       onChange={(event) => setAiEnabled(event.target.checked)}
                       className="mt-0.5"
                     />
                     <span>
                       Allow AI assistance for this connection
                       <span className="block mt-1 text-[11px] text-gray-500">
-                        {pendingProductionTransition
+                        {readOnlyPreview ? 'AI is disabled for this preview.' : pendingProductionTransition
                           ? 'Save the production tag first, then reopen this connection to explicitly enable AI.'
                           : 'AI may send schema details and prompts when you use it. Production connections require explicit opt-in.'}
                       </span>
@@ -735,7 +739,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         </div>
                         <div className="space-y-1.5">
                           <label htmlFor="connection-port" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Port</label>
-                          <input id="connection-port" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="5432" value={port} onChange={(e) => setPort(e.target.value)} />
+                          <input id="connection-port" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={String(defaultConnectionPort(selectedType))} value={port} onChange={(e) => setPort(e.target.value)} />
                         </div>
                       </div>
 
@@ -752,7 +756,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
 
                       <div className="space-y-1.5">
                         <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database</label>
-                        <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="postgres" value={database} onChange={(e) => setDatabase(e.target.value)} />
+                        <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isSqlServer ? 'Database name' : 'postgres'} value={database} onChange={(e) => setDatabase(e.target.value)} />
                       </div>
                     </>
                   ) : (
@@ -766,7 +770,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   )}
 
                   {/* Over SSH Section */}
-                  {!isLocalFile && (
+                  {supportsSsh && (
                     <div className="space-y-3 pt-2">
                       <button 
                         onClick={() => setSshEnabled(!sshEnabled)}
@@ -832,7 +836,16 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   )}
 
                   {/* SSL Mode Settings */}
-                  {!isLocalFile && (
+                  {isSqlServer && <div className="space-y-2 rounded border border-border bg-surface px-3 py-2 text-text-primary">
+                    <p className="text-xs font-semibold">Verified TLS required</p>
+                    <p className="text-[11px] text-text-secondary">Use the hostname from the server certificate. If it was issued by a private CA, choose that CA's certificate.</p>
+                    <label htmlFor="sql-server-ca" className="text-[11px] font-medium">CA certificate (optional)</label>
+                    <div className="flex gap-2">
+                      <input id="sql-server-ca" value={sslCA} onChange={event => setSslCA(event.target.value)} className="min-w-0 flex-1 rounded border border-border bg-background px-3 py-1.5 text-xs" />
+                      <button type="button" onClick={() => pickFile(setSslCA)} className="rounded border border-border px-3 py-1.5 text-xs hover:bg-hover">Choose File</button>
+                    </div>
+                  </div>}
+                  {!isLocalFile && !isSqlServer && (
                     <div className="space-y-3 pt-2">
                       <button 
                         onClick={() => setSslEnabled(!sslEnabled)}

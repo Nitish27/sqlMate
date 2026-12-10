@@ -1,10 +1,11 @@
 import type { SavedConnection } from '../store/databaseStore';
+import { defaultConnectionPort } from './connectionTypes';
 
 const networkFields = ['host', 'username', 'ssh_enabled'] as const;
 
 const sshFields = ['ssh_host', 'ssh_port', 'ssh_username', 'ssh_auth_method', 'ssh_private_key_path'] as const;
 
-const effectivePort = (connection: SavedConnection) => connection.port || (connection.type === 'Postgres' ? 5432 : 3306);
+const effectivePort = (connection: SavedConnection) => connection.port || defaultConnectionPort(connection.type);
 const isFileConnection = (connection: SavedConnection) => connection.type === 'Sqlite' || connection.type === 'DuckDb';
 
 export const connectionTargetChanged = (previous: SavedConnection, next: SavedConnection): boolean =>

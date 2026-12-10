@@ -13,6 +13,8 @@ pub mod read_only_sql;
 pub mod relationships;
 pub mod row_commit;
 pub mod schema_snapshot;
+mod sql_server_policy;
+mod sql_server_adapter;
 pub mod telemetry;
 
 use ai_review::{AiFailedQueryStore, AiProviderTestStore, AiReviewStore};
@@ -28,6 +30,13 @@ pub enum DatabaseType {
     MySql,
     Sqlite,
     DuckDb,
+    SqlServer,
+}
+
+impl DatabaseType {
+    pub fn is_read_only_preview(&self) -> bool {
+        matches!(self, Self::DuckDb | Self::SqlServer)
+    }
 }
 
 use std::collections::HashMap;
@@ -66,7 +75,7 @@ pub struct ConnectionConfig {
 
 impl ConnectionConfig {
     pub fn ai_allowed(&self) -> bool {
-        if matches!(self.db_type, DatabaseType::DuckDb) {
+        if self.db_type.is_read_only_preview() {
             return false;
         }
         match self.environment.as_deref().map(str::trim) {

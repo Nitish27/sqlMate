@@ -30,7 +30,8 @@
 
 ## Features
 
-- **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, and local DuckDB files.
+- **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, and Microsoft SQL Server (read-only preview).
+- **SQL Server (read-only preview)**: Connect to one database per profile using a SQL login with read-only permissions. Browse schema-qualified tables and views, inspect columns, page through rows, and run one bounded T-SQL `SELECT` at a time.
 - **DuckDB (read-only preview)**: Open an existing `.duckdb` file, browse tables and views, run one bounded `SELECT` at a time, and profile a bounded table sample. DuckDB connections cannot edit data, import or export tables, compare databases, or use the relationship map yet; external file access from SQL and extension autoloading are disabled.
 - **AI Assistant**: Generate, explain, and fix SQL with your own Gemini, Groq, Claude, or OpenAI API key. Review the outbound request and proposed SQL before use.
 - **Modern Sidebar Experience**:
@@ -93,6 +94,14 @@
 In the connection editor, enable SSH, enter the host and port, and choose **Check fingerprint**. The check does not send SSH credentials. Ask your server administrator for the SHA256 fingerprint of the server's host key over a trusted channel. Enter that fingerprint, choose **Trust matching fingerprint**, then **Save & Connect**. **Test Connection** does not save the fingerprint.
 
 Existing SSH connections need this one-time review. SqlMate stores the trusted fingerprint per connection and does not import your OpenSSH `known_hosts` file. If a key changes, confirm the reason and new fingerprint with your administrator before replacing it. If you cannot confirm it, do not connect.
+
+### SQL Server Preview
+
+Choose **Microsoft SQL Server** in the connection picker. Enter the hostname from the server certificate, the TCP port (default `1433`), a database name, and a SQL login with only the read permissions you need in that database. For a private CA, choose a single CA certificate (`.pem`, `.crt`, or `.der`). SqlMate does not offer a certificate-verification bypass, and its SELECT restrictions are not a substitute for database permissions.
+
+The preview supports one database per profile and one SELECT at a time, with up to 10,000 rows and 16 MiB per query result. Use T-SQL in the editor for filters. SSH, integrated authentication, Entra ID, named instance discovery, Azure SQL routing, and write operations are not supported in this preview.
+
+For integration testing on x86-64 Linux with Docker and OpenSSL, review Microsoft's [SQL Server container setup and license terms](https://learn.microsoft.com/sql/linux/quickstart-install-connect-docker). After accepting the terms, run `ACCEPT_EULA=Y bash scripts/sql-server-smoke.sh` to start a disposable fixture, verify certificate trust and read-only browsing, and stop the fixture. Do not point the smoke test at a production server.
 
 ### AI Assistant
 

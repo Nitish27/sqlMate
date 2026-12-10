@@ -283,6 +283,17 @@ async fn authorize_execution(
         .execution_context(&connection_id)
         .await
         .map_err(|e| e.to_string())?;
+    let config = state.connection_manager.get_config(&connection_id).await.map_err(|error| error.to_string())?;
+    if matches!(config.db_type, DatabaseType::SqlServer) {
+        if database != expected_database {
+            return Err("The database changed. Review the target and try again.".into());
+        }
+        if !matches!(operation, Operation::Sql(_)) || mode != SafetyMode::Safe {
+            return Err("SQL Server preview blocks data changes".into());
+        }
+        // The engine validates these statements with the T-SQL parser before connecting.
+        return Ok((guard, mode));
+    }
     state
         .execution_policy
         .authorize(
@@ -403,6 +414,7 @@ async fn execute_query_streaming(
             DatabaseType::DuckDb => {
                 return Err("Query parameters are not yet supported for DuckDB".to_string())
             }
+            DatabaseType::SqlServer => return Err("Query parameters are not supported in the SQL Server preview".into()),
         };
         Some(compile_query(&sql, parameters, dialect)?)
     } else {

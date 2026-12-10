@@ -18,6 +18,7 @@ import { requestExecutionApproval } from '../utils/executionPolicy';
 import type { QueryPlanResult } from '../utils/queryPlan';
 import { findQueryParameters, type QueryParameter } from '../utils/queryParameters';
 import { connectionTargetFingerprint } from '../utils/connectionTarget';
+import { isReadOnlyPreview } from '../utils/connectionTypes';
 import { captureQueryResultExport, type QueryResultExportSnapshot } from '../utils/queryResultExport';
 
 interface TabContentQueryProps {
@@ -33,6 +34,8 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
   const tab = useMemo(() => tabs.find(t => t.id === id), [tabs, id]);
   const connection = savedConnections.find(saved => saved.id === connectionId);
   const databaseType = connection?.type;
+  const readOnlyPreview = isReadOnlyPreview(databaseType);
+  const previewName = databaseType === 'SqlServer' ? 'SQL Server' : 'DuckDB';
   const editorRef = useRef<SQLEditorHandle | null>(null);
   const preparingRef = useRef(false);
   const planRequestRef = useRef(0);
@@ -159,7 +162,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
   const beautifySql = () => {
     try {
       const formatted = format(query, {
-        language: 'sql',
+        language: databaseType === 'SqlServer' ? 'transactsql' : 'sql',
         keywordCase: 'upper',
       });
       handleQueryChange(formatted);
@@ -236,8 +239,8 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
 
   const runEditorQuery = async (mode: SqlExecutionMode) => {
     if (isLoading || planLoading || preparingRef.current || pendingParameters || exportSnapshot) return;
-    if (databaseType === 'DuckDb' && mode === 'all') {
-      setExecutionNotice('DuckDB runs one read-only SELECT at a time. Place the cursor in a query and use Run Current.');
+    if (readOnlyPreview && mode === 'all') {
+      setExecutionNotice(`${previewName} runs one read-only SELECT at a time. Place the cursor in a query and use Run Current.`);
       return;
     }
     if (!databaseType) {
@@ -251,8 +254,8 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
     }
     const sqlToRun = resolution.target.sql;
     const names = findQueryParameters(sqlToRun);
-    if (databaseType === 'DuckDb' && names.length > 0) {
-      setExecutionNotice('Named query parameters are not yet supported for DuckDB.');
+    if (readOnlyPreview && names.length > 0) {
+      setExecutionNotice(`Named query parameters are not yet supported for ${previewName}.`);
       return;
     }
     if (names.length > 0) {
@@ -272,8 +275,8 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
   };
 
   const explainEditorQuery = async () => {
-    if (databaseType === 'DuckDb') {
-      setExecutionNotice('EXPLAIN is not yet supported for DuckDB.');
+    if (readOnlyPreview) {
+      setExecutionNotice(`Query plans are not yet supported for ${previewName}.`);
       return;
     }
     if (isLoading || planLoading || preparingRef.current) return;
@@ -400,7 +403,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
                   Run {executionScope === 'selection' ? 'Selection' : 'Current'}
                   <span className="text-text-muted">{shortcutModifier}+Enter</span>
                 </DropdownMenu.Item>
-                {databaseType !== 'DuckDb' && <DropdownMenu.Item
+                {!readOnlyPreview && <DropdownMenu.Item
                   onSelect={() => runEditorQuery('all')}
                   className="flex items-center justify-between gap-4 px-3 py-2 rounded outline-none data-[highlighted]:bg-accent/20 cursor-pointer"
                 >
@@ -415,7 +418,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
         <button
           onMouseDown={(event) => event.preventDefault()}
           onClick={explainEditorQuery}
-          disabled={isLoading || planLoading || databaseType === 'DuckDb'}
+          disabled={isLoading || planLoading || readOnlyPreview}
           title={`Explain current SELECT (${shortcutModifier}+Alt+E)`}
           className="flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-bold text-text-secondary hover:bg-hover hover:text-text-primary disabled:opacity-50 disabled:cursor-not-allowed"
         >
@@ -444,7 +447,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
 
         <div className="w-[1px] h-4 bg-border-strong mx-1" />
 
-        {databaseType !== 'DuckDb' && <button ref={assistantButtonRef} onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen} aria-controls="query-ai-assistant" className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] transition-colors ${assistantOpen ? 'bg-accent/15 text-accent' : 'text-text-muted hover:text-accent hover:bg-hover'}`}>
+        {!readOnlyPreview && <button ref={assistantButtonRef} onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen} aria-controls="query-ai-assistant" className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] transition-colors ${assistantOpen ? 'bg-accent/15 text-accent' : 'text-text-muted hover:text-accent hover:bg-hover'}`}>
           <Sparkles size={14} /> AI Assistant
         </button>}
 
@@ -464,9 +467,9 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
         </div>
       )}
 
-      {(connection?.safetyMode === 'Safe' || databaseType === 'DuckDb') && !executionNotice && (
+      {(connection?.safetyMode === 'Safe' || readOnlyPreview) && !executionNotice && (
         <div role="status" className="px-4 py-2 text-xs text-text-secondary bg-surface border-b border-border">
-          {databaseType === 'DuckDb' ? 'DuckDB file is open read-only. Run one SELECT at a time; writes and external file access are blocked.' : 'Safe mode runs one SELECT at a time in a read-only database context. Writes remain blocked; use a read-only database account for stronger protection.'}
+          {databaseType === 'SqlServer' ? 'SQL Server preview runs one SELECT at a time. Use a SQL login with read-only permissions.' : databaseType === 'DuckDb' ? 'DuckDB file is open read-only. Run one SELECT at a time; writes and external file access are blocked.' : 'Safe mode runs one SELECT at a time in a read-only database context. Writes remain blocked; use a read-only database account for stronger protection.'}
         </div>
       )}
 

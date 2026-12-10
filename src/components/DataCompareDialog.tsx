@@ -62,7 +62,7 @@ export function DataCompareDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
 
-  const openConnections = savedConnections.filter(connection => openConnectionIds.includes(connection.id));
+  const openConnections = savedConnections.filter(connection => connection.type !== 'SqlServer' && openConnectionIds.includes(connection.id));
   const sourceConnection = openConnections.find(connection => connection.id === sourceId);
   const targets = comparableTargets(sourceConnection, savedConnections, openConnectionIds);
   const targetConnection = targets.find(connection => connection.id === targetId);

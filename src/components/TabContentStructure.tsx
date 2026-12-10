@@ -12,6 +12,7 @@ interface TabContentStructureProps {
 
 export const TabContentStructure = ({ tableName, connectionId, tabId }: TabContentStructureProps) => {
   const { setTableStructure, tabs } = useDatabaseStore();
+  const isSqlServer = useDatabaseStore(state => state.savedConnections.find(connection => connection.id === connectionId)?.type === 'SqlServer');
   const activeTab = tabs.find(t => t.id === tabId);
   const [loading, setLoading] = useState(false);
   const structure = activeTab?.tableStructure;
@@ -134,7 +135,7 @@ export const TabContentStructure = ({ tableName, connectionId, tabId }: TabConte
                   ))}
                   {structure.indexes.length === 0 && (
                     <tr>
-                      <td colSpan={3} className="px-4 py-8 text-center text-text-muted italic">No indexes found</td>
+                      <td colSpan={3} className="px-4 py-8 text-center text-text-muted italic">{isSqlServer ? 'Index details are not available in the SQL Server preview' : 'No indexes found'}</td>
                     </tr>
                   )}
                 </tbody>
@@ -168,7 +169,7 @@ export const TabContentStructure = ({ tableName, connectionId, tabId }: TabConte
                   ))}
                   {structure.constraints.length === 0 && (
                     <tr>
-                      <td colSpan={3} className="px-4 py-8 text-center text-text-muted italic">No constraints found</td>
+                      <td colSpan={3} className="px-4 py-8 text-center text-text-muted italic">{isSqlServer ? 'Constraint details are not available in the SQL Server preview' : 'No constraints found'}</td>
                     </tr>
                   )}
                 </tbody>

@@ -9,12 +9,21 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 });
-const { CONNECTION_TYPES, OTHER_DATABASES, filterConnectionTypes, filterOtherDatabases, moveConnectionTypeSelection } = await import(
+const { CONNECTION_TYPES, OTHER_DATABASES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
 );
 
 test('the chooser offers only supported drivers', () => {
-  assert.deepEqual(CONNECTION_TYPES.map(type => type.id), ['Postgres', 'MySql', 'Sqlite', 'DuckDb']);
+  assert.deepEqual(CONNECTION_TYPES.map(type => type.id), ['Postgres', 'MySql', 'Sqlite', 'DuckDb', 'SqlServer']);
+});
+
+test('SQL Server is a TCP driver with locked read-only mode', () => {
+  const [driver] = filterConnectionTypes('mssql');
+  assert.equal(driver.kind, 'server');
+  assert.equal(driver.id, 'SqlServer');
+  assert.equal(defaultConnectionPort(driver.id), 1433);
+  assert.equal(isReadOnlyPreview(driver.id), true);
+  assert.deepEqual(filterOtherDatabases('sql server'), []);
 });
 
 test('search finds database names and compatible aliases', () => {
@@ -30,7 +39,7 @@ test('keyboard selection wraps and handles an empty search', () => {
 });
 
 test('unsupported databases are discoverable but never offered as working drivers', () => {
-  assert.deepEqual(filterOtherDatabases('sql server'), ['Microsoft SQL Server']);
+  assert.deepEqual(filterOtherDatabases('redis'), ['Redis']);
   assert.ok(OTHER_DATABASES.includes('Redis'));
   assert.ok(CONNECTION_TYPES.every(type => !OTHER_DATABASES.includes(type.name)));
 });
