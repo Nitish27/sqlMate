@@ -284,14 +284,14 @@ async fn authorize_execution(
         .await
         .map_err(|e| e.to_string())?;
     let config = state.connection_manager.get_config(&connection_id).await.map_err(|error| error.to_string())?;
-    if matches!(config.db_type, DatabaseType::SqlServer) {
+    if matches!(config.db_type, DatabaseType::SqlServer | DatabaseType::ClickHouse) {
         if database != expected_database {
             return Err("The database changed. Review the target and try again.".into());
         }
         if !matches!(operation, Operation::Sql(_)) || mode != SafetyMode::Safe {
-            return Err("SQL Server preview blocks data changes".into());
+            return Err("This read-only preview blocks data changes".into());
         }
-        // The engine validates these statements with the T-SQL parser before connecting.
+        // These engines validate SQL with their own dialect before sending it.
         return Ok((guard, mode));
     }
     state
@@ -415,6 +415,7 @@ async fn execute_query_streaming(
                 return Err("Query parameters are not yet supported for DuckDB".to_string())
             }
             DatabaseType::SqlServer => return Err("Query parameters are not supported in the SQL Server preview".into()),
+            DatabaseType::ClickHouse => return Err("Query parameters are not supported in the ClickHouse preview".into()),
         };
         Some(compile_query(&sql, parameters, dialect)?)
     } else {

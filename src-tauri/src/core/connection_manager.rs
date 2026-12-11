@@ -1,4 +1,4 @@
-use crate::core::{duckdb_adapter, execution_policy::SafetyMode, sql_server_adapter, ConnectionConfig, DatabaseType};
+use crate::core::{clickhouse_adapter, duckdb_adapter, execution_policy::SafetyMode, sql_server_adapter, ConnectionConfig, DatabaseType};
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine as _};
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
@@ -162,7 +162,7 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
                 return Err(anyhow!("Database file path is required"));
             }
         }
-        DatabaseType::Postgres | DatabaseType::MySql | DatabaseType::SqlServer => {
+        DatabaseType::Postgres | DatabaseType::MySql | DatabaseType::SqlServer | DatabaseType::ClickHouse => {
             if config.host.as_deref().unwrap_or_default().trim().is_empty() {
                 return Err(anyhow!("Database host is required"));
             }
@@ -178,7 +178,7 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
             {
                 return Err(anyhow!("Database user is required"));
             }
-            if matches!(config.db_type, DatabaseType::Postgres | DatabaseType::SqlServer)
+            if matches!(config.db_type, DatabaseType::Postgres | DatabaseType::SqlServer | DatabaseType::ClickHouse)
                 && config
                     .database
                     .as_deref()
@@ -196,6 +196,14 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
                     return Err(anyhow!("SQL Server requires TLS with server identity verification"));
                 }
             }
+            if matches!(config.db_type, DatabaseType::ClickHouse) {
+                if config.ssh_enabled || config.ssl_cert_path.is_some() || config.ssl_key_path.is_some() {
+                    return Err(anyhow!("ClickHouse preview supports direct HTTPS without SSH or client certificates"));
+                }
+                if !config.ssl_enabled || config.ssl_mode.as_deref() != Some("verify-full") {
+                    return Err(anyhow!("ClickHouse requires HTTPS with server identity verification"));
+                }
+            }
             if config.ssl_enabled {
                 match config.db_type {
                     DatabaseType::Postgres => {
@@ -204,7 +212,7 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
                     DatabaseType::MySql => {
                         mysql_ssl_mode(config)?;
                     }
-                    DatabaseType::SqlServer => {},
+                    DatabaseType::SqlServer | DatabaseType::ClickHouse => {},
                     DatabaseType::Sqlite | DatabaseType::DuckDb => unreachable!(),
                 }
                 if config.ssh_enabled && config.ssl_mode.as_deref() == Some("verify-full") {
@@ -265,6 +273,7 @@ pub struct ConnectionManager {
     postgres_pools: Arc<Mutex<HashMap<Uuid, PgPool>>>,
     mysql_pools: Arc<Mutex<HashMap<Uuid, MySqlPool>>>,
     sqlite_pools: Arc<Mutex<HashMap<Uuid, SqlitePool>>>,
+    clickhouse_sessions: Mutex<HashMap<Uuid, clickhouse_adapter::Session>>,
     configs: Arc<Mutex<HashMap<Uuid, ConnectionConfig>>>,
     passwords: Arc<Mutex<HashMap<Uuid, Option<String>>>>,
     tunnels: Arc<Mutex<HashMap<Uuid, Arc<SshTunnel>>>>,
@@ -277,6 +286,7 @@ impl ConnectionManager {
             postgres_pools: Arc::new(Mutex::new(HashMap::new())),
             mysql_pools: Arc::new(Mutex::new(HashMap::new())),
             sqlite_pools: Arc::new(Mutex::new(HashMap::new())),
+            clickhouse_sessions: Mutex::new(HashMap::new()),
             configs: Arc::new(Mutex::new(HashMap::new())),
             passwords: Arc::new(Mutex::new(HashMap::new())),
             tunnels: Arc::new(Mutex::new(HashMap::new())),
@@ -331,8 +341,16 @@ impl ConnectionManager {
                 let mut client = sql_server_adapter::connect(&config, password.as_deref()).await?;
                 sql_server_adapter::verify_read_account(&mut client).await
             }
+            DatabaseType::ClickHouse => {
+                let session = clickhouse_adapter::connect(&config, password.as_deref()).await?;
+                self.clickhouse_sessions.lock().await.insert(id, session);
+                Ok(())
+            }
         };
         result?;
+        if !matches!(config.db_type, DatabaseType::ClickHouse) {
+            self.clickhouse_sessions.lock().await.remove(&id);
+        }
         match config.db_type {
             DatabaseType::Postgres => {
                 let stale_mysql = self.mysql_pools.lock().await.remove(&id);
@@ -354,7 +372,7 @@ impl ConnectionManager {
                     pool.close().await;
                 }
             }
-            DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::SqlServer => {
+            DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::SqlServer | DatabaseType::ClickHouse => {
                 let stale_postgres = self.postgres_pools.lock().await.remove(&id);
                 let stale_mysql = self.mysql_pools.lock().await.remove(&id);
                 if let Some(pool) = stale_postgres {
@@ -393,7 +411,7 @@ impl ConnectionManager {
                 DatabaseType::Postgres => "postgres".to_string(),
                 DatabaseType::MySql => String::new(),
                 DatabaseType::Sqlite => String::new(),
-                DatabaseType::DuckDb | DatabaseType::SqlServer => String::new(),
+                DatabaseType::DuckDb | DatabaseType::SqlServer | DatabaseType::ClickHouse => String::new(),
             });
         Ok((database, config.safety_mode))
     }
@@ -552,7 +570,7 @@ impl ConnectionManager {
         let remote_db_port = config.port.unwrap_or(match config.db_type {
             DatabaseType::Postgres => 5432,
             DatabaseType::MySql => 3306,
-            DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::SqlServer => unreachable!(),
+            DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::SqlServer | DatabaseType::ClickHouse => unreachable!(),
         });
 
         let sess_arc = Arc::new(std::sync::Mutex::new(sess));
@@ -854,6 +872,7 @@ impl ConnectionManager {
             }
             DatabaseType::DuckDb => Err(anyhow!("DuckDB file connections cannot switch databases")),
             DatabaseType::SqlServer => Err(anyhow!("Create a separate SQL Server connection for another database")),
+            DatabaseType::ClickHouse => Err(anyhow!("Create a separate ClickHouse connection for another database")),
         };
 
         if result.is_ok() {
@@ -885,6 +904,7 @@ impl ConnectionManager {
         let postgres = self.postgres_pools.lock().await.remove(id);
         let mysql = self.mysql_pools.lock().await.remove(id);
         let sqlite = self.sqlite_pools.lock().await.remove(id);
+        self.clickhouse_sessions.lock().await.remove(id);
         if let Some(pool) = postgres {
             pool.close().await;
         }
@@ -929,6 +949,11 @@ impl ConnectionManager {
             return Err(anyhow!("Not a SQL Server connection"));
         }
         sql_server_adapter::connect(&config, password.as_deref()).await
+    }
+
+    pub(super) async fn clickhouse_session(&self, id: &Uuid) -> Result<clickhouse_adapter::Session> {
+        self.clickhouse_sessions.lock().await.get(id).cloned()
+            .ok_or_else(|| anyhow!("ClickHouse connection is not open"))
     }
 
     pub async fn get_mysql_pools(

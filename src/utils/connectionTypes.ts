@@ -1,8 +1,9 @@
-export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer';
+export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer' | 'ClickHouse';
 
-export const isReadOnlyPreview = (type?: ConnectionType) => type === 'DuckDb' || type === 'SqlServer';
+export const isSingleDatabasePreview = (type?: ConnectionType) => type === 'SqlServer' || type === 'ClickHouse';
+export const isReadOnlyPreview = (type?: ConnectionType) => type === 'DuckDb' || isSingleDatabasePreview(type);
 
-export const defaultConnectionPort = (type?: ConnectionType) => type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
+export const defaultConnectionPort = (type?: ConnectionType) => type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 
 export const CONNECTION_TYPES: ReadonlyArray<{
   id: ConnectionType;
@@ -16,6 +17,7 @@ export const CONNECTION_TYPES: ReadonlyArray<{
   { id: 'Sqlite', name: 'SQLite', description: 'Open a local SQLite database file', kind: 'file', keywords: 'sqlite file local' },
   { id: 'DuckDb', name: 'DuckDB', description: 'Open a local file, read-only preview', kind: 'file', keywords: 'duckdb file local read only' },
   { id: 'SqlServer', name: 'Microsoft SQL Server', description: 'Connect with SQL authentication and verified TLS, read-only preview', kind: 'server', keywords: 'mssql sql server tsql t-sql' },
+  { id: 'ClickHouse', name: 'ClickHouse', description: 'Connect over HTTPS with a read-only account, preview', kind: 'server', keywords: 'clickhouse cloud analytics' },
 ];
 
 export const filterConnectionTypes = (query: string) => {
@@ -26,7 +28,7 @@ export const filterConnectionTypes = (query: string) => {
 };
 
 export const OTHER_DATABASES = [
-  'Amazon Redshift', 'Cassandra', 'ClickHouse',
+  'Amazon Redshift', 'Cassandra',
   'BigQuery', 'DynamoDB', 'Elasticsearch', 'libSQL', 'Cloudflare D1',
   'MongoDB', 'Snowflake', 'Redis', 'Oracle', 'CockroachDB',
   'Greenplum', 'Vertica', 'SingleStore',

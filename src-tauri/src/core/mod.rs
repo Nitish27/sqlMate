@@ -2,6 +2,7 @@ pub mod ai_adapters;
 pub mod ai_credentials;
 pub mod ai_review;
 pub mod ai_service;
+mod clickhouse_adapter;
 pub mod connection_manager;
 pub mod data_compare;
 pub mod duckdb_adapter;
@@ -31,11 +32,12 @@ pub enum DatabaseType {
     Sqlite,
     DuckDb,
     SqlServer,
+    ClickHouse,
 }
 
 impl DatabaseType {
     pub fn is_read_only_preview(&self) -> bool {
-        matches!(self, Self::DuckDb | Self::SqlServer)
+        matches!(self, Self::DuckDb | Self::SqlServer | Self::ClickHouse)
     }
 }
 

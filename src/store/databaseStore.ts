@@ -16,7 +16,7 @@ import { isThemePreference, resolveThemePreference, type ResolvedTheme, type The
 import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
 import { sanitizeConnections } from '../utils/connectionCredentials';
-import { isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
+import { isReadOnlyPreview, isSingleDatabasePreview, type ConnectionType } from '../utils/connectionTypes';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
@@ -597,7 +597,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   setShowConnectionModal: (show) => set({ showConnectionModal: show }),
   setShowConnectionSelector: (show) => set({ showConnectionSelector: show }),
   setShowDatabaseSelector: (show) => set((state) => ({ showDatabaseSelector: show
-    && !state.savedConnections.some(conn => conn.id === state.activeConnectionId && conn.type === 'SqlServer') })),
+    && !state.savedConnections.some(conn => conn.id === state.activeConnectionId && isSingleDatabasePreview(conn.type)) })),
   setShowImportDialog: (show) => set({ showImportDialog: show }),
   setShowExportDialog: (show) => set({ showExportDialog: show }),
   setSidebarViewMode: (mode) => set({ sidebarViewMode: mode }),
@@ -684,7 +684,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   connect: async (conn, credentials) => {
     try {
       const remember = credentials?.remember ?? conn.rememberCredentials ?? false;
-      const initialDatabase = (conn.type === 'SqlServer' ? conn.database : get().activeDatabases[conn.id] || conn.database)
+      const initialDatabase = (isSingleDatabasePreview(conn.type) ? conn.database : get().activeDatabases[conn.id] || conn.database)
         || (conn.type === 'Postgres' ? 'postgres' : null);
       const config = {
         id: conn.id,
