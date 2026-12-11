@@ -35,7 +35,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
   const connection = savedConnections.find(saved => saved.id === connectionId);
   const databaseType = connection?.type;
   const readOnlyPreview = isReadOnlyPreview(databaseType);
-  const previewName = databaseType === 'SqlServer' ? 'SQL Server' : 'DuckDB';
+  const previewName = databaseType === 'ClickHouse' ? 'ClickHouse' : databaseType === 'SqlServer' ? 'SQL Server' : 'DuckDB';
   const editorRef = useRef<SQLEditorHandle | null>(null);
   const preparingRef = useRef(false);
   const planRequestRef = useRef(0);
@@ -469,7 +469,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
 
       {(connection?.safetyMode === 'Safe' || readOnlyPreview) && !executionNotice && (
         <div role="status" className="px-4 py-2 text-xs text-text-secondary bg-surface border-b border-border">
-          {databaseType === 'SqlServer' ? 'SQL Server preview runs one SELECT at a time. Use a SQL login with read-only permissions.' : databaseType === 'DuckDb' ? 'DuckDB file is open read-only. Run one SELECT at a time; writes and external file access are blocked.' : 'Safe mode runs one SELECT at a time in a read-only database context. Writes remain blocked; use a read-only database account for stronger protection.'}
+          {databaseType === 'ClickHouse' ? 'ClickHouse preview runs one bounded SELECT at a time over HTTPS.' : databaseType === 'SqlServer' ? 'SQL Server preview runs one SELECT at a time. Use a SQL login with read-only permissions.' : databaseType === 'DuckDb' ? 'DuckDB file is open read-only. Run one SELECT at a time; writes and external file access are blocked.' : 'Safe mode runs one SELECT at a time in a read-only database context. Writes remain blocked; use a read-only database account for stronger protection.'}
         </div>
       )}
 

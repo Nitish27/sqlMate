@@ -212,7 +212,7 @@ export const WelcomeConnectionManager = () => {
                   color: `var(--color-${conn.color || 'blue'}-500, #3b82f6)`
                 }}
               >
-                {conn.type === 'SqlServer' ? 'MS' : conn.type.substring(0, 2)}
+                {conn.type === 'SqlServer' ? 'MS' : conn.type === 'ClickHouse' ? 'Ch' : conn.type.substring(0, 2)}
               </div>
               
               <div className="flex-1 min-w-0">

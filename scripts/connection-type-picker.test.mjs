@@ -14,7 +14,16 @@ const { CONNECTION_TYPES, OTHER_DATABASES, defaultConnectionPort, filterConnecti
 );
 
 test('the chooser offers only supported drivers', () => {
-  assert.deepEqual(CONNECTION_TYPES.map(type => type.id), ['Postgres', 'MySql', 'Sqlite', 'DuckDb', 'SqlServer']);
+  assert.deepEqual(CONNECTION_TYPES.map(type => type.id), ['Postgres', 'MySql', 'Sqlite', 'DuckDb', 'SqlServer', 'ClickHouse']);
+});
+
+test('ClickHouse is an HTTPS driver with locked read-only mode', () => {
+  const [driver] = filterConnectionTypes('clickhouse');
+  assert.equal(driver?.kind, 'server');
+  assert.equal(driver?.id, 'ClickHouse');
+  assert.equal(defaultConnectionPort(driver.id), 8443);
+  assert.equal(isReadOnlyPreview(driver.id), true);
+  assert.deepEqual(filterOtherDatabases('clickhouse'), []);
 });
 
 test('SQL Server is a TCP driver with locked read-only mode', () => {

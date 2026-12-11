@@ -12,7 +12,7 @@ import { connectionTargetChanged } from '../utils/connectionTarget';
 import { connectionIdentity, safetyModeDescription, safetyModeLabel, requiresProtectionDowngradeConfirmation } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
 import { aiAccessAfterEnvironmentChange, effectiveAiAccess } from '../utils/aiConnectionPolicy';
-import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection, type ConnectionType } from '../utils/connectionTypes';
+import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, isSingleDatabasePreview, moveConnectionTypeSelection, type ConnectionType } from '../utils/connectionTypes';
 import { SshHostVerification } from './SshHostVerification';
 
 const cn = (...inputs: any[]) => twMerge(clsx(inputs));
@@ -22,6 +22,7 @@ const driverColor: Record<ConnectionType, string> = {
   Sqlite: 'bg-emerald-500/15 text-emerald-400',
   DuckDb: 'bg-amber-500/15 text-amber-400',
   SqlServer: 'bg-red-500/15 text-red-400',
+  ClickHouse: 'bg-yellow-500/15 text-yellow-400',
 };
 
 export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenChange: (open: boolean) => void }) => {
@@ -32,8 +33,10 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const [unsupportedChoice, setUnsupportedChoice] = useState<string | null>(null);
   const isLocalFile = selectedType === 'Sqlite' || selectedType === 'DuckDb';
   const isSqlServer = selectedType === 'SqlServer';
+  const isClickHouse = selectedType === 'ClickHouse';
+  const requiresVerifiedTls = isSingleDatabasePreview(selectedType);
   const readOnlyPreview = isReadOnlyPreview(selectedType);
-  const supportsSsh = !isLocalFile && !isSqlServer;
+  const supportsSsh = !isLocalFile && !requiresVerifiedTls;
   const [name, setName] = useState('');
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('5432');
@@ -197,11 +200,11 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     port: isLocalFile ? null : parseInt(port),
     username: isLocalFile ? null : user,
     database: database,
-    ssl_enabled: isSqlServer || (!isLocalFile && sslEnabled),
-    ssl_mode: isSqlServer ? 'verify-full' : sslMode,
+    ssl_enabled: requiresVerifiedTls || (!isLocalFile && sslEnabled),
+    ssl_mode: requiresVerifiedTls ? 'verify-full' : sslMode,
     ssl_ca_path: sslCA || null,
-    ssl_cert_path: !isSqlServer ? sslCert || null : null,
-    ssl_key_path: !isSqlServer ? sslKey || null : null,
+    ssl_cert_path: !requiresVerifiedTls ? sslCert || null : null,
+    ssl_key_path: !requiresVerifiedTls ? sslKey || null : null,
     ssh_enabled: supportsSsh && sshEnabled,
     ssh_host: supportsSsh && sshEnabled ? sshHost.trim() || null : null,
     ssh_port: supportsSsh && sshEnabled ? Number(sshPort) : null,
@@ -228,7 +231,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
         if (!sshFingerprint) return 'Verify the SSH host fingerprint in the SSH settings before connecting.';
         if (sshAuth === 'key' && !sshKey.trim()) return 'Choose an SSH private key.';
       }
-      if (!isSqlServer && sslEnabled && Boolean(sslCert) !== Boolean(sslKey)) return 'Choose both a client certificate and private key.';
+      if (!requiresVerifiedTls && sslEnabled && Boolean(sslCert) !== Boolean(sslKey)) return 'Choose both a client certificate and private key.';
       if (supportsSsh && sslEnabled && sshEnabled && sslMode === 'verify-full') return 'Verify-full is not supported over SSH forwarding. Use verify-ca or connect directly.';
     }
     return null;
@@ -245,7 +248,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     if (!previous || password || sshPass || connectionTargetChanged(previous, targetCandidate(previous))) return false;
     if (supportsSsh && sshEnabled && (previous.ssh_host_fingerprint || '') !== sshFingerprint) return false;
     if (Boolean(previous.rememberCredentials) !== (!isLocalFile && rememberCredentials)) return false;
-    if (isSqlServer) return Boolean(previous.ssl_enabled) && previous.ssl_mode === 'verify-full' && (previous.ssl_ca_path || '') === sslCA;
+    if (requiresVerifiedTls) return Boolean(previous.ssl_enabled) && previous.ssl_mode === 'verify-full' && (previous.ssl_ca_path || '') === sslCA;
     if (Boolean(previous.ssl_enabled) !== (!isLocalFile && sslEnabled)) return false;
     if (!sslEnabled || isLocalFile) return true;
     return (previous.ssl_mode || 'prefer') === sslMode
@@ -525,15 +528,18 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                {CONNECTION_TYPES.map((type) => (
                  <button
                    key={type.id}
+                   type="button"
+                   aria-label={type.name}
+                   title={type.name}
                    aria-pressed={selectedType === type.id}
                    onClick={() => chooseType(type.id)}
                    className={cn(
-                     "flex shrink-0 items-center gap-2 px-3 py-1.5 rounded text-[13px] transition-all",
+                     "flex shrink-0 items-center gap-2 whitespace-nowrap rounded px-3 py-1.5 text-left text-[13px] transition-all",
                      selectedType === type.id ? "bg-[#333] text-white shadow-sm" : "text-gray-400 hover:bg-[#252525]"
                    )}
                  >
-                   {type.id === 'Sqlite' ? <Terminal size={13} /> : <Database size={13} />}
-                   {type.id === 'MySql' ? 'MySQL' : type.name}
+                   {type.id === 'Sqlite' ? <Terminal size={13} className="shrink-0" /> : <Database size={13} className="shrink-0" />}
+                   {type.id === 'SqlServer' ? 'SQL Server' : type.id === 'MySql' ? 'MySQL' : type.name}
                  </button>
                ))}
 
@@ -702,7 +708,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         <option value="Alert">{safetyModeLabel.Alert}</option>
                         <option value="Silent">{safetyModeLabel.Silent}</option>
                       </select>
-                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' ? 'DuckDB files are always read-only.' : safetyModeDescription(safetyMode)}</span>
+                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{isClickHouse ? 'Use a login with readonly = 1 and SELECT access.' : isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' ? 'DuckDB files are always read-only.' : safetyModeDescription(safetyMode)}</span>
                     </label>
                     {!isLocalFile && (
                       <label className="flex items-center gap-2 self-end min-h-[34px] text-xs text-gray-300 normal-case">
@@ -738,7 +744,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           <input id="connection-host" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="127.0.0.1" value={host} onChange={(e) => setHost(e.target.value)} />
                         </div>
                         <div className="space-y-1.5">
-                          <label htmlFor="connection-port" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Port</label>
+                          <label htmlFor="connection-port" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isClickHouse ? 'HTTPS port' : 'Port'}</label>
                           <input id="connection-port" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={String(defaultConnectionPort(selectedType))} value={port} onChange={(e) => setPort(e.target.value)} />
                         </div>
                       </div>
@@ -756,7 +762,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
 
                       <div className="space-y-1.5">
                         <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database</label>
-                        <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isSqlServer ? 'Database name' : 'postgres'} value={database} onChange={(e) => setDatabase(e.target.value)} />
+                        <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isClickHouse ? 'default' : isSqlServer ? 'Database name' : 'postgres'} value={database} onChange={(e) => setDatabase(e.target.value)} />
                       </div>
                     </>
                   ) : (
@@ -836,16 +842,16 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   )}
 
                   {/* SSL Mode Settings */}
-                  {isSqlServer && <div className="space-y-2 rounded border border-border bg-surface px-3 py-2 text-text-primary">
+                  {requiresVerifiedTls && <div className="space-y-2 rounded border border-border bg-surface px-3 py-2 text-text-primary">
                     <p className="text-xs font-semibold">Verified TLS required</p>
                     <p className="text-[11px] text-text-secondary">Use the hostname from the server certificate. If it was issued by a private CA, choose that CA's certificate.</p>
-                    <label htmlFor="sql-server-ca" className="text-[11px] font-medium">CA certificate (optional)</label>
+                    <label htmlFor="preview-ca" className="text-[11px] font-medium">CA certificate (optional)</label>
                     <div className="flex gap-2">
-                      <input id="sql-server-ca" value={sslCA} onChange={event => setSslCA(event.target.value)} className="min-w-0 flex-1 rounded border border-border bg-background px-3 py-1.5 text-xs" />
+                      <input id="preview-ca" value={sslCA} onChange={event => setSslCA(event.target.value)} className="min-w-0 flex-1 rounded border border-border bg-background px-3 py-1.5 text-xs" />
                       <button type="button" onClick={() => pickFile(setSslCA)} className="rounded border border-border px-3 py-1.5 text-xs hover:bg-hover">Choose File</button>
                     </div>
                   </div>}
-                  {!isLocalFile && !isSqlServer && (
+                  {!isLocalFile && !requiresVerifiedTls && (
                     <div className="space-y-3 pt-2">
                       <button 
                         onClick={() => setSslEnabled(!sslEnabled)}

@@ -169,7 +169,7 @@ export const ConnectionSelectorModal = () => {
                         {isConnecting ? (
                           <Loader2 size={16} className="animate-spin" />
                         ) : (
-                          conn.type === 'Postgres' ? 'Pg' : conn.type === 'MySql' ? 'Ms' : conn.type === 'DuckDb' ? 'Du' : conn.type === 'SqlServer' ? 'MS' : 'Sl'
+                          conn.type === 'Postgres' ? 'Pg' : conn.type === 'MySql' ? 'Ms' : conn.type === 'DuckDb' ? 'Du' : conn.type === 'SqlServer' ? 'MS' : conn.type === 'ClickHouse' ? 'Ch' : 'Sl'
                         )}
                       </div>
 

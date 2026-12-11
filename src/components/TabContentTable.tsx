@@ -21,7 +21,7 @@ import { buildRowMutationBatch } from '../utils/rowMutations';
 import { integerKeysetCursor, tablePageCache, tablePageKeys } from '../utils/tablePageCache';
 import { tableStructureCache } from '../utils/tableStructureCache';
 import { quoteIdentifier, quoteTableReference, sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
-import { isReadOnlyPreview } from '../utils/connectionTypes';
+import { isReadOnlyPreview, isSingleDatabasePreview } from '../utils/connectionTypes';
 import {
   clampTableConsoleHeight, DEFAULT_TABLE_CONSOLE_HEIGHT,
   maxTableConsoleHeight, MIN_TABLE_CONSOLE_HEIGHT,
@@ -305,7 +305,7 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
             offset: offset - limit, generation: refreshTrigger,
           }) : null;
           const previous = previousKeys ? tablePageCache.getPage(id, previousKeys.page) : undefined;
-          const seekAfter = databaseType !== 'SqlServer' && previous?.fresh
+          const seekAfter = !isSingleDatabasePreview(databaseType) && previous?.fresh
             ? integerKeysetCursor(previous.value, pkColumns, columnTypes, sortConfig?.column || null)
             : undefined;
           const result = await invoke<any>('get_table_data', {
@@ -347,6 +347,8 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
           ];
           const sql = databaseType === 'SqlServer'
             ? `SELECT * FROM ${tableSql} ORDER BY ${orderColumns.join(', ') || '(SELECT NULL)'} OFFSET ${offset} ROWS FETCH NEXT ${limit + 1} ROWS ONLY;`
+            : databaseType === 'ClickHouse'
+            ? `SELECT * FROM ${tableSql}${sortColumn ? ` ORDER BY ${orderColumns[0]}` : ''} LIMIT ${limit + 1} OFFSET ${offset};`
             : `SELECT * FROM ${tableSql}${filters.length ? ' WHERE ...' : ''} LIMIT ${limit} OFFSET ${offset};`;
           setLastExecutedSql(sql);
           addToHistory({
@@ -741,7 +743,7 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
         isColumnsVisible={activeTab?.isColumnsPopoverVisible}
         onExport={readOnlyPreview ? undefined : () => setShowExportModal(true)}
         onViewRelationships={readOnlyPreview ? undefined : () => setShowRelationshipMap(true)}
-        onProfileData={databaseType === 'SqlServer' ? undefined : () => setShowDataProfiler(true)}
+        onProfileData={isSingleDatabasePreview(databaseType) ? undefined : () => setShowDataProfiler(true)}
       />
 
       {showExportModal && (

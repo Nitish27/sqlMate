@@ -8,7 +8,7 @@ import { needsCredentialPrompt, type CredentialStatus } from '../utils/connectio
 import { connectionIdentity, requiresProtectionDowngradeConfirmation, safetyModeDescription, safetyModeLabel, type SafetyMode } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
-import { isReadOnlyPreview } from '../utils/connectionTypes';
+import { isReadOnlyPreview, isSingleDatabasePreview } from '../utils/connectionTypes';
 
 interface ToolbarProps {
   onQuickOpen?: () => void;
@@ -71,6 +71,7 @@ export const Toolbar = ({
   
   const connection = savedConnections.find(c => c.id === activeConnectionId);
   const readOnlyPreview = isReadOnlyPreview(connection?.type);
+  const singleDatabasePreview = isSingleDatabasePreview(connection?.type);
   const connectionDetails = connection ? connectionIdentity(connection) : null;
 
   // Handle switching to a different saved connection
@@ -161,9 +162,9 @@ export const Toolbar = ({
         </button>
         <button 
           onClick={() => setShowDatabaseSelector(true)}
-          disabled={connection?.type === 'SqlServer'}
+          disabled={singleDatabasePreview}
           className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-30 disabled:hover:bg-transparent"
-          title={connection?.type === 'SqlServer' ? 'SQL Server uses one database per profile' : 'Open Database (⌘K)'}
+          title={singleDatabasePreview ? 'This preview uses one database per profile' : 'Open Database (⌘K)'}
           aria-label="Open database"
         >
           <Database size={16} />
@@ -323,9 +324,9 @@ export const Toolbar = ({
                   setConnDropdownOpen(false);
                   setShowDatabaseSelector(true);
                 }}
-                disabled={connection?.type === 'SqlServer'}
-                aria-label={connection?.type === 'SqlServer' ? `Connected database: ${activeDatabase}` : 'Open database'}
-                title={connection?.type === 'SqlServer' ? 'SQL Server uses one database per profile' : 'Open Database (Cmd/Ctrl+K)'}
+                disabled={singleDatabasePreview}
+                aria-label={singleDatabasePreview ? `Connected database: ${activeDatabase}` : 'Open database'}
+                title={singleDatabasePreview ? 'This preview uses one database per profile' : 'Open Database (Cmd/Ctrl+K)'}
                 className="flex h-full min-w-0 items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Database size={12} className="shrink-0 opacity-70" />

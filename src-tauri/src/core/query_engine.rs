@@ -238,6 +238,7 @@ fn build_explain_sql(sql: &str, database_type: &DatabaseType) -> Result<String> 
         DatabaseType::Sqlite => "EXPLAIN QUERY PLAN",
         DatabaseType::DuckDb => return Err(anyhow!("EXPLAIN is not yet supported for DuckDB")),
         DatabaseType::SqlServer => return Err(anyhow!("Query plans are not supported in the SQL Server preview")),
+        DatabaseType::ClickHouse => return Err(anyhow!("Query plans are not supported in the ClickHouse preview")),
     };
     Ok(format!("{prefix} {statement}"))
 }
@@ -1331,6 +1332,10 @@ async fn is_sql_server(manager: &ConnectionManager, id: &Uuid) -> Result<bool> {
     Ok(matches!(manager.get_config(id).await?.db_type, DatabaseType::SqlServer))
 }
 
+async fn is_clickhouse(manager: &ConnectionManager, id: &Uuid) -> Result<bool> {
+    Ok(matches!(manager.get_config(id).await?.db_type, DatabaseType::ClickHouse))
+}
+
 async fn sql_server_query(manager: &ConnectionManager, id: &Uuid, sql: &str, limit: usize) -> Result<QueryResult> {
     sql_server_policy::validate_select(sql).map_err(anyhow::Error::msg)?;
     let mut client = manager.sql_server_session(id).await?;
@@ -1411,6 +1416,7 @@ impl QueryEngine {
             }
             DatabaseType::DuckDb => return Err(anyhow!("EXPLAIN is not yet supported for DuckDB")),
             DatabaseType::SqlServer => return Err(anyhow!("Query plans are not supported in the SQL Server preview")),
+            DatabaseType::ClickHouse => return Err(anyhow!("Query plans are not supported in the ClickHouse preview")),
         };
 
         let database_type = match config.db_type {
@@ -1419,6 +1425,7 @@ impl QueryEngine {
             DatabaseType::Sqlite => "Sqlite",
             DatabaseType::DuckDb => "DuckDb",
             DatabaseType::SqlServer => "SqlServer",
+            DatabaseType::ClickHouse => "ClickHouse",
         };
         Ok(QueryPlanResult {
             database_type: database_type.to_string(),
@@ -1447,6 +1454,13 @@ impl QueryEngine {
                     biased;
                     _ = token.cancelled() => return Ok(()),
                     result = sql_server_query(manager, connection_id, sql, MAX_QUERY_RESULT_ROWS as usize) => result?,
+                }
+            } else if matches!(config.db_type, DatabaseType::ClickHouse) {
+                let session = manager.clickhouse_session(connection_id).await?;
+                tokio::select! {
+                    biased;
+                    _ = token.cancelled() => return Ok(()),
+                    result = session.query(sql, MAX_QUERY_RESULT_ROWS as usize) => result?,
                 }
             } else {
                 let path = config.database.ok_or_else(|| anyhow!("DuckDB file path is missing"))?;
@@ -1800,6 +1814,13 @@ impl QueryEngine {
         page: Option<u32>,
         page_size: Option<u32>,
     ) -> Result<QueryResult> {
+        if is_clickhouse(manager, connection_id).await? {
+            if page.unwrap_or(0) > 0 {
+                return Err(anyhow!("ClickHouse query results use a bounded preview; paginate in your SELECT"));
+            }
+            let limit = page_size.unwrap_or(MAX_QUERY_RESULT_ROWS as u32).clamp(1, MAX_QUERY_RESULT_ROWS as u32);
+            return manager.clickhouse_session(connection_id).await?.query(sql, limit as usize).await;
+        }
         if is_sql_server(manager, connection_id).await? {
             if page.unwrap_or(0) > 0 {
                 return Err(anyhow!("SQL Server query results use a bounded preview; paginate in your SELECT"));
@@ -2165,7 +2186,7 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<String>> {
-        if is_sql_server(manager, connection_id).await? {
+        if is_sql_server(manager, connection_id).await? || is_clickhouse(manager, connection_id).await? {
             return Ok(manager.get_config(connection_id).await?.database.into_iter().collect());
         }
         if let Some(path) = duckdb_path(manager, connection_id).await? {
@@ -2219,6 +2240,12 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<String>> {
+        if is_clickhouse(manager, connection_id).await? {
+            return Ok(manager.clickhouse_session(connection_id).await?.sidebar().await?.into_iter()
+                .filter(|item| matches!(item.item_type, SidebarItemType::Table))
+                .map(|item| item.name)
+                .collect());
+        }
         if is_sql_server(manager, connection_id).await? {
             let mut client = manager.sql_server_session(connection_id).await?;
             return Ok(sql_server_adapter::sidebar(&mut client).await?.into_iter()
@@ -2292,6 +2319,13 @@ impl QueryEngine {
         primary_keys: Vec<String>,
         seek_after: Option<Value>,
     ) -> Result<QueryResult> {
+        if is_clickhouse(manager, connection_id).await? {
+            if filters.iter().any(|filter| filter.enabled) || seek_after.is_some() {
+                return Err(anyhow!("Use a SELECT in the editor for filtered ClickHouse queries"));
+            }
+            return manager.clickhouse_session(connection_id).await?
+                .table_data(table_name, limit, offset, sort_column.as_deref(), sort_direction.as_deref()).await;
+        }
         if is_sql_server(manager, connection_id).await? {
             if filters.iter().any(|filter| filter.enabled) || seek_after.is_some() {
                 return Err(anyhow!("Use a SELECT in the editor for filtered SQL Server queries"));
@@ -2431,6 +2465,12 @@ impl QueryEngine {
         table_name: &str,
         filters: Vec<FilterConfig>,
     ) -> Result<u64> {
+        if is_clickhouse(manager, connection_id).await? {
+            if filters.iter().any(|filter| filter.enabled) {
+                return Err(anyhow!("Use a SELECT in the editor for filtered ClickHouse queries"));
+            }
+            return manager.clickhouse_session(connection_id).await?.count(table_name).await;
+        }
         if is_sql_server(manager, connection_id).await? {
             if filters.iter().any(|filter| filter.enabled) {
                 return Err(anyhow!("Use a SELECT in the editor for filtered SQL Server queries"));
@@ -2499,6 +2539,10 @@ impl QueryEngine {
         connection_id: &Uuid,
         table_name: &str,
     ) -> Result<TableMetadata> {
+        if is_clickhouse(manager, connection_id).await? {
+            return Ok(TableMetadata { total_size: None, data_size: None, index_size: None,
+                comment: Some("Read-only ClickHouse preview".into()) });
+        }
         if is_sql_server(manager, connection_id).await? {
             return Ok(TableMetadata { total_size: None, data_size: None, index_size: None,
                 comment: Some("Read-only SQL Server preview".into()) });
@@ -2772,6 +2816,9 @@ impl QueryEngine {
         connection_id: &Uuid,
         table_name: &str,
     ) -> Result<TableStructure> {
+        if is_clickhouse(manager, connection_id).await? {
+            return manager.clickhouse_session(connection_id).await?.structure(table_name).await;
+        }
         if is_sql_server(manager, connection_id).await? {
             return sql_server_adapter::structure(&mut manager.sql_server_session(connection_id).await?, table_name).await;
         }
@@ -3247,6 +3294,9 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<SidebarItem>> {
+        if is_clickhouse(manager, connection_id).await? {
+            return manager.clickhouse_session(connection_id).await?.sidebar().await;
+        }
         if is_sql_server(manager, connection_id).await? {
             return sql_server_adapter::sidebar(&mut manager.sql_server_session(connection_id).await?).await;
         }
@@ -3446,6 +3496,14 @@ impl QueryEngine {
         table_name: &str,
         schema: Option<&str>,
     ) -> Result<Vec<String>> {
+        if is_clickhouse(manager, connection_id).await? {
+            let database = manager.get_config(connection_id).await?.database;
+            if schema.is_some() && schema != database.as_deref() {
+                return Ok(Vec::new());
+            }
+            return Ok(Self::get_table_structure(manager, connection_id, table_name).await?
+                .columns.into_iter().map(|column| column.name).collect());
+        }
         if is_sql_server(manager, connection_id).await? {
             let reference = postgres_table::encode(schema.unwrap_or("dbo"), table_name);
             return Ok(Self::get_table_structure(manager, connection_id, &reference).await?.columns.into_iter().map(|column| column.name).collect());

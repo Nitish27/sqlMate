@@ -23,6 +23,7 @@ export function tableDisplayName(name: string, databaseType?: DatabaseType): str
 
 export const quoteIdentifier = (identifier: string, databaseType: DatabaseType) => {
   if (databaseType === 'SqlServer') return `[${identifier.replace(/]/g, ']]')}]`;
+  if (databaseType === 'ClickHouse') return '"' + identifier.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
   if (databaseType === 'MySql') {
     return `\`${identifier.replace(/`/g, '``')}\``;
   }

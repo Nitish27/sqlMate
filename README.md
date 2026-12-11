@@ -30,7 +30,8 @@
 
 ## Features
 
-- **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, and Microsoft SQL Server (read-only preview).
+- **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, Microsoft SQL Server, and ClickHouse.
+- **ClickHouse (read-only preview)**: Use verified HTTPS to browse tables and views, inspect columns, page through rows, and run bounded SELECT queries. Chart and export loaded query results using the existing result tools.
 - **SQL Server (read-only preview)**: Connect to one database per profile using a SQL login with read-only permissions. Browse schema-qualified tables and views, inspect columns, page through rows, and run one bounded T-SQL `SELECT` at a time.
 - **DuckDB (read-only preview)**: Open an existing `.duckdb` file, browse tables and views, run one bounded `SELECT` at a time, and profile a bounded table sample. DuckDB connections cannot edit data, import or export tables, compare databases, or use the relationship map yet; external file access from SQL and extension autoloading are disabled.
 - **AI Assistant**: Generate, explain, and fix SQL with your own Gemini, Groq, Claude, or OpenAI API key. Review the outbound request and proposed SQL before use.
@@ -94,6 +95,16 @@
 In the connection editor, enable SSH, enter the host and port, and choose **Check fingerprint**. The check does not send SSH credentials. Ask your server administrator for the SHA256 fingerprint of the server's host key over a trusted channel. Enter that fingerprint, choose **Trust matching fingerprint**, then **Save & Connect**. **Test Connection** does not save the fingerprint.
 
 Existing SSH connections need this one-time review. SqlMate stores the trusted fingerprint per connection and does not import your OpenSSH `known_hosts` file. If a key changes, confirm the reason and new fingerprint with your administrator before replacing it. If you cannot confirm it, do not connect.
+
+### ClickHouse Preview
+
+Choose **ClickHouse** in the connection picker. Enter the server hostname (not a URL), HTTPS port (default `8443`), database, username, and password. ClickHouse Cloud and self-hosted servers use the HTTPS interface, not the native TCP port. If the server uses a private CA, choose its PEM or DER certificate. TLS verification cannot be disabled.
+
+Use a dedicated account with `readonly = 1` and SELECT grants limited to the intended tables or views. Do not give the account writes, administrative access, or external-source privileges. The preview checks the read-only setting when connecting and requests it on subsequent queries. It caps displayed results at 10,000 rows and rejects responses over 16 MiB. These are client limits, not server scan limits; use server-side execution limits for busy or production instances.
+
+Each profile browses one database. Paged browsing without a sort has no guaranteed row order; use explicit ordering in the SQL editor for repeatable results. Writes, server administration, SQL parameters, plans, and compare tools are not available in the preview. **Export Results** and **Chart** work on loaded SELECT results without rerunning them.
+
+To run a local HTTPS smoke test with Docker and OpenSSL, use `bash scripts/clickhouse-smoke.sh`. It creates and cleans up its own fixture. Add `--demo` to leave a localhost-only fixture running for manual testing in SqlMate. It prints the path to a private connection-details file and the command to stop the container. The demo certificate expires after seven days.
 
 ### SQL Server Preview
 

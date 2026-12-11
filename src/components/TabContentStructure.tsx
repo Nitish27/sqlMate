@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useDatabaseStore, TableStructure } from '../store/databaseStore';
 import { Package, Key, Hash, ShieldAlert } from 'lucide-react';
 import { tableStructureCache } from '../utils/tableStructureCache';
+import { isSingleDatabasePreview } from '../utils/connectionTypes';
 
 interface TabContentStructureProps {
   tableName: string;
@@ -12,7 +13,7 @@ interface TabContentStructureProps {
 
 export const TabContentStructure = ({ tableName, connectionId, tabId }: TabContentStructureProps) => {
   const { setTableStructure, tabs } = useDatabaseStore();
-  const isSqlServer = useDatabaseStore(state => state.savedConnections.find(connection => connection.id === connectionId)?.type === 'SqlServer');
+  const limitedStructure = useDatabaseStore(state => isSingleDatabasePreview(state.savedConnections.find(connection => connection.id === connectionId)?.type));
   const activeTab = tabs.find(t => t.id === tabId);
   const [loading, setLoading] = useState(false);
   const structure = activeTab?.tableStructure;
@@ -135,7 +136,7 @@ export const TabContentStructure = ({ tableName, connectionId, tabId }: TabConte
                   ))}
                   {structure.indexes.length === 0 && (
                     <tr>
-                      <td colSpan={3} className="px-4 py-8 text-center text-text-muted italic">{isSqlServer ? 'Index details are not available in the SQL Server preview' : 'No indexes found'}</td>
+                      <td colSpan={3} className="px-4 py-8 text-center text-text-muted italic">{limitedStructure ? 'Index details are not available in this preview' : 'No indexes found'}</td>
                     </tr>
                   )}
                 </tbody>
@@ -169,7 +170,7 @@ export const TabContentStructure = ({ tableName, connectionId, tabId }: TabConte
                   ))}
                   {structure.constraints.length === 0 && (
                     <tr>
-                      <td colSpan={3} className="px-4 py-8 text-center text-text-muted italic">{isSqlServer ? 'Constraint details are not available in the SQL Server preview' : 'No constraints found'}</td>
+                      <td colSpan={3} className="px-4 py-8 text-center text-text-muted italic">{limitedStructure ? 'Constraint details are not available in this preview' : 'No constraints found'}</td>
                     </tr>
                   )}
                 </tbody>

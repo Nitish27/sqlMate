@@ -26,6 +26,12 @@ test('DuckDB table references quote schema and table separately', () => {
   assert.equal(quoteTableReference('main.orders', 'DuckDb'), '"main"."orders"');
 });
 
+test('ClickHouse quotes a bare table as one identifier even with dots and escape characters', () => {
+  const label = String.raw`event.log\"draft`;
+  assert.equal(sidebarTableName(label, null, 'ClickHouse'), label);
+  assert.equal(quoteTableReference(label, 'ClickHouse'), String.raw`"event.log\\\"draft"`);
+});
+
 test('legacy PostgreSQL references go to public; MySQL and SQLite remain unqualified', () => {
   assert.equal(quoteTableReference('orders', 'Postgres'), '"public"."orders"');
   assert.equal(quoteTableReference('orders', 'MySql'), '`orders`');

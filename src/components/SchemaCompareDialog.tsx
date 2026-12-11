@@ -84,7 +84,7 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
   const [showMigration, setShowMigration] = useState(false);
   const requestId = useRef(0);
 
-  const openConnections = savedConnections.filter(connection => connection.type !== 'SqlServer' && openConnectionIds.includes(connection.id));
+  const openConnections = savedConnections.filter(connection => connection.type !== 'SqlServer' && connection.type !== 'ClickHouse' && openConnectionIds.includes(connection.id));
   const sourceConnection = openConnections.find(connection => connection.id === sourceId);
   const targets = comparableTargets(sourceConnection, savedConnections, openConnectionIds);
   const targetConnection = targets.find(connection => connection.id === targetId);
