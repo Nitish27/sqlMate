@@ -349,7 +349,10 @@ async fn run_smoke(database_type: DatabaseType, port: u16) {
                 .unwrap();
             assert_eq!(row.0, "original");
         }
-        DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::SqlServer => unreachable!(),
+        DatabaseType::Sqlite
+        | DatabaseType::DuckDb
+        | DatabaseType::SqlServer
+        | DatabaseType::ClickHouse => unreachable!("this smoke test covers PostgreSQL and MariaDB"),
     }
     assert!(QueryEngine::execute_read_only_query(
         &manager,
