@@ -49,3 +49,10 @@ test('clearing a nullable datetime stages SQL NULL but clearing text keeps an em
   assert.equal(parseCellEditorValue('before', '', { isNullable: true, dataType: 'varchar' }), '');
   assert.equal(parseCellEditorValue('before', '', { isNullable: false, dataType: 'datetime' }), '');
 });
+
+test('typing an integer beyond the safe range keeps every digit', () => {
+  assert.equal(parseCellEditorValue(1, '9007199254740993'), '9007199254740993');
+  assert.equal(parseCellEditorValue('9007199254740993', '9007199254740995'), '9007199254740995');
+  assert.equal(parseCellEditorValue(1, '-42'), -42);
+  assert.equal(parseCellEditorValue(1.5, '2.25'), 2.25);
+});

@@ -83,6 +83,25 @@ mod tests {
     }
 
     #[test]
+    fn only_plain_digits_are_ever_placed_inside_sql() {
+        let literal = |text: &str, data_type: &str| match exact_number(text, data_type, "mysql") {
+            Some(ExactNumber::Literal(digits)) => Some(digits),
+            _ => None,
+        };
+        assert_eq!(
+            literal("18446744073709551615", "bigint unsigned").as_deref(),
+            Some("18446744073709551615")
+        );
+        assert_eq!(literal("-12.50", "decimal(30,2)").as_deref(), Some("-12.50"));
+        for text in ["1 OR 1=1", "1;", "1e5", "--1", "-", "", ".5", "5.", "1.2.3", "0x10", "\u{0661}"] {
+            assert!(literal(text, "decimal(30,2)").is_none(), "{text}");
+            assert!(literal(text, "bigint").is_none(), "{text}");
+        }
+        assert!(literal("12", "varchar(20)").is_none());
+        assert!(exact_number("12.5", "numeric", "sqlite").is_none());
+    }
+
+    #[test]
     fn refuses_a_write_when_the_table_has_no_primary_key() {
         let batch = RowMutationBatch {
             table_name: "users".to_string(),
@@ -261,6 +280,43 @@ fn pg_cast(data_type: &str) -> Result<&'static str> {
     }
 }
 
+fn is_plain_number(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (integer, fraction) = digits.split_once('.').unwrap_or((digits, "0"));
+    [integer, fraction]
+        .iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+enum ExactNumber {
+    Integer(i64),
+    /// Digits only, so it is safe inside SQL. MySQL 8.0 matches no row when an unsigned
+    /// value above the signed range is sent as a parameter with CAST.
+    Literal(String),
+}
+
+/// Large integers and decimals arrive as text because JavaScript would round them.
+/// Comparing a numeric column with text makes MySQL compare doubles, which can match
+/// a neighbouring row, so they go back to the database as exact numbers.
+fn exact_number(text: &str, data_type: &str, dialect: &str) -> Option<ExactNumber> {
+    if dialect == "postgres" || !is_plain_number(text) {
+        return None;
+    }
+    let integer = data_type.contains("int");
+    if integer {
+        if let Ok(number) = text.parse() {
+            return Some(ExactNumber::Integer(number));
+        }
+    }
+    let exact = if integer {
+        text.parse::<u64>().is_ok()
+    } else {
+        // MySQL reads a literal with more than 65 digits as a double.
+        (data_type.contains("decimal") || data_type.contains("numeric")) && text.len() <= 65
+    };
+    (dialect == "mysql" && exact).then(|| ExactNumber::Literal(text.to_string()))
+}
+
 fn add_bind(
     plan: &mut SqlPlan,
     value: &Value,
@@ -288,6 +344,14 @@ fn add_bind(
             "Column {} has an unsupported binary type",
             column.name
         ));
+    }
+    match value.as_str().and_then(|text| exact_number(text, &lower, dialect)) {
+        Some(ExactNumber::Integer(number)) => {
+            plan.binds.push(Value::from(number));
+            return Ok("?".to_string());
+        }
+        Some(ExactNumber::Literal(digits)) => return Ok(digits),
+        None => {}
     }
     let bind_value = if dialect == "mysql"
         && (lower.contains("datetime") || lower.contains("timestamp"))

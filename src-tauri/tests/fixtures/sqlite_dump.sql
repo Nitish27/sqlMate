@@ -1,0 +1,10 @@
+PRAGMA foreign_keys=OFF;
+BEGIN TRANSACTION;
+CREATE TABLE child (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES notes(id));
+INSERT INTO child VALUES(1,2);
+CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);
+INSERT INTO notes VALUES(1,'it''s fine; DROP TABLE dump_victim; --');
+INSERT INTO notes VALUES(2,unistr('line one\u000a-- line two\u000aC:\\'));
+INSERT INTO notes VALUES(3,NULL);
+CREATE TRIGGER notes_bump AFTER UPDATE ON notes BEGIN UPDATE child SET parent = CASE WHEN 1 THEN NEW.id END; DELETE FROM child WHERE id = 99; END;
+COMMIT;

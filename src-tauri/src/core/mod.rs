@@ -2,6 +2,7 @@ pub mod ai_adapters;
 pub mod ai_credentials;
 pub mod ai_review;
 pub mod ai_service;
+pub mod cell_values;
 mod clickhouse_adapter;
 pub mod connection_manager;
 pub mod data_compare;

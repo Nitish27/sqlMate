@@ -699,6 +699,12 @@ async fn mariadb_release_smoke() {
 
 #[tokio::test]
 #[ignore = "requires the disposable smoke Compose stack and SQLMATE_SMOKE=1"]
+async fn mysql_release_smoke() {
+    run_smoke(DatabaseType::MySql, 13308).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable smoke Compose stack and SQLMATE_SMOKE=1"]
 async fn mariadb_nullable_datetime_grid_edit() {
     assert_eq!(std::env::var("SQLMATE_SMOKE").as_deref(), Ok("1"));
     let config = smoke_config(DatabaseType::MySql, 13307);

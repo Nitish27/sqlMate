@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import Editor from '@monaco-editor/react';
+import Editor from './MonacoEditor';
 import { invoke } from '@tauri-apps/api/core';
 import { Clipboard, Code, Loader2, X } from 'lucide-react';
 import { useDatabaseStore } from '../store/databaseStore';

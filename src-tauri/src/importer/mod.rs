@@ -1,5 +1,6 @@
 pub mod csv_importer;
 pub mod sql_importer;
+pub mod sql_splitter;
 
 use serde::Serialize;
 

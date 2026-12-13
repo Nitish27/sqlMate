@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type Ref } from 'react';
-import Editor from '@monaco-editor/react';
+import Editor from './MonacoEditor';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { invoke } from '@tauri-apps/api/core';
 import { useDatabaseStore, type SidebarItem } from '../store/databaseStore';

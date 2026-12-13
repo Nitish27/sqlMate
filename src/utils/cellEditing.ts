@@ -33,6 +33,10 @@ export const parseCellEditorValue = (
   }
   if (typeof originalValue === 'number' && editorValue.trim() !== '') {
     const numericValue = Number(editorValue);
+    // A double cannot hold this integer. Keep the digits as text instead of rounding them.
+    if (Number.isInteger(numericValue) && !Number.isSafeInteger(numericValue)) {
+      return editorValue.trim();
+    }
     if (Number.isFinite(numericValue)) {
       return numericValue;
     }
