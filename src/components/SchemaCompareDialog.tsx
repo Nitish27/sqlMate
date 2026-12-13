@@ -6,6 +6,7 @@ import { useDatabaseStore, type SavedConnection } from '../store/databaseStore';
 import { connectionTargetFingerprint } from '../utils/connectionTarget';
 import { comparableTargets, compareSchemas, type ColumnDiff, type SchemaDiff, type SchemaSnapshot, type TableDiff } from '../utils/schemaCompare';
 import { MigrationPreviewPanel } from './MigrationPreviewPanel';
+import { engineCan } from '../utils/connectionTypes';
 
 interface ComparisonResult {
   sourceId: string;
@@ -84,7 +85,7 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
   const [showMigration, setShowMigration] = useState(false);
   const requestId = useRef(0);
 
-  const openConnections = savedConnections.filter(connection => connection.type !== 'SqlServer' && connection.type !== 'ClickHouse' && openConnectionIds.includes(connection.id));
+  const openConnections = savedConnections.filter(connection => engineCan(connection.type).compare && openConnectionIds.includes(connection.id));
   const sourceConnection = openConnections.find(connection => connection.id === sourceId);
   const targets = comparableTargets(sourceConnection, savedConnections, openConnectionIds);
   const targetConnection = targets.find(connection => connection.id === targetId);

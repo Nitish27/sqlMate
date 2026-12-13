@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import * as ContextMenu from '@radix-ui/react-context-menu';
-import { X, Layout, Terminal, Settings } from 'lucide-react';
+import { LoaderCircle, X, Layout, Terminal, Settings } from 'lucide-react';
 import { useDatabaseStore, TabType } from '../store/databaseStore';
 import { getTabDragPreview, type TabDragBounds } from '../utils/tabReordering';
 import { useRecoveryStore } from '../store/recoveryStore';
+import { useTransactionStore } from '../store/transactionStore';
 import { rowDraftContext } from '../utils/rowDrafts';
 import { isUnsavedQuery } from '../utils/tabClose';
 
@@ -47,6 +48,7 @@ export const TabManager = () => {
   const { tabs, activeTabId, activeDatabase, savedConnections, savedQueries, savedQueryStatus, setActiveTabId, closeTab, closeTabs, reorderTab, activeConnectionId, tabCloseNotice, closedTabs, reopenClosedTab, dismissTabCloseNotice } = useDatabaseStore();
   const canReopen = closedTabs.some(tab => tab.connectionId === activeConnectionId && (tab.database || '') === (activeDatabase || ''));
   const drafts = useRecoveryStore(state => state.drafts);
+  const { sessions, running } = useTransactionStore();
   const [dragPresentation, setDragPresentation] = useState<DragPresentation | null>(null);
   const tabStripRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragSession | null>(null);
@@ -260,6 +262,11 @@ export const TabManager = () => {
               tab.tableName || '',
             )) && (
               <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" title="Pending row edits" aria-label="Pending row edits" />
+            )}
+            {running[tab.id] && <LoaderCircle size={11} className="shrink-0 animate-spin text-accent" aria-label="Query running" />}
+            {sessions[tab.id] && sessions[tab.id].state !== 'idle' && (
+              <span className={`shrink-0 rounded px-1 text-[9px] font-bold ${sessions[tab.id].state === 'failed' ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-500'}`}
+                title={sessions[tab.id].state === 'failed' ? 'Failed transaction' : 'Open transaction'}>TX</span>
             )}
             <button
               onPointerDown={(event) => event.stopPropagation()}

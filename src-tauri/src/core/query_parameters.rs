@@ -1,3 +1,4 @@
+use crate::core::dialect::Dialect;
 use crate::core::read_only_sql::validate_read_only_sql;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -18,13 +19,6 @@ pub struct QueryParameter {
     pub value: ParameterValue,
 }
 
-#[derive(Clone, Copy)]
-pub enum DatabaseDialect {
-    Postgres,
-    MySql,
-    Sqlite,
-}
-
 pub struct CompiledQuery {
     pub sql: String,
     pub values: Vec<ParameterValue>,
@@ -41,7 +35,7 @@ fn identifier_part(byte: u8) -> bool {
 pub fn compile_query(
     sql: &str,
     parameters: &[QueryParameter],
-    dialect: DatabaseDialect,
+    dialect: Dialect,
 ) -> Result<CompiledQuery, String> {
     let mut provided = HashMap::new();
     for parameter in parameters {
@@ -148,7 +142,7 @@ pub fn compile_query(
             output.push_str(&sql[output_cursor..index]);
             validation.push_str(&sql[validation_cursor..index]);
             let placeholder = match dialect {
-                DatabaseDialect::Postgres => {
+                Dialect::Postgres => {
                     let number = *positions.entry(name).or_insert_with(|| {
                         ordered.push((*value).clone());
                         ordered.len()
@@ -191,7 +185,8 @@ pub fn compile_query(
 
 #[cfg(test)]
 mod tests {
-    use super::{compile_query, DatabaseDialect, ParameterValue, QueryParameter};
+    use crate::core::dialect::Dialect;
+    use super::{compile_query, ParameterValue, QueryParameter};
     use sqlx::{Connection, Row};
 
     fn param(name: &str, value: ParameterValue) -> QueryParameter {
@@ -205,13 +200,13 @@ mod tests {
     fn compiles_repeated_names_for_each_dialect() {
         let sql = "SELECT * FROM users WHERE id = :id OR manager_id = :id";
         let values = [param("id", ParameterValue::Integer(7))];
-        let pg = compile_query(sql, &values, DatabaseDialect::Postgres).unwrap();
+        let pg = compile_query(sql, &values, Dialect::Postgres).unwrap();
         assert_eq!(
             pg.sql,
             "SELECT * FROM users WHERE id = $1 OR manager_id = $1"
         );
         assert_eq!(pg.values.len(), 1);
-        let mysql = compile_query(sql, &values, DatabaseDialect::MySql).unwrap();
+        let mysql = compile_query(sql, &values, Dialect::MySql).unwrap();
         assert_eq!(
             mysql.sql,
             "SELECT * FROM users WHERE id = ? OR manager_id = ?"
@@ -225,7 +220,7 @@ mod tests {
         let result = compile_query(
             sql,
             &[param("id", ParameterValue::Integer(3))],
-            DatabaseDialect::Postgres,
+            Dialect::Postgres,
         )
         .unwrap();
         assert!(result.sql.contains("$1::int"));
@@ -238,7 +233,7 @@ mod tests {
         let result = compile_query(
             sql,
             &[param("active", ParameterValue::Integer(1))],
-            DatabaseDialect::Postgres,
+            Dialect::Postgres,
         )
         .unwrap();
         assert!(result.sql.ends_with("$1"));
@@ -247,26 +242,26 @@ mod tests {
     #[test]
     fn rejects_missing_or_extra_values_and_writes() {
         let sql = "SELECT * FROM users WHERE id = :id";
-        assert!(compile_query(sql, &[], DatabaseDialect::Postgres).is_err());
+        assert!(compile_query(sql, &[], Dialect::Postgres).is_err());
         assert!(compile_query(
             sql,
             &[
                 param("id", ParameterValue::Integer(1)),
                 param("extra", ParameterValue::Null)
             ],
-            DatabaseDialect::Postgres
+            Dialect::Postgres
         )
         .is_err());
         assert!(compile_query(
             "DELETE FROM users WHERE id = :id",
             &[param("id", ParameterValue::Integer(1))],
-            DatabaseDialect::Postgres
+            Dialect::Postgres
         )
         .is_err());
         assert!(compile_query(
             "SELECT * FROM users WHERE id = :id; DELETE FROM users",
             &[param("id", ParameterValue::Integer(1))],
-            DatabaseDialect::Postgres
+            Dialect::Postgres
         )
         .is_err());
     }
@@ -287,10 +282,10 @@ mod tests {
         let compiled = compile_query(
             "SELECT id FROM items WHERE label = :label",
             &[param("label", ParameterValue::Text("' OR 1=1 --".into()))],
-            DatabaseDialect::Sqlite,
+            Dialect::Sqlite,
         )
         .unwrap();
-        let rows = sqlx::query(&compiled.sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(compiled.sql.as_str()))
             .bind("' OR 1=1 --")
             .fetch_all(&mut connection)
             .await
@@ -299,11 +294,11 @@ mod tests {
         let compiled = compile_query(
             "SELECT label FROM items WHERE id = :id OR id = :id",
             &[param("id", ParameterValue::Integer(1))],
-            DatabaseDialect::Sqlite,
+            Dialect::Sqlite,
         )
         .unwrap();
         assert_eq!(compiled.values.len(), 2);
-        let rows = sqlx::query(&compiled.sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(compiled.sql.as_str()))
             .bind(1_i64)
             .bind(1_i64)
             .fetch_all(&mut connection)

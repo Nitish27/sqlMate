@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { CSSProperties } from 'react';
 
 export const SidebarHistory = () => {
-  const { queryHistory, sidebarSearchTerm, openTab, appearanceSettings } = useDatabaseStore();
+  const { queryHistory, historyError, historyPaused, setHistoryPaused, clearQueryHistory, sidebarSearchTerm, openTab, appearanceSettings } = useDatabaseStore();
   const [collapsedDates, setCollapsedDates] = useState<Record<string, boolean>>({});
   const sidebarAppearance = appearanceSettings.sidebars;
   const dateHeaderStyle: CSSProperties = {
@@ -79,6 +79,18 @@ export const SidebarHistory = () => {
 
   return (
     <div className="flex flex-col h-full bg-sidebar">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-text-secondary">
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={!historyPaused} onChange={event => setHistoryPaused(!event.target.checked)} />
+          Record queries
+        </label>
+        <button type="button" onClick={() => void clearQueryHistory()}
+          disabled={queryHistory.length === 0 && !historyError}
+          className="rounded px-1.5 py-0.5 hover:bg-hover hover:text-text-primary disabled:opacity-40">
+          Clear
+        </button>
+      </div>
+      {historyError && <p role="alert" className="px-3 pb-2 text-[11px] text-amber-500">{historyError}</p>}
       {groupedHistory.length === 0 ? (
         <div className="p-4 text-center text-text-muted text-[11px] italic">
           No history found

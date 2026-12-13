@@ -23,7 +23,11 @@ test('SQL Server table references distinguish schemas and quote bracketed identi
 
 test('DuckDB table references quote schema and table separately', () => {
   assert.equal(quoteTableReference('archive.orders', 'DuckDb'), '"archive"."orders"');
-  assert.equal(quoteTableReference('main.orders', 'DuckDb'), '"main"."orders"');
+  assert.equal(quoteTableReference('orders', 'DuckDb'), '"main"."orders"');
+  const odd = sidebarTableName('odd.name', 'archive', 'DuckDb');
+  assert.equal(odd, '"archive"."odd.name"');
+  assert.equal(quoteTableReference(odd, 'DuckDb'), odd);
+  assert.equal(tableDisplayName(odd, 'DuckDb'), 'archive."odd.name"');
 });
 
 test('ClickHouse quotes a bare table as one identifier even with dots and escape characters', () => {

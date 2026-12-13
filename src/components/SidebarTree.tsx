@@ -4,6 +4,7 @@ import { Layout, Eye, Code, FileCode, ChevronDown, ChevronRight, Search, Pin, Pi
 import type { CSSProperties } from 'react';
 import { sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
 import { RoutineDefinitionDialog, type RoutineDefinitionTarget } from './RoutineDefinitionDialog';
+import { engineCan } from '../utils/connectionTypes';
 
 type TreeObject = SidebarItem & { label?: string };
 const pinKey = (item: SidebarItem) => item.routine
@@ -183,7 +184,7 @@ export const SidebarTree = () => {
     if (!selectedConnectionId) return [];
     let items: TreeObject[] = sidebarItems[selectedConnectionId] || [];
     const databaseType = savedConnections.find(connection => connection.id === selectedConnectionId)?.type;
-    if (databaseType === 'DuckDb' || databaseType === 'Postgres' || databaseType === 'SqlServer') {
+    if (databaseType && engineCan(databaseType).schemas) {
       items = items.map(item => {
         const name = sidebarTableName(item.name, item.schema, databaseType);
         const label = tableDisplayName(name, databaseType);

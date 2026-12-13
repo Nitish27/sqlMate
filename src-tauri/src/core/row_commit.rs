@@ -31,7 +31,7 @@ mod tests {
                 values: Some(serde_json::from_value(json!({"name": "new"})).unwrap()),
             }],
         };
-        let plans = plan_batch(&batch, &columns(), "sqlite").unwrap();
+        let plans = plan_batch(&batch, &columns(), Dialect::Sqlite).unwrap();
         assert_eq!(plans.len(), 1);
         assert!(plans[0].sql.contains("\"tenant_id\" IS ?"));
         assert!(plans[0].sql.contains("\"id\" IS ?"));
@@ -68,7 +68,7 @@ mod tests {
                 values: Some(serde_json::from_value(json!({"deleted_at": null})).unwrap()),
             }],
         };
-        let plans = plan_batch(&batch, &columns, "mysql").unwrap();
+        let plans = plan_batch(&batch, &columns, Dialect::MySql).unwrap();
         assert!(plans[0].sql.contains("`deleted_at` = ?"));
         assert!(plans[0].sql.contains("`deleted_at` <=> ?"));
         assert_eq!(
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn only_plain_digits_are_ever_placed_inside_sql() {
-        let literal = |text: &str, data_type: &str| match exact_number(text, data_type, "mysql") {
+        let literal = |text: &str, data_type: &str| match exact_number(text, data_type, Dialect::MySql) {
             Some(ExactNumber::Literal(digits)) => Some(digits),
             _ => None,
         };
@@ -98,7 +98,7 @@ mod tests {
             assert!(literal(text, "bigint").is_none(), "{text}");
         }
         assert!(literal("12", "varchar(20)").is_none());
-        assert!(exact_number("12.5", "numeric", "sqlite").is_none());
+        assert!(exact_number("12.5", "numeric", Dialect::Sqlite).is_none());
     }
 
     #[test]
@@ -116,7 +116,7 @@ mod tests {
         for column in &mut no_key {
             column.is_primary_key = false;
         }
-        assert!(plan_batch(&batch, &no_key, "sqlite").is_err());
+        assert!(plan_batch(&batch, &no_key, Dialect::Sqlite).is_err());
     }
 
     #[test]
@@ -133,7 +133,7 @@ mod tests {
                 values: None,
             }],
         };
-        let plans = plan_batch(&batch, &columns(), "postgres").unwrap();
+        let plans = plan_batch(&batch, &columns(), Dialect::Postgres).unwrap();
         assert!(plans[0].sql.starts_with("DELETE FROM \"public\".\"users\""));
     }
 
@@ -148,7 +148,7 @@ mod tests {
                 values: Some(serde_json::from_value(json!({"name": "new"})).unwrap()),
             }],
         };
-        assert!(plan_batch(&batch, &[], "postgres").is_err());
+        assert!(plan_batch(&batch, &[], Dialect::Postgres).is_err());
     }
 
     #[tokio::test]
@@ -210,6 +210,7 @@ mod tests {
         assert_eq!(count, 2);
     }
 }
+use crate::core::dialect::Dialect;
 use crate::core::{
     connection_manager::ConnectionManager, query_engine::QueryEngine, TableColumnStructure,
 };
@@ -245,14 +246,6 @@ pub enum MutationKind {
 struct SqlPlan {
     sql: String,
     binds: Vec<Value>,
-}
-
-fn quote_identifier(name: &str, dialect: &str) -> String {
-    if dialect == "mysql" {
-        format!("`{}`", name.replace('`', "``"))
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
 }
 
 fn pg_cast(data_type: &str) -> Result<&'static str> {
@@ -298,8 +291,8 @@ enum ExactNumber {
 /// Large integers and decimals arrive as text because JavaScript would round them.
 /// Comparing a numeric column with text makes MySQL compare doubles, which can match
 /// a neighbouring row, so they go back to the database as exact numbers.
-fn exact_number(text: &str, data_type: &str, dialect: &str) -> Option<ExactNumber> {
-    if dialect == "postgres" || !is_plain_number(text) {
+fn exact_number(text: &str, data_type: &str, dialect: Dialect) -> Option<ExactNumber> {
+    if matches!(dialect, Dialect::Postgres | Dialect::DuckDb) || !is_plain_number(text) {
         return None;
     }
     let integer = data_type.contains("int");
@@ -314,14 +307,14 @@ fn exact_number(text: &str, data_type: &str, dialect: &str) -> Option<ExactNumbe
         // MySQL reads a literal with more than 65 digits as a double.
         (data_type.contains("decimal") || data_type.contains("numeric")) && text.len() <= 65
     };
-    (dialect == "mysql" && exact).then(|| ExactNumber::Literal(text.to_string()))
+    (dialect == Dialect::MySql && exact).then(|| ExactNumber::Literal(text.to_string()))
 }
 
 fn add_bind(
     plan: &mut SqlPlan,
     value: &Value,
     column: &TableColumnStructure,
-    dialect: &str,
+    dialect: Dialect,
 ) -> Result<String> {
     if !(value.is_null() || value.is_boolean() || value.is_number() || value.is_string()) {
         return Err(anyhow!(
@@ -337,7 +330,7 @@ fn add_bind(
         }
     }
     let lower = column.data_type.to_ascii_lowercase();
-    if dialect != "postgres"
+    if dialect != Dialect::Postgres
         && (lower.contains("blob") || lower.contains("binary") || lower.contains("geometry"))
     {
         return Err(anyhow!(
@@ -353,7 +346,7 @@ fn add_bind(
         Some(ExactNumber::Literal(digits)) => return Ok(digits),
         None => {}
     }
-    let bind_value = if dialect == "mysql"
+    let bind_value = if dialect == Dialect::MySql
         && (lower.contains("datetime") || lower.contains("timestamp"))
     {
         value
@@ -365,7 +358,10 @@ fn add_bind(
         value.clone()
     };
     plan.binds.push(bind_value);
-    if dialect == "postgres" {
+    if dialect == Dialect::DuckDb {
+        // The type comes from the database, and every value is sent as text.
+        Ok(format!("CAST(? AS {})", column.data_type))
+    } else if dialect == Dialect::Postgres {
         Ok(format!(
             "CAST(CAST(${} AS text) AS {})",
             plan.binds.len(),
@@ -379,7 +375,7 @@ fn add_bind(
 fn plan_batch(
     batch: &RowMutationBatch,
     columns: &[TableColumnStructure],
-    dialect: &str,
+    dialect: Dialect,
 ) -> Result<Vec<SqlPlan>> {
     if batch.table_name.is_empty() || batch.changes.is_empty() || batch.changes.len() > 500 {
         return Err(anyhow!(
@@ -409,11 +405,7 @@ fn plan_batch(
             "The primary key changed. Refresh the table before committing."
         ));
     }
-    let quoted_table = if dialect == "postgres" {
-        crate::core::postgres_table::sql(&batch.table_name)
-    } else {
-        quote_identifier(&batch.table_name, dialect)
-    };
+    let quoted_table = dialect.table(&batch.table_name);
     let mut plans = Vec::with_capacity(batch.changes.len());
     for change in &batch.changes {
         let mut plan = SqlPlan {
@@ -457,7 +449,7 @@ fn plan_batch(
                     quoted_table,
                     insert_columns
                         .iter()
-                        .map(|c| quote_identifier(&c.name, dialect))
+                        .map(|c| dialect.identifier(&c.name))
                         .collect::<Vec<_>>()
                         .join(", "),
                     placeholders.join(", ")
@@ -497,7 +489,7 @@ fn plan_batch(
                                 add_bind(&mut plan, &values[&column.name], column, dialect)?;
                             Ok(format!(
                                 "{} = {}",
-                                quote_identifier(&column.name, dialect),
+                                dialect.identifier(&column.name),
                                 placeholder
                             ))
                         })
@@ -521,9 +513,10 @@ fn plan_batch(
                         .collect()
                 };
                 let predicate = match dialect {
-                    "postgres" => "IS NOT DISTINCT FROM",
-                    "mysql" => "<=>",
-                    _ => "IS",
+                    Dialect::Postgres => "IS NOT DISTINCT FROM",
+                    Dialect::MySql => "<=>",
+                    Dialect::DuckDb => "IS NOT DISTINCT FROM",
+                    Dialect::Sqlite => "IS",
                 };
                 let conditions = checked
                     .iter()
@@ -532,7 +525,7 @@ fn plan_batch(
                             add_bind(&mut plan, &original[&column.name], column, dialect)?;
                         Ok(format!(
                             "{} {} {}",
-                            quote_identifier(&column.name, dialect),
+                            dialect.identifier(&column.name),
                             predicate,
                             placeholder
                         ))
@@ -547,6 +540,29 @@ fn plan_batch(
     Ok(plans)
 }
 
+fn plain_text(value: &Value) -> String {
+    value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string())
+}
+
+fn commit_duckdb(connection: &duckdb::Connection, plans: &[SqlPlan]) -> Result<u64> {
+    connection.execute_batch("BEGIN TRANSACTION")?;
+    let changes = || -> Result<()> {
+        for plan in plans {
+            let values = plan.binds.iter().map(|value| (!value.is_null()).then(|| plain_text(value)));
+            let changed = connection.execute(&plan.sql, duckdb::params_from_iter(values))?;
+            if changed != 1 {
+                return Err(anyhow!("Row conflict: expected one affected row, got {changed}. No changes were saved."));
+            }
+        }
+        Ok(connection.execute_batch("COMMIT")?)
+    };
+    let result = changes();
+    if result.is_err() {
+        connection.execute_batch("ROLLBACK").ok();
+    }
+    result.map(|()| plans.len() as u64)
+}
+
 pub async fn commit_row_changes(
     manager: &ConnectionManager,
     connection_id: &Uuid,
@@ -555,21 +571,18 @@ pub async fn commit_row_changes(
     let structure =
         QueryEngine::get_table_structure(manager, connection_id, &batch.table_name).await?;
     macro_rules! execute_plans {
-        ($pool:expr, $database:ty, $dialect:literal) => {{
+        ($pool:expr, $database:ty, $dialect:expr) => {{
             let plans = plan_batch(&batch, &structure.columns, $dialect)?;
             let mut transaction = $pool.begin().await?;
             for plan in &plans {
-                let mut query = sqlx::query::<$database>(&plan.sql);
+                let mut query = sqlx::query::<$database>(sqlx::AssertSqlSafe(plan.sql.as_str()));
                 for value in &plan.binds {
-                    if $dialect == "postgres" {
+                    if $dialect == Dialect::Postgres {
                         query = query.bind(if value.is_null() {
                             None
                         } else {
                             Some(
-                                value
-                                    .as_str()
-                                    .map(str::to_string)
-                                    .unwrap_or_else(|| value.to_string()),
+                                plain_text(value),
                             )
                         });
                     } else {
@@ -615,13 +628,14 @@ pub async fn commit_row_changes(
         .get(connection_id)
         .cloned()
     {
-        execute_plans!(pool, sqlx::Postgres, "postgres");
+        execute_plans!(pool, sqlx::Postgres, Dialect::Postgres);
     }
     if let Some(pool) = manager.get_mysql_pools().await.get(connection_id).cloned() {
-        execute_plans!(pool, sqlx::MySql, "mysql");
+        execute_plans!(pool, sqlx::MySql, Dialect::MySql);
     }
     if let Some(pool) = manager.get_sqlite_pools().await.get(connection_id).cloned() {
-        execute_plans!(pool, sqlx::Sqlite, "sqlite");
+        execute_plans!(pool, sqlx::Sqlite, Dialect::Sqlite);
     }
-    Err(anyhow!("Connection not found"))
+    let plans = plan_batch(&batch, &structure.columns, Dialect::DuckDb)?;
+    manager.duckdb(connection_id).await?.run(move |connection| commit_duckdb(connection, &plans)).await
 }

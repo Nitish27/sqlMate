@@ -1,3 +1,4 @@
+import { isFileConnection } from './connectionTypes';
 import type { SavedConnection } from '../store/databaseStore';
 
 export interface CredentialStatus {
@@ -17,7 +18,32 @@ export const needsCredentialPrompt = (
   connection: Pick<SavedConnection, 'type' | 'rememberCredentials' | 'ssh_enabled' | 'ssh_auth_method'>,
   status: CredentialStatus | null,
 ): boolean => {
-  if (connection.type === 'Sqlite' || connection.type === 'DuckDb') return false;
+  if (isFileConnection(connection.type)) return false;
   if (!connection.rememberCredentials || !status?.database) return true;
-  return Boolean(connection.ssh_enabled && connection.ssh_auth_method !== 'key' && !status.ssh);
+  return Boolean(connection.ssh_enabled && (connection.ssh_auth_method ?? 'password') === 'password' && !status.ssh);
 };
+
+/** What to ask for when signing in to the SSH server, or null when it needs nothing from the user. */
+export const sshSecretLabel = (
+  connection: Pick<SavedConnection, 'ssh_enabled' | 'ssh_auth_method'>,
+): string | null => {
+  if (!connection.ssh_enabled || connection.ssh_auth_method === 'agent') return null;
+  return connection.ssh_auth_method === 'key' ? 'SSH key passphrase (only if the key has one)' : 'SSH password';
+};
+
+/** The SSH secret to send, or null to use the saved one. */
+export const sshSecretToSend = (
+  method: SavedConnection['ssh_auth_method'],
+  typed: string | null | undefined,
+  hasSaved: boolean,
+): string | null => {
+  if (method === 'agent') return null;
+  // A key without a passphrase is normal, so an empty field is not a wrong secret.
+  return typed === '' && (hasSaved || method === 'key') ? null : typed ?? null;
+};
+
+const PASSPHRASE_REQUIRED = 'SSH_KEY_PASSPHRASE_REQUIRED';
+
+export const needsKeyPassphrase = (error: unknown): boolean => String(error).includes(PASSPHRASE_REQUIRED);
+
+export const connectionErrorText = (error: unknown): string => String(error).replace(`${PASSPHRASE_REQUIRED}: `, '');

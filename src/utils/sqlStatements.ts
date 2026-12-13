@@ -50,7 +50,7 @@ export const scanSqlStatements = (sql: string, databaseType: DatabaseType): SqlS
       continue;
     }
     if (blockDepth) {
-      if ((databaseType === 'Postgres' || databaseType === 'SqlServer') && character === '/' && nextCharacter === '*') {
+      if ((databaseType === 'Postgres' || databaseType === 'SqlServer' || databaseType === 'DuckDb') && character === '/' && nextCharacter === '*') {
         blockDepth += 1;
         index += 1;
       } else if (character === '*' && nextCharacter === '/') {
@@ -65,7 +65,7 @@ export const scanSqlStatements = (sql: string, databaseType: DatabaseType): SqlS
           index += 1;
           continue;
         }
-        if (databaseType !== 'Sqlite' && databaseType !== 'SqlServer') {
+        if (databaseType !== 'Sqlite' && databaseType !== 'SqlServer' && databaseType !== 'DuckDb') {
           return unsupported('Backslash escaping depends on session settings. Select the complete SQL explicitly.');
         }
       }
@@ -93,7 +93,7 @@ export const scanSqlStatements = (sql: string, databaseType: DatabaseType): SqlS
       index += 1;
       continue;
     }
-    if (databaseType === 'Postgres' && character === '$' && !/[\w$\u0080-\uFFFF]/.test(sql[index - 1] || '')) {
+    if ((databaseType === 'Postgres' || databaseType === 'DuckDb') && character === '$' && !/[\w$\u0080-\uFFFF]/.test(sql[index - 1] || '')) {
       const delimiter = sql.slice(index).match(/^\$(?:[A-Za-z_\u0080-\uFFFF][A-Za-z_0-9\u0080-\uFFFF]*)?\$/)?.[0];
       if (delimiter) {
         dollarQuote = delimiter;
@@ -103,11 +103,11 @@ export const scanSqlStatements = (sql: string, databaseType: DatabaseType): SqlS
       }
     }
     if (character === "'" || character === '"' ||
-      (character === '`' && databaseType !== 'Postgres') ||
+      (character === '`' && databaseType !== 'Postgres' && databaseType !== 'DuckDb') ||
       (character === '[' && (databaseType === 'Sqlite' || databaseType === 'SqlServer'))) {
       hasCode = true;
       quote = character === '[' ? ']' : character;
-      escapeString = databaseType === 'Postgres' && character === "'" &&
+      escapeString = (databaseType === 'Postgres' || databaseType === 'DuckDb') && character === "'" &&
         /[eE]/.test(sql[index - 1] || '') && !/[\w$]/.test(sql[index - 2] || '');
       continue;
     }

@@ -1,7 +1,7 @@
 use crate::core::connection_manager::ConnectionManager;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -131,7 +131,7 @@ pub async fn get_relationships(
                 "PRAGMA foreign_key_list(\"{}\")",
                 source_table.replace('"', "\"\"")
             );
-            let rows = sqlx::query(&sql).fetch_all(&pool).await?;
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str())).fetch_all(&pool).await?;
             let mut grouped = BTreeMap::<i64, (String, Vec<(i64, String, Option<String>)>)>::new();
             for row in rows {
                 let id: i64 = row.get("id");
@@ -152,7 +152,7 @@ pub async fn get_relationships(
                         "PRAGMA table_info(\"{}\")",
                         target_table.replace('"', "\"\"")
                     );
-                    let mut keys: Vec<(i32, String)> = sqlx::query(&sql)
+                    let mut keys: Vec<(i32, String)> = sqlx::query(AssertSqlSafe(sql.as_str()))
                         .fetch_all(&pool)
                         .await?
                         .into_iter()

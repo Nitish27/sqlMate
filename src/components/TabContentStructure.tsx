@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useDatabaseStore, TableStructure } from '../store/databaseStore';
 import { Package, Key, Hash, ShieldAlert } from 'lucide-react';
 import { tableStructureCache } from '../utils/tableStructureCache';
-import { isSingleDatabasePreview } from '../utils/connectionTypes';
+import { isReadOnlyPreview } from '../utils/connectionTypes';
 
 interface TabContentStructureProps {
   tableName: string;
@@ -13,7 +13,7 @@ interface TabContentStructureProps {
 
 export const TabContentStructure = ({ tableName, connectionId, tabId }: TabContentStructureProps) => {
   const { setTableStructure, tabs } = useDatabaseStore();
-  const limitedStructure = useDatabaseStore(state => isSingleDatabasePreview(state.savedConnections.find(connection => connection.id === connectionId)?.type));
+  const limitedStructure = useDatabaseStore(state => isReadOnlyPreview(state.savedConnections.find(connection => connection.id === connectionId)?.type));
   const activeTab = tabs.find(t => t.id === tabId);
   const [loading, setLoading] = useState(false);
   const structure = activeTab?.tableStructure;

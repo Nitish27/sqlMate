@@ -21,6 +21,8 @@ import { PreferencesDialog } from "./components/preferences/PreferencesDialog";
 import { UpdateNotification } from "./components/UpdateNotification";
 import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useWorkspaceRecovery } from "./hooks/useWorkspaceRecovery";
+import { useTransactionEvents } from "./hooks/useTransactionEvents";
+import { useTransactionStore } from "./store/transactionStore";
 import { useEffect, useState } from "react";
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { ActionReviewDialog } from './components/ActionReviewDialog';
@@ -31,12 +33,17 @@ function App() {
   const [showSchemaCompare, setShowSchemaCompare] = useState(false);
   const [showDataCompare, setShowDataCompare] = useState(false);
   const [showQuickOpen, setShowQuickOpen] = useState(false);
+  useTransactionEvents();
   useWorkspaceRecovery();
-  useEffect(() => { void useDatabaseStore.getState().loadSavedQueries(); }, []);
+  useEffect(() => {
+    void useDatabaseStore.getState().loadSavedQueries();
+    void useDatabaseStore.getState().loadQueryHistory();
+  }, []);
   const updater = useAppUpdater();
   const recoveryStatus = useRecoveryStore((state) => state.status);
   const activeConnectionId = useDatabaseStore((state) => state.activeConnectionId);
   const tabs = useDatabaseStore((state) => state.tabs);
+  const runningTabs = useTransactionStore((state) => state.running);
   const activeTabId = useDatabaseStore((state) => state.activeTabId);
   const triggerRefresh = useDatabaseStore((state) => state.triggerRefresh);
   const showConnectionModal = useDatabaseStore((state) => state.showConnectionModal);
@@ -193,35 +200,34 @@ function App() {
                   {tabs.length > 0 ? (
                     (() => {
                       const activeTab = tabs.find(t => t.id === activeTabId && t.connectionId === activeConnectionId);
-                      if (!activeTab) {
-                        return (
-                          <div className="flex flex-col items-center justify-center h-full text-text-muted select-none gap-4">
-                            <div className="flex flex-col items-center gap-2 opacity-50">
-                              <Database size={48} strokeWidth={1} />
-                              <p className="text-sm">Select a restored tab to resume. Nothing runs automatically.</p>
-                            </div>
-                          </div>
-                        );
-                      }
-
                       return (
                         <div className="h-full flex flex-col flex-1 min-h-0 overflow-hidden">
-                          {activeTab.type === 'table' && (
-                            <TabContentTable 
-                              key={activeTab.id}
-                              id={activeTab.id}
-                              tableName={activeTab.tableName || ''} 
-                              connectionId={activeTab.connectionId} 
-                            />
+                          {!activeTab && (
+                            <div className="flex flex-col items-center justify-center h-full text-text-muted select-none gap-4">
+                              <div className="flex flex-col items-center gap-2 opacity-50">
+                                <Database size={48} strokeWidth={1} />
+                                <p className="text-sm">Select a restored tab to resume. Nothing runs automatically.</p>
+                              </div>
+                            </div>
                           )}
-                          {activeTab.type === 'query' && (
-                            <TabContentQuery 
+                          {activeTab?.type === 'table' && (
+                            <TabContentTable
                               key={activeTab.id}
                               id={activeTab.id}
-                              initialQuery={activeTab.query}
+                              tableName={activeTab.tableName || ''}
                               connectionId={activeTab.connectionId}
                             />
                           )}
+                          {/* A running query keeps its tab mounted, so switching tabs does not cancel it. */}
+                          {tabs.filter(tab => tab.type === 'query' && (tab.id === activeTab?.id || runningTabs[tab.id])).map(tab => (
+                            <div key={tab.id} className={tab.id === activeTab?.id ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+                              <TabContentQuery
+                                id={tab.id}
+                                initialQuery={tab.query}
+                                connectionId={tab.connectionId}
+                              />
+                            </div>
+                          ))}
                         </div>
                       );
                     })()

@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
+import { engineCan } from '../utils/connectionTypes';
 
 export const ExportDialog = () => {
   const { 
@@ -18,6 +19,7 @@ export const ExportDialog = () => {
   const databaseType = savedConnections.find(connection => connection.id === activeConnectionId)?.type;
 
   const canExportSchema = databaseType !== 'Postgres';
+  const formats = engineCan(databaseType).parquet ? ['csv', 'json', 'sql', 'parquet'] as const : ['csv', 'json', 'sql'] as const;
 
   const [step, setStep] = useState<'config' | 'progress'>('config');
   const [loading, setLoading] = useState(false);
@@ -29,7 +31,7 @@ export const ExportDialog = () => {
   const [options, setOptions] = useState({
     tables: [] as string[],
     outputPath: '',
-    format: 'csv' as 'csv' | 'json' | 'sql',
+    format: 'csv' as 'csv' | 'json' | 'sql' | 'parquet',
     includeSchema: true,
     includeData: true,
   });
@@ -166,7 +168,7 @@ export const ExportDialog = () => {
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Format</label>
                   <div className="flex p-0.5 bg-[#252525] border border-[#333] rounded-lg">
-                    {(['csv', 'json', 'sql'] as const).map(f => (
+                    {formats.map(f => (
                       <button
                         key={f}
                         onClick={() => setOptions({ ...options, format: f, outputPath: '' })}

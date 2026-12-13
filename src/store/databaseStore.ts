@@ -15,8 +15,8 @@ import {
 import { isThemePreference, resolveThemePreference, type ResolvedTheme, type ThemePreference } from '../utils/theme';
 import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
-import { sanitizeConnections } from '../utils/connectionCredentials';
-import { isReadOnlyPreview, isSingleDatabasePreview, type ConnectionType } from '../utils/connectionTypes';
+import { sanitizeConnections, sshSecretToSend } from '../utils/connectionCredentials';
+import { isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
@@ -24,6 +24,9 @@ import { tablePageCache } from '../utils/tablePageCache';
 import { tableStructureCache } from '../utils/tableStructureCache';
 import { findToolbarQueryTab } from '../utils/toolbarQueryTab';
 import { requestReview } from '../utils/actionReview';
+import { clearHistory, isHistoryPaused, limitHistory, loadHistory, saveHistory, storeHistoryPaused } from '../utils/queryHistory';
+import { resolveOpenTransactions } from '../utils/openTransactions';
+import { useTransactionStore } from './transactionStore';
 import { isUnsavedQuery } from '../utils/tabClose';
 import { useRecoveryStore } from './recoveryStore';
 import { parseRowDraftContext, waitForRowDraftWrites } from '../utils/rowDrafts';
@@ -161,7 +164,7 @@ export interface SavedConnection {
   ssh_host?: string;
   ssh_port?: number;
   ssh_username?: string;
-  ssh_auth_method?: 'password' | 'key';
+  ssh_auth_method?: 'password' | 'key' | 'agent';
   ssh_private_key_path?: string;
   ssh_host_fingerprint?: string;
   environment?: 'local' | 'test' | 'dev' | 'staging' | 'production';
@@ -195,16 +198,6 @@ const loadConnectionsFromStorage = (): SavedConnection[] => {
     return connections;
   } catch (e) {
     console.error('Failed to load connections:', e);
-    return [];
-  }
-};
-
-const loadHistoryFromStorage = (): HistoryItem[] => {
-  try {
-    const saved = localStorage.getItem('sqlmate_query_history') || localStorage.getItem('oxide_query_history');
-    return saved ? JSON.parse(saved) : [];
-  } catch (e) {
-    console.error('Failed to load history:', e);
     return [];
   }
 };
@@ -274,6 +267,10 @@ interface DatabaseState {
 
   // Query History
   queryHistory: HistoryItem[];
+  /** "unavailable": new entries last until the app closes, because encrypted storage failed. */
+  historyStatus: 'loading' | 'ready' | 'unavailable';
+  historyError: string | null;
+  historyPaused: boolean;
   savedQueries: SavedQuery[];
   savedQueryStatus: 'loading' | 'ready' | 'unavailable';
   savedQueryError: string | null;
@@ -371,6 +368,9 @@ interface DatabaseState {
 
   // History actions
   addToHistory: (item: Omit<HistoryItem, 'id' | 'timestamp'>) => void;
+  loadQueryHistory: () => Promise<void>;
+  clearQueryHistory: () => Promise<void>;
+  setHistoryPaused: (paused: boolean) => void;
   loadSavedQueries: () => Promise<void>;
   saveSavedQuery: (query: Omit<SavedQuery, 'id' | 'updatedAt' | 'targetFingerprint'> & { id?: string }) => SavedQuery | null;
   renameSavedQuery: (id: string, name: string) => void;
@@ -393,6 +393,12 @@ interface DatabaseState {
 }
 
 const initialThemePreference = loadThemePreferenceFromStorage();
+
+let historyLoadStarted = false;
+const historyFailed = (error: unknown) => useDatabaseStore.setState({
+  historyStatus: 'unavailable',
+  historyError: `New entries are kept only until you quit, because encrypted storage is unavailable: ${String(error)}`,
+});
 
 let savedQueryLoadStarted = false;
 let savedQueryWriteQueue: Promise<void> = Promise.resolve();
@@ -464,7 +470,10 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   activeTabId: null,
   activeTabIds: {},
   queryEditorFocusRequest: null,
-  queryHistory: loadHistoryFromStorage(),
+  queryHistory: [],
+  historyStatus: 'loading',
+  historyError: null,
+  historyPaused: isHistoryPaused(),
   savedQueries: [],
   savedQueryStatus: 'loading',
   savedQueryError: null,
@@ -597,23 +606,50 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   setShowConnectionModal: (show) => set({ showConnectionModal: show }),
   setShowConnectionSelector: (show) => set({ showConnectionSelector: show }),
   setShowDatabaseSelector: (show) => set((state) => ({ showDatabaseSelector: show
-    && !state.savedConnections.some(conn => conn.id === state.activeConnectionId && isSingleDatabasePreview(conn.type)) })),
+    && !state.savedConnections.some(conn => conn.id === state.activeConnectionId && isReadOnlyPreview(conn.type)) })),
   setShowImportDialog: (show) => set({ showImportDialog: show }),
   setShowExportDialog: (show) => set({ showExportDialog: show }),
   setSidebarViewMode: (mode) => set({ sidebarViewMode: mode }),
 
-  addToHistory: (item) => set((state) => {
-    const newItem: HistoryItem = {
-      ...item,
-      id: Math.random().toString(36).substring(7),
-      timestamp: Date.now()
-    };
-    const newHistory = [newItem, ...state.queryHistory].slice(0, 100);
-    localStorage.setItem('sqlmate_query_history', JSON.stringify(newHistory));
-    return {
-      queryHistory: newHistory
-    };
-  }),
+  addToHistory: (item) => {
+    if (get().historyPaused) return;
+    const queryHistory = limitHistory([{ ...item, id: uuidv4(), timestamp: Date.now() }, ...get().queryHistory]);
+    set({ queryHistory });
+    if (get().historyStatus === 'ready') saveHistory(queryHistory, historyFailed);
+  },
+
+  loadQueryHistory: async () => {
+    if (historyLoadStarted) return;
+    historyLoadStarted = true;
+    try {
+      const saved = await loadHistory();
+      const isNew = get().queryHistory.length > 0;
+      const queryHistory = limitHistory([...get().queryHistory, ...saved]);
+      set({ queryHistory, historyStatus: 'ready', historyError: null });
+      if (isNew) saveHistory(queryHistory, historyFailed);
+    } catch (error) {
+      historyFailed(error);
+    }
+  },
+
+  clearQueryHistory: async () => {
+    const choice = await requestReview({ title: 'Clear query history?',
+      description: 'This deletes every entry on this computer. Saved queries and open tabs stay.',
+      actions: [{ id: 'clear', label: 'Clear History', destructive: true }] });
+    if (choice !== 'clear') return;
+    set({ queryHistory: [] });
+    try {
+      await clearHistory();
+      set({ historyStatus: 'ready', historyError: null });
+    } catch (error) {
+      set({ historyStatus: 'unavailable', historyError: `The history could not be deleted: ${String(error)}` });
+    }
+  },
+
+  setHistoryPaused: (historyPaused) => {
+    storeHistoryPaused(historyPaused);
+    set({ historyPaused });
+  },
 
   loadSavedQueries: async () => {
     if (savedQueryLoadStarted) return;
@@ -684,7 +720,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   connect: async (conn, credentials) => {
     try {
       const remember = credentials?.remember ?? conn.rememberCredentials ?? false;
-      const initialDatabase = (isSingleDatabasePreview(conn.type) ? conn.database : get().activeDatabases[conn.id] || conn.database)
+      const initialDatabase = (isReadOnlyPreview(conn.type) ? conn.database : get().activeDatabases[conn.id] || conn.database)
         || (conn.type === 'Postgres' ? 'postgres' : null);
       const config = {
         id: conn.id,
@@ -704,8 +740,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
         ssh_port: conn.ssh_port || null,
         ssh_username: conn.ssh_username || null,
         ssh_auth_method: conn.ssh_auth_method || 'password',
-        ssh_password: credentials?.sshPassword === '' && remember && conn.rememberCredentials
-          ? null : credentials?.sshPassword ?? null,
+        ssh_password: sshSecretToSend(conn.ssh_auth_method, credentials?.sshPassword, Boolean(remember && conn.rememberCredentials)),
         ssh_private_key_path: conn.ssh_private_key_path || null,
         ssh_host_fingerprint: conn.ssh_host_fingerprint || null,
         environment: conn.environment || 'local',
@@ -769,7 +804,12 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   closeConnectionFromRail: async (id, alreadyDisconnected = false) => {
-    if (!alreadyDisconnected) await invoke('disconnect', { connectionId: id });
+    const tabs = get().tabs.filter(tab => tab.connectionId === id);
+    if (!alreadyDisconnected) {
+      if (!await resolveOpenTransactions(tabs, 'Disconnecting')) return;
+      await invoke('disconnect', { connectionId: id });
+    }
+    useTransactionStore.getState().forget(tabs.map(tab => tab.id));
     tableStructureCache.invalidate(id);
     get().tabs.filter(tab => tab.connectionId === id).forEach(tab => tablePageCache.dropTab(tab.id));
     set((state) => {
@@ -854,6 +894,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     const { activeConnectionId, activeDatabase } = useDatabaseStore.getState();
     if (db === activeDatabase) return;
     if (activeConnectionId && db) {
+      const tabs = get().tabs.filter(tab => tab.connectionId === activeConnectionId);
+      if (!await resolveOpenTransactions(tabs, 'Switching the database')) return;
       await invoke('switch_database', { connectionId: activeConnectionId, dbName: db });
       useDatabaseStore.getState().fetchSidebarItems(activeConnectionId);
     }
@@ -888,6 +930,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   setSafeMode: async (mode) => {
     const connectionId = get().activeConnectionId;
     if (!connectionId) return;
+    if (mode === 'Safe' && !await resolveOpenTransactions(
+      get().tabs.filter(tab => tab.connectionId === connectionId), 'Turning on read-only protection')) return;
     await invoke('set_connection_safety_mode', { connectionId, mode });
     set((state) => {
       const savedConnections = state.savedConnections.map(connection =>
@@ -986,6 +1030,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
         actions: [{ id: 'delete', label: 'Continue to delete', destructive: true }],
       }) !== 'delete') return;
       if (!await reviewTabClose(tabs.map(tab => tab.id))) return;
+      if (!await resolveOpenTransactions(tabs, 'Deleting the connection')) return;
       assertNoDrafts();
       if (get().tabs.some(tab => tab.connectionId === id && !tabs.some(original => original.id === tab.id && original.query === tab.query))) {
         throw new Error('The connection tabs changed during review. Nothing was deleted.');
@@ -1064,7 +1109,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     try {
       const closing = new Set(ids);
       const reviewed = get().tabs.filter(tab => closing.has(tab.id));
-      if (!reviewed.length || !await reviewTabClose(ids)) return;
+      if (!reviewed.length || !await reviewTabClose(ids)
+        || !await resolveOpenTransactions(reviewed, reviewed.length === 1 ? 'Closing the tab' : 'Closing the tabs')) return;
       if (get().tabs.some(tab => closing.has(tab.id) && !reviewed.some(original => original.id === tab.id && original.query === tab.query))) {
         throw new Error('A tab changed during review. Nothing was closed.');
       }
@@ -1084,6 +1130,11 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
           closedTabs: [...state.closedTabs, ...closed].slice(-10),
           queryEditorFocusRequest: null, tabCloseNotice: closed.length === 1 ? 'Tab closed' : `${closed.length} tabs closed` };
       });
+      useTransactionStore.getState().forget([...closing]);
+      for (const tab of reviewed) {
+        if (tab.type === 'query') void invoke('close_query_session', { connectionId: tab.connectionId, sessionId: tab.id })
+          .catch(error => console.error('Could not close the tab session:', error));
+      }
     } catch (error) { set({ tabCloseNotice: String(error) }); }
     finally { closingTabs = false; }
   },

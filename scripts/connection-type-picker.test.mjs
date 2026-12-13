@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 });
-const { CONNECTION_TYPES, OTHER_DATABASES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection } = await import(
+const { CONNECTION_TYPES, OTHER_DATABASES, defaultConnectionPort, engineCan, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
 );
 
@@ -33,6 +33,14 @@ test('SQL Server is a TCP driver with locked read-only mode', () => {
   assert.equal(defaultConnectionPort(driver.id), 1433);
   assert.equal(isReadOnlyPreview(driver.id), true);
   assert.deepEqual(filterOtherDatabases('sql server'), []);
+});
+
+test('DuckDB can be changed, and only offers what it has', () => {
+  assert.equal(isReadOnlyPreview('DuckDb'), false);
+  const can = engineCan('DuckDb');
+  assert.ok(can.writes && can.filters && can.explain && can.parameters && can.transfer && can.parquet);
+  assert.ok(!can.compare && !can.ssh && !can.createDatabase);
+  for (const { id, kind } of CONNECTION_TYPES) assert.equal(engineCan(id).file, kind === 'file');
 });
 
 test('search finds database names and compatible aliases', () => {

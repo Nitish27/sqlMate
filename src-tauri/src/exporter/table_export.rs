@@ -3,98 +3,27 @@
 //! PostgreSQL and MySQL render values to text themselves, as their own dump tools do,
 //! so no type needs a decoder here. A value that cannot be read stops the export.
 //! It is never replaced by NULL.
+use crate::core::dialect::{duckdb_table, hex, Dialect};
+use crate::core::duckdb_database::DuckDbDatabase;
 use crate::core::{connection_manager::ConnectionManager, postgres_table};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
+use duckdb::arrow::array::{Array, StringArray};
 use futures::TryStreamExt;
 use serde_json::{Map, Number, Value};
-use sqlx::{Column, Row, TypeInfo, ValueRef};
+use sqlx::{AssertSqlSafe, Column, Row, TypeInfo, ValueRef};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 use uuid::Uuid;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dialect {
-    Postgres,
-    MySql,
-    Sqlite,
-}
-
-impl Dialect {
-    pub async fn of(manager: &ConnectionManager, id: &Uuid) -> Result<Self> {
-        if manager.get_postgres_pools().await.contains_key(id) {
-            Ok(Self::Postgres)
-        } else if manager.get_mysql_pools().await.contains_key(id) {
-            Ok(Self::MySql)
-        } else if manager.get_sqlite_pools().await.contains_key(id) {
-            Ok(Self::Sqlite)
-        } else {
-            Err(anyhow!("Connection not found"))
-        }
-    }
-
-    fn identifier(self, name: &str) -> String {
-        match self {
-            Self::MySql => format!("`{}`", name.replace('`', "``")),
-            _ => format!("\"{}\"", name.replace('"', "\"\"")),
-        }
-    }
-
-    fn table(self, table: &str) -> String {
-        match self {
-            Self::Postgres => postgres_table::sql(table),
-            _ => self.identifier(table),
-        }
-    }
-
-    fn string(self, text: &str) -> String {
-        let quoted = text.replace('\'', "''");
-        match self {
-            Self::MySql => format!("'{}'", quoted.replace('\\', "\\\\").replace('\0', "\\0")),
-            // SQLite literals end at a NUL byte.
-            Self::Sqlite if text.contains('\0') => {
-                format!("CAST({} AS TEXT)", self.bytes(text.as_bytes()))
-            }
-            _ => format!("'{quoted}'"),
-        }
-    }
-
-    fn bytes(self, bytes: &[u8]) -> String {
-        format!("X'{}'", hex(bytes))
-    }
-
-    /// Statements around SQL exports, matching what `mysqldump` writes.
-    fn script_header(self) -> &'static str {
-        match self {
-            // Without these, id 0 becomes a new id, TIMESTAMP values shift by the session's
-            // time zone, and tables load only in foreign-key order.
-            Self::MySql => "/*!40101 SET NAMES utf8mb4 */;\n\
-                /*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE, TIME_ZONE='+00:00' */;\n\
-                /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;\n\
-                /*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;\n\n",
-            _ => "",
-        }
-    }
-
-    fn script_footer(self) -> &'static str {
-        match self {
-            Self::MySql => "\n/*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;\n\
-                /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;\n\
-                /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;\n",
-            _ => "",
-        }
-    }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
     Csv,
     Json,
     Sql,
+    /// Written by DuckDB itself.
+    Parquet,
 }
 
 impl Format {
@@ -103,6 +32,7 @@ impl Format {
             "csv" => Ok(Self::Csv),
             "json" => Ok(Self::Json),
             "sql" => Ok(Self::Sql),
+            "parquet" => Ok(Self::Parquet),
             _ => Err(anyhow!("Unsupported export format")),
         }
     }
@@ -260,6 +190,119 @@ async fn sqlite_columns(pool: &sqlx::SqlitePool, table: &str) -> Result<Vec<Expo
         .collect()
 }
 
+async fn duckdb_columns(database: &Arc<DuckDbDatabase>, table: &str) -> Result<Vec<ExportColumn>> {
+    let (schema, name) = duckdb_table(table);
+    database
+        .run(move |connection| {
+            let mut query = connection.prepare(
+                "SELECT column_name, data_type, is_generated FROM duckdb_columns()
+                 WHERE database_name = current_database() AND schema_name = ? AND table_name = ?
+                 ORDER BY column_index",
+            )?;
+            let columns = query.query_map([schema, name], |row| {
+                let data_type: String = row.get(1)?;
+                Ok(ExportColumn {
+                    name: row.get(0)?,
+                    kind: match data_type.as_str() {
+                        "BOOLEAN" => Kind::Boolean,
+                        "TINYINT" | "SMALLINT" | "INTEGER" | "BIGINT" | "UTINYINT" | "USMALLINT"
+                        | "UINTEGER" | "UBIGINT" => Kind::Integer,
+                        "FLOAT" | "DOUBLE" => Kind::Float,
+                        "BLOB" => Kind::Bytes,
+                        _ => Kind::Text,
+                    },
+                    generated: row.get(2)?,
+                    identity_always: false,
+                })
+            })?;
+            Ok(columns.collect::<duckdb::Result<_>>()?)
+        })
+        .await
+}
+
+fn duckdb_cell(kind: Kind, text: Option<&str>) -> Result<Cell> {
+    let Some(text) = text.filter(|_| kind == Kind::Bytes) else {
+        return Ok(text_cell(kind, text.map(str::to_string)));
+    };
+    let byte = |index: usize| u8::from_str_radix(text.get(index..index + 2).unwrap_or("?"), 16);
+    Ok(Cell::Bytes((0..text.len()).step_by(2).map(byte).collect::<Result<_, _>>()?))
+}
+
+/// Reads on DuckDB's thread and writes here, a batch at a time, so that a large table never has to
+/// fit in memory.
+async fn write_duckdb_rows<W: Write>(
+    database: &Arc<DuckDbDatabase>,
+    table: &str,
+    selection: &Selection,
+    format: Format,
+    writer: W,
+    progress: &(dyn Fn(u64) + Send + Sync),
+) -> Result<u64> {
+    let dialect = Dialect::DuckDb;
+    let mut columns = duckdb_columns(database, table).await?;
+    if format == Format::Sql {
+        columns.retain(|column| !column.generated);
+    }
+    if columns.is_empty() {
+        bail!("Table {table} was not found or has no columns to export");
+    }
+    let select: Vec<_> = columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let name = dialect.identifier(&column.name);
+            match column.kind {
+                Kind::Bytes => format!("hex({name}) AS __sqlmate_{index}"),
+                _ => format!("CAST({name} AS VARCHAR) AS __sqlmate_{index}"),
+            }
+        })
+        .collect();
+    let sql = format!(
+        "SELECT {} FROM {} {} {}",
+        select.join(", "),
+        dialect.table(table),
+        selection.where_clause,
+        selection.order_clause
+    );
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(4);
+    let read = database.run(move |connection| {
+        let mut statement = connection.prepare(&sql)?;
+        for batch in statement.stream_arrow([])? {
+            if sender.blocking_send(batch?).is_err() {
+                break; // Writing failed, and reports why.
+            }
+        }
+        Ok(())
+    });
+    let mut output = RowWriter::new(format, writer, table, dialect, &columns)?;
+    let write = async move {
+        let mut rows = 0_u64;
+        while let Some(batch) = receiver.recv().await {
+            let texts = batch
+                .columns()
+                .iter()
+                .map(|column| column.as_any().downcast_ref::<StringArray>())
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| anyhow!("DuckDB returned an unexpected type for {table}"))?;
+            for row in 0..batch.num_rows() {
+                let cells = columns.iter().zip(&texts).map(|(column, texts)| {
+                    duckdb_cell(column.kind, texts.is_valid(row).then(|| texts.value(row)))
+                });
+                output.write(cells.collect::<Result<_>>()?)?;
+                rows += 1;
+                if rows.is_multiple_of(1000) {
+                    progress(rows);
+                }
+            }
+        }
+        output.finish()?;
+        Ok::<_, anyhow::Error>(rows)
+    };
+    let (read, written) = tokio::join!(read, write);
+    read?;
+    written
+}
+
 fn text_cell(kind: Kind, text: Option<String>) -> Cell {
     match (kind, text) {
         (_, None) => Cell::Null,
@@ -343,6 +386,7 @@ impl<W: Write> RowWriter<W> {
                 csv.write_record(&names)?;
                 RowOutput::Csv(csv)
             }
+            Format::Parquet => bail!("Parquet files can only be exported from a DuckDB connection"),
             Format::Json => {
                 writer.write_all(b"[")?;
                 RowOutput::Json(writer)
@@ -470,7 +514,7 @@ pub async fn write_rows<W: Write>(
             );
             let mut output = RowWriter::new(format, writer, table, dialect, &columns)?;
             let mut rows = 0;
-            let mut stream = sqlx::query(&sql).fetch(&pool);
+            let mut stream = sqlx::query(AssertSqlSafe(sql.as_str())).fetch(&pool);
             while let Some(row) = stream.try_next().await? {
                 let cells = columns
                     .iter()
@@ -496,6 +540,10 @@ pub async fn write_rows<W: Write>(
         Dialect::Postgres => export!(get_postgres_pools, postgres_columns, postgres_cell),
         Dialect::MySql => export!(get_mysql_pools, mysql_columns, mysql_cell),
         Dialect::Sqlite => export!(get_sqlite_pools, sqlite_columns, sqlite_cell),
+        Dialect::DuckDb => {
+            let database = manager.duckdb(id).await?;
+            write_duckdb_rows(&database, table, selection, format, writer, progress).await
+        }
     }
 }
 
@@ -510,6 +558,12 @@ pub async fn export_table(
     progress: &(dyn Fn(u64) + Send + Sync),
 ) -> Result<u64> {
     let (pending, file) = PendingExport::create(file_path)?;
+    if format == Format::Parquet {
+        drop(file);
+        let rows = write_parquet(manager, id, table, selection, &pending).await?;
+        pending.commit()?;
+        return Ok(rows);
+    }
     let mut writer = BufWriter::new(file);
     let script = match format {
         Format::Sql => Some(Dialect::of(manager, id).await?),
@@ -526,6 +580,32 @@ pub async fn export_table(
     drop(writer);
     pending.commit()?;
     Ok(rows)
+}
+
+async fn write_parquet(
+    manager: &ConnectionManager,
+    id: &Uuid,
+    table: &str,
+    selection: &Selection,
+    pending: &PendingExport,
+) -> Result<u64> {
+    let dialect = Dialect::of(manager, id).await?;
+    if dialect != Dialect::DuckDb {
+        bail!("Parquet files can only be exported from a DuckDB connection");
+    }
+    let database = manager.duckdb(id).await?;
+    if database.read_only {
+        bail!("DuckDB cannot write Parquet files in read-only mode. Export CSV or JSON, or change the write protection of this connection.");
+    }
+    let path = pending.temporary.to_str().ok_or_else(|| anyhow!("Invalid export path"))?;
+    let sql = format!(
+        "COPY (SELECT * FROM {} {} {}) TO {} (FORMAT parquet)",
+        dialect.table(table),
+        selection.where_clause,
+        selection.order_clause,
+        dialect.string(path)
+    );
+    database.run(move |connection| Ok(connection.execute(&sql, [])? as u64)).await
 }
 
 /// Writes several tables to one SQL script.
@@ -576,10 +656,29 @@ async fn table_definition(
     if dialect == Dialect::MySql {
         let pool = manager.get_mysql_pools().await.get(id).cloned();
         let pool = pool.ok_or_else(|| anyhow!("Connection not found"))?;
-        let row = sqlx::query(&format!("SHOW CREATE TABLE {}", dialect.table(table)))
+        let row = sqlx::query(AssertSqlSafe(format!("SHOW CREATE TABLE {}", dialect.table(table))))
             .fetch_one(&pool)
             .await?;
         return Ok(row.try_get_unchecked(1)?);
+    }
+    if dialect == Dialect::DuckDb {
+        let (schema, name) = duckdb_table(table);
+        let definition: String = manager
+            .duckdb(id)
+            .await?
+            .run(move |connection| {
+                Ok(connection.query_row(
+                    "SELECT sql FROM (
+                        SELECT database_name, schema_name, table_name, sql FROM duckdb_tables()
+                        UNION ALL SELECT database_name, schema_name, view_name, sql FROM duckdb_views()
+                     ) WHERE database_name = current_database() AND schema_name = ? AND table_name = ?",
+                    [&schema, &name],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .with_context(|| format!("Could not read the definition of {table}"))?;
+        return Ok(definition.trim_end().trim_end_matches(';').to_string());
     }
     let pool = manager.get_sqlite_pools().await.get(id).cloned();
     let pool = pool.ok_or_else(|| anyhow!("Connection not found"))?;
@@ -675,6 +774,7 @@ mod tests {
                     content,
                     "INSERT INTO `people` (`id`, `name`, `note`) VALUES (1, 'O''Brien', NULL);\n"
                 ),
+                Format::Parquet => unreachable!(),
             }
         }
     }

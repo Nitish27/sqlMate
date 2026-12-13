@@ -51,3 +51,13 @@ services:
       interval: 2s
       timeout: 2s
       retries: 45
+
+  ssh:
+    build: ./ssh
+    ports:
+      - "127.0.0.1:12222:22"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

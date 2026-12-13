@@ -2,11 +2,36 @@ import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { hasPendingSavedQueryWrites, useDatabaseStore, waitForSavedQueryWrites } from '../store/databaseStore';
+import { useTransactionStore } from '../store/transactionStore';
+import { resolveOpenTransactions } from '../utils/openTransactions';
 import { useRecoveryStore, type RowDraftSummary } from '../store/recoveryStore';
 import { captureWorkspace, restoreWorkspace, type RecoverySnapshot } from '../utils/workspaceRecovery';
 import { hasPendingRowDraftWrites, waitForRowDraftWrites } from '../utils/rowDrafts';
+import { hasPendingHistoryWrites, waitForHistoryWrites } from '../utils/queryHistory';
 
 let started = false;
+
+/** Closing the window must not lose writes in progress, or an open transaction without asking. */
+async function guardWindowClose(hasPendingWorkspace: () => boolean, flushWorkspace: () => Promise<void>) {
+  await getCurrentWindow().onCloseRequested(async event => {
+    const hasOpenTransaction = Object.values(useTransactionStore.getState().sessions).some(session => session.state !== 'idle');
+    if (!hasOpenTransaction && !hasPendingWorkspace() && !hasPendingRowDraftWrites() && !hasPendingSavedQueryWrites() && !hasPendingHistoryWrites()) return;
+    event.preventDefault();
+    try {
+      if (!await resolveOpenTransactions(useDatabaseStore.getState().tabs, 'Quitting')) return;
+    } catch (error) {
+      useDatabaseStore.setState({ tabCloseNotice: `Error: The window was kept open. ${error instanceof Error ? error.message : String(error)}` });
+      return;
+    }
+    await flushWorkspace();
+    await waitForRowDraftWrites();
+    await waitForSavedQueryWrites();
+    await waitForHistoryWrites();
+    await getCurrentWindow().destroy();
+  });
+}
+
+const guardWithoutWorkspace = () => guardWindowClose(() => false, async () => {});
 
 async function startRecovery() {
   if (started) return;
@@ -30,11 +55,13 @@ async function startRecovery() {
     saved = await invoke<RecoverySnapshot | null>('load_workspace');
   } catch (error) {
     recovery.setStatus('unavailable', `Encrypted workspace unavailable. Changes to tabs and SQL are session-only: ${String(error)}`);
+    await guardWithoutWorkspace();
     return;
   }
 
   if (saved && (saved.version !== 1 || !Array.isArray(saved.tabs))) {
     recovery.setStatus('unavailable', 'The encrypted workspace uses an unsupported format. It was left untouched; tabs and SQL are session-only.');
+    await guardWithoutWorkspace();
     return;
   }
 
@@ -78,14 +105,7 @@ async function startRecovery() {
     timer = setTimeout(() => { void flush(); }, 200);
   });
 
-  await getCurrentWindow().onCloseRequested(async event => {
-    if (!pending && !writing && !hasPendingRowDraftWrites() && !hasPendingSavedQueryWrites()) return;
-    event.preventDefault();
-    await flush();
-    await waitForRowDraftWrites();
-    await waitForSavedQueryWrites();
-    await getCurrentWindow().destroy();
-  });
+  await guardWindowClose(() => Boolean(pending || writing), flush);
 }
 
 export function useWorkspaceRecovery() {

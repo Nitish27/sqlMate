@@ -1,7 +1,13 @@
+import engines from '../shared/engines.json' with { type: 'json' };
+
 export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer' | 'ClickHouse';
 
-export const isSingleDatabasePreview = (type?: ConnectionType) => type === 'SqlServer' || type === 'ClickHouse';
-export const isReadOnlyPreview = (type?: ConnectionType) => type === 'DuckDb' || isSingleDatabasePreview(type);
+/** What each engine can do. The backend reads the same file. */
+export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ?? engines.Postgres;
+
+/** A preview always runs in Safe mode, with one database for each saved connection. */
+export const isReadOnlyPreview = (type?: ConnectionType) => !engineCan(type).writes;
+export const isFileConnection = (type?: ConnectionType) => engineCan(type).file;
 
 export const defaultConnectionPort = (type?: ConnectionType) => type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 
@@ -15,7 +21,7 @@ export const CONNECTION_TYPES: ReadonlyArray<{
   { id: 'Postgres', name: 'PostgreSQL', description: 'Connect to a PostgreSQL server', kind: 'server', keywords: 'postgres pg' },
   { id: 'MySql', name: 'MySQL / MariaDB', description: 'Connect using the MySQL protocol', kind: 'server', keywords: 'mysql mariadb' },
   { id: 'Sqlite', name: 'SQLite', description: 'Open a local SQLite database file', kind: 'file', keywords: 'sqlite file local' },
-  { id: 'DuckDb', name: 'DuckDB', description: 'Open a local file, read-only preview', kind: 'file', keywords: 'duckdb file local read only' },
+  { id: 'DuckDb', name: 'DuckDB', description: 'Open a local DuckDB database file', kind: 'file', keywords: 'duckdb file local analytics parquet' },
   { id: 'SqlServer', name: 'Microsoft SQL Server', description: 'Connect with SQL authentication and verified TLS, read-only preview', kind: 'server', keywords: 'mssql sql server tsql t-sql' },
   { id: 'ClickHouse', name: 'ClickHouse', description: 'Connect over HTTPS with a read-only account, preview', kind: 'server', keywords: 'clickhouse cloud analytics' },
 ];

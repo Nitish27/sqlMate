@@ -1,4 +1,4 @@
-import type { ConnectionType } from './connectionTypes';
+import { isFileConnection, type ConnectionType } from './connectionTypes';
 
 export type SafetyMode = 'Silent' | 'Alert' | 'Safe';
 
@@ -21,7 +21,7 @@ export function connectionIdentity(connection: ConnectionIdentityInput) {
   const environment = connection.environment?.trim().toUpperCase() || 'UNTAGGED';
   const database = connection.database?.trim() || 'No database selected';
   const host = connection.host?.trim() || 'No host';
-  const target = connection.type === 'Sqlite' || connection.type === 'DuckDb'
+  const target = isFileConnection(connection.type)
     ? database
     : `${database} @ ${host}${connection.port ? `:${connection.port}` : ''}`;
   const description = `${connection.name?.trim() || 'New connection'} | ${environment} tag | ${target}`;

@@ -1,20 +1,18 @@
-import type { ConnectionType } from './connectionTypes';
+import { engineCan, type ConnectionType } from './connectionTypes.ts';
 
 export type DatabaseType = ConnectionType;
 
+const defaultSchemas: Partial<Record<DatabaseType, string>> = { Postgres: 'public', DuckDb: 'main', SqlServer: 'dbo' };
 const postgresReference = /^("(?:[^"]|"")+")\.("(?:[^"]|"")+")$/;
 
 export const sidebarTableName = (name: string, schema: string | null | undefined, databaseType: DatabaseType) => {
-  if (databaseType === 'Postgres' || databaseType === 'SqlServer') {
-    // Use a lossless two-part key; SQL Server uses brackets only when generating SQL.
-    const defaultSchema = databaseType === 'SqlServer' ? 'dbo' : 'public';
-    return `${quoteIdentifier(schema ?? defaultSchema, 'Postgres')}.${quoteIdentifier(name, 'Postgres')}`;
-  }
-  return databaseType === 'DuckDb' && schema ? `${schema}.${name}` : name;
+  if (!engineCan(databaseType).schemas) return name;
+  // Use a lossless two-part key; SQL Server uses brackets only when generating SQL.
+  return `${quoteIdentifier(schema ?? defaultSchemas[databaseType] ?? '', 'Postgres')}.${quoteIdentifier(name, 'Postgres')}`;
 };
 
 export function tableDisplayName(name: string, databaseType?: DatabaseType): string {
-  if (databaseType !== 'Postgres' && databaseType !== 'SqlServer') return name;
+  if (!databaseType || !engineCan(databaseType).schemas) return name;
   const parts = postgresReference.exec(name);
   if (!parts || parts[0] !== name) return name;
   const simple = databaseType === 'SqlServer' ? /^[a-z_][a-z0-9_]*$/i : /^[a-z_][a-z0-9_]*$/;
@@ -36,9 +34,9 @@ export const quoteTableReference = (tableName: string, databaseType: DatabaseTyp
     const parts = postgresReference.exec(tableName)?.slice(1).map(part => part.slice(1, -1).replace(/""/g, '"')) ?? ['dbo', tableName];
     return parts.map(part => quoteIdentifier(part, databaseType)).join('.');
   }
-  return databaseType === 'Postgres'
-    ? postgresReference.exec(tableName)?.[0] === tableName ? tableName : sidebarTableName(tableName, 'public', databaseType)
-    : databaseType === 'DuckDb'
-    ? tableName.split('.').map(part => quoteIdentifier(part, databaseType)).join('.')
-    : quoteIdentifier(tableName, databaseType);
+  if (!engineCan(databaseType).schemas) return quoteIdentifier(tableName, databaseType);
+  if (postgresReference.test(tableName)) return tableName;
+  // DuckDB tabs saved by older versions hold `schema.table`.
+  const [, schema, name] = (databaseType === 'DuckDb' && /^([^.]+)\.(.+)$/s.exec(tableName)) || [];
+  return sidebarTableName(name ?? tableName, schema, databaseType);
 };

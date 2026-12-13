@@ -13,9 +13,3 @@ pub struct ImportProgress {
     pub status: String, // "processing" | "complete" | "error"
     pub error: Option<String>,
 }
-
-pub enum InsertTarget {
-    Postgres(sqlx::PgPool),
-    MySql(sqlx::MySqlPool),
-    Sqlite(sqlx::SqlitePool),
-}

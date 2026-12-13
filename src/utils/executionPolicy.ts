@@ -23,7 +23,7 @@ export async function requestExecutionApproval(
   }
   if (mode === 'Safe') {
     if (operation.kind === 'sql') return undefined;
-    throw new Error('Safe mode blocks data changes on this connection.');
+    throw new Error('Read-only mode blocks data changes on this connection.');
   }
 
   if (mode === 'Alert') {

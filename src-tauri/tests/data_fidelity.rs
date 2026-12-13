@@ -97,13 +97,13 @@ impl Db {
     /// Executes a whole SQL file the way the database's own client would.
     async fn run_script(&self, sql: &str) {
         if let Some(pool) = self.manager.get_postgres_pools().await.get(&self.id) {
-            sqlx::raw_sql(sql).execute(pool).await.unwrap();
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
         }
         if let Some(pool) = self.manager.get_mysql_pools().await.get(&self.id) {
-            sqlx::raw_sql(sql).execute(pool).await.unwrap();
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
         }
         if let Some(pool) = self.manager.get_sqlite_pools().await.get(&self.id) {
-            sqlx::raw_sql(sql).execute(pool).await.unwrap();
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
         }
     }
 
@@ -482,5 +482,30 @@ async fn filtered_grid_export_sorts_by_value_not_by_text() {
         .unwrap();
         assert_eq!(rows, 3);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "id\n100\n10\n9\n");
+    }
+}
+
+/// Case-sensitive (`_bin`) text is common, and must never be mistaken for binary data.
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn mysql_text_and_binary_columns_are_told_apart() {
+    for server in [MYSQL, MARIADB] {
+        let db = Db::server(server).await;
+        let table = name("collations");
+        db.run(&format!(
+            "CREATE TABLE {table} (id INT PRIMARY KEY,
+               a VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+               b TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+               c CHAR(3) CHARACTER SET latin1 COLLATE latin1_bin,
+               d VARBINARY(20), e BLOB)"
+        ))
+        .await;
+        db.run(&format!("INSERT INTO {table} VALUES (1, 'Café', 'naïve', 'abc', 'raw', 'raw')"))
+            .await;
+        let row = db.grid(&table, "id").await.1.remove(0);
+        assert_eq!(
+            row[1..],
+            [json!("Café"), json!("naïve"), json!("abc"), json!("0x726177"), json!("0x726177")]
+        );
     }
 }

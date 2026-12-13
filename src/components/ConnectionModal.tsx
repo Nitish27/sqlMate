@@ -11,8 +11,10 @@ import { parseRowDraftContext } from '../utils/rowDrafts';
 import { connectionTargetChanged } from '../utils/connectionTarget';
 import { connectionIdentity, safetyModeDescription, safetyModeLabel, requiresProtectionDowngradeConfirmation } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
+import { connectionErrorText } from '../utils/connectionCredentials';
+import { resolveOpenTransactions } from '../utils/openTransactions';
 import { aiAccessAfterEnvironmentChange, effectiveAiAccess } from '../utils/aiConnectionPolicy';
-import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, isSingleDatabasePreview, moveConnectionTypeSelection, type ConnectionType } from '../utils/connectionTypes';
+import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection, type ConnectionType, engineCan, isFileConnection } from '../utils/connectionTypes';
 import { SshHostVerification } from './SshHostVerification';
 
 const cn = (...inputs: any[]) => twMerge(clsx(inputs));
@@ -31,12 +33,12 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const [driverSearch, setDriverSearch] = useState('');
   const [showOtherDatabases, setShowOtherDatabases] = useState(false);
   const [unsupportedChoice, setUnsupportedChoice] = useState<string | null>(null);
-  const isLocalFile = selectedType === 'Sqlite' || selectedType === 'DuckDb';
+  const isLocalFile = isFileConnection(selectedType);
   const isSqlServer = selectedType === 'SqlServer';
   const isClickHouse = selectedType === 'ClickHouse';
-  const requiresVerifiedTls = isSingleDatabasePreview(selectedType);
   const readOnlyPreview = isReadOnlyPreview(selectedType);
-  const supportsSsh = !isLocalFile && !requiresVerifiedTls;
+  const requiresVerifiedTls = readOnlyPreview;
+  const supportsSsh = engineCan(selectedType).ssh;
   const [name, setName] = useState('');
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('5432');
@@ -54,7 +56,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const [sshPort, setSshPort] = useState('22');
   const [sshFingerprint, setSshFingerprint] = useState('');
   const [sshUser, setSshUser] = useState('');
-  const [sshAuth, setSshAuth] = useState<'password' | 'key'>('password');
+  const [sshAuth, setSshAuth] = useState<'password' | 'key' | 'agent'>('password');
   const [sshPass, setSshPass] = useState('');
   const [sshKey, setSshKey] = useState('');
 
@@ -89,9 +91,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const activeChoice = visibleTypes.find(type => type.id === selectedType) || visibleTypes[0];
 
   const chooseType = (type: ConnectionType) => {
-    if (selectedType !== type && (isLocalFile || type === 'Sqlite' || type === 'DuckDb')) setDatabase('');
+    if (selectedType !== type && (isLocalFile || isFileConnection(type))) setDatabase('');
     setSelectedType(type);
-    if (type !== 'Sqlite' && type !== 'DuckDb') setPort(String(defaultConnectionPort(type)));
+    if (!isFileConnection(type)) setPort(String(defaultConnectionPort(type)));
     setError(null);
     setTestStatus(null);
   };
@@ -211,8 +213,8 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     ssh_host_fingerprint: supportsSsh && sshEnabled ? sshFingerprint || null : null,
     ssh_username: supportsSsh && sshEnabled ? sshUser || null : null,
     ssh_auth_method: sshAuth,
-    ssh_password: supportsSsh && sshEnabled ? sshPass || null : null,
-    ssh_private_key_path: supportsSsh && sshEnabled ? sshKey || null : null,
+    ssh_password: supportsSsh && sshEnabled && sshAuth !== 'agent' ? sshPass || null : null,
+    ssh_private_key_path: supportsSsh && sshEnabled && sshAuth === 'key' ? sshKey || null : null,
     environment: tag,
     color_tag: color,
     safety_mode: readOnlyPreview ? 'Safe' : safetyMode,
@@ -294,7 +296,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       setTestStatus({ result: 'success', fingerprint, target });
     } catch (err: any) {
       console.error(err);
-      setTestStatus({ result: 'error', fingerprint, target, message: String(err) });
+      setTestStatus({ result: 'error', fingerprint, target, message: connectionErrorText(err) });
     } finally {
       setLoading(null);
     }
@@ -358,6 +360,8 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
         onOpenChange(false);
         return;
       }
+      if (editingId && !await resolveOpenTransactions(
+        useDatabaseStore.getState().tabs.filter(tab => tab.connectionId === editingId), 'Reconnecting')) return;
       await invoke('connect', {
         config,
         password: editingId && shouldRemember && !password ? null : password,
@@ -374,7 +378,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       if (editingId && String(err).includes('CREDENTIAL_STORAGE_FAILED')) {
         await useDatabaseStore.getState().closeConnectionFromRail(editingId, true);
       }
-      setError(err.toString());
+      setError(connectionErrorText(err));
     } finally {
       setLoading(null);
     }
@@ -409,7 +413,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                })} />
                <div>
                  <Dialog.Title className="text-sm font-semibold text-white">
-                   {choosingType ? 'Choose a database' : `${editingId ? 'Edit' : 'New'} ${selectedType} Connection`}
+                   {choosingType ? 'Choose a database' : `${editingId ? 'Edit' : 'New'} ${CONNECTION_TYPES.find(type => type.id === selectedType)?.name} Connection`}
                  </Dialog.Title>
                  {choosingType && <Dialog.Description className="text-[11px] text-gray-400 mt-0.5">Pick a supported database to set up a connection.</Dialog.Description>}
                </div>
@@ -452,7 +456,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
 
               <div className="mt-6 flex items-center justify-between gap-3">
                 <h3 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-400">Available now</h3>
-                <span className="text-[11px] text-gray-500">4 drivers</span>
+                <span className="text-[11px] text-gray-500">{visibleTypes.length} {visibleTypes.length === 1 ? 'driver' : 'drivers'}</span>
               </div>
               {visibleTypes.length > 0 ? (
                 <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -708,7 +712,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         <option value="Alert">{safetyModeLabel.Alert}</option>
                         <option value="Silent">{safetyModeLabel.Silent}</option>
                       </select>
-                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{isClickHouse ? 'Use a login with readonly = 1 and SELECT access.' : isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' ? 'DuckDB files are always read-only.' : safetyModeDescription(safetyMode)}</span>
+                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{isClickHouse ? 'Use a login with readonly = 1 and SELECT access.' : isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' && safetyMode === 'Safe' ? 'The file is opened read-only, and queries cannot read other files.' : safetyModeDescription(safetyMode)}</span>
                     </label>
                     {!isLocalFile && (
                       <label className="flex items-center gap-2 self-end min-h-[34px] text-xs text-gray-300 normal-case">
@@ -816,18 +820,23 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                             </div>
                             <div className="space-y-1.5">
                               <label htmlFor="ssh-auth" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH Auth</label>
-                              <select id="ssh-auth" value={sshAuth} onChange={(e) => setSshAuth(e.target.value as any)} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                              <select id="ssh-auth" value={sshAuth} onChange={(e) => { setSshAuth(e.target.value as typeof sshAuth); setSshPass(''); }} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
                                 <option value="password">Password</option>
                                 <option value="key">Private Key</option>
+                                <option value="agent">SSH Agent</option>
                               </select>
                             </div>
                           </div>
-                          {sshAuth === 'password' ? (
+                          {sshAuth === 'agent' && (
+                            <p className="text-[11px] text-gray-400">Uses the keys in your running SSH agent. Add one with <code>ssh-add</code>.</p>
+                          )}
+                          {sshAuth === 'password' && (
                             <div className="space-y-1.5">
                               <label htmlFor="ssh-password" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH Password</label>
                               <input id="ssh-password" type="password" autoComplete="new-password" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPass} onChange={(e) => setSshPass(e.target.value)} />
                             </div>
-                          ) : (
+                          )}
+                          {sshAuth === 'key' && (<>
                             <div className="space-y-1.5">
                               <label htmlFor="ssh-key" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Private Key</label>
                               <div className="flex gap-2">
@@ -835,7 +844,11 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                                 <button onClick={() => pickFile(setSshKey)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">Key...</button>
                               </div>
                             </div>
-                          )}
+                            <div className="space-y-1.5">
+                              <label htmlFor="ssh-passphrase" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Key Passphrase</label>
+                              <input id="ssh-passphrase" type="password" autoComplete="new-password" placeholder="Only if the key has one" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPass} onChange={(e) => setSshPass(e.target.value)} />
+                            </div>
+                          </>)}
                         </div>
                       )}
                     </div>

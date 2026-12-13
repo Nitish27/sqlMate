@@ -12,7 +12,7 @@ use sqlx::{Column, Row, TypeInfo, ValueRef};
 
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-fn signed(value: i64) -> Value {
+pub(super) fn signed(value: i64) -> Value {
     if value.unsigned_abs() > MAX_SAFE_INTEGER {
         Value::String(value.to_string())
     } else {
@@ -20,7 +20,7 @@ fn signed(value: i64) -> Value {
     }
 }
 
-fn unsigned(value: u64) -> Value {
+pub(super) fn unsigned(value: u64) -> Value {
     if value > MAX_SAFE_INTEGER {
         Value::String(value.to_string())
     } else {
@@ -28,7 +28,7 @@ fn unsigned(value: u64) -> Value {
     }
 }
 
-fn double(value: f64) -> Value {
+pub(super) fn double(value: f64) -> Value {
     Number::from_f64(value).map(Value::Number).unwrap_or_else(|| {
         Value::String(
             if value.is_nan() {
@@ -44,18 +44,18 @@ fn double(value: f64) -> Value {
 }
 
 /// Widening 0.1f32 directly gives 0.10000000149011612. Its shortest text form gives 0.1.
-fn single(value: f32) -> Value {
+pub(super) fn single(value: f32) -> Value {
     double(value.to_string().parse().unwrap_or(f64::from(value)))
 }
 
-fn hex(bytes: &[u8]) -> Value {
+pub(super) fn hex(bytes: &[u8]) -> Value {
     Value::String(format!(
         "0x{}",
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
     ))
 }
 
-fn unreadable(type_name: &str) -> Value {
+pub(super) fn unreadable(type_name: &str) -> Value {
     Value::String(format!("Binary/Complex ({type_name})"))
 }
 
@@ -219,7 +219,7 @@ fn mysql_cell(row: &MySqlRow, i: usize) -> Value {
             .or_else(|_| row.try_get::<u64, _>(i).map(unsigned))
             .ok()
     } else if name == "float" {
-        // Reading FLOAT as f64 panics in sqlx 0.7 when the server sends four bytes.
+        // Reading FLOAT as f64 can panic in sqlx when the server sends four bytes.
         row.try_get::<f32, _>(i).ok().map(single)
     } else if name == "double" {
         row.try_get::<f64, _>(i).ok().map(double)
@@ -242,6 +242,9 @@ fn mysql_cell(row: &MySqlRow, i: usize) -> Value {
         row.try_get::<chrono::NaiveTime, _>(i)
             .ok()
             .map(|time| Value::String(time.to_string()))
+    } else if <String as sqlx::Type<sqlx::MySql>>::compatible(&type_info) {
+        // `_bin` collations are text too, although the type is then named like a binary one.
+        text().map(Value::String)
     } else if name.contains("blob") || name.contains("binary") {
         row.try_get::<Vec<u8>, _>(i).ok().map(|bytes| {
             match uuid::Uuid::from_slice(&bytes) {
