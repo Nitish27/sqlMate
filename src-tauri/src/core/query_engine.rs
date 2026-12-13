@@ -1,5 +1,5 @@
 use crate::core::{
-    connection_manager::ConnectionManager, duckdb_adapter, postgres_table, query_parameters::ParameterValue,
+    cell_values, connection_manager::ConnectionManager, duckdb_adapter, postgres_table, query_parameters::ParameterValue,
     read_only_sql::validate_read_only_sql, sql_server_adapter, sql_server_policy, AiSchemaTable, DatabaseType, FilterConfig,
     ForeignKeyStructure, QueryPlanResult, QueryResult, SidebarItem, SidebarItemType, SidebarRoutine,
     StreamingBatch, StreamingComplete, StreamingMetadata, TableColumnStructure,
@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use futures::{StreamExt, TryStreamExt};
 use serde_json::Value;
 use sqlx::postgres::types::Oid;
-use sqlx::{Acquire, Column, ConnectOptions, Executor, Row, Statement, TypeInfo, ValueRef};
+use sqlx::{Acquire, Column, ConnectOptions, Executor, Row, Statement};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -64,16 +64,6 @@ impl Drop for PendingExport {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.temporary);
     }
-}
-
-fn mysql_type_is_boolean(type_name: &str, type_display: &str) -> bool {
-    type_name == "bool"
-        || type_name == "boolean"
-        || (type_name == "tinyint" && type_display.to_uppercase().contains("TINYINT(1)"))
-}
-
-fn json_boolean_number(value: bool) -> Value {
-    Value::Number(serde_json::Number::from(u8::from(value)))
 }
 
 enum TableExportWriter<W: Write> {
@@ -260,7 +250,7 @@ fn quote_database_name(name: &str, dialect: &str) -> Result<String> {
 mod tests {
     use super::{
         build_browse_order_clause, build_explain_sql, build_seek_predicate, build_where_clause,
-        group_foreign_keys, json_boolean_number, mysql_type_is_boolean, quote_database_name,
+        group_foreign_keys, quote_database_name,
         with_seek_predicate, PendingExport, QueryEngine, TableExportWriter,
     };
     use crate::core::{
@@ -545,19 +535,6 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_mariadb_boolean_types() {
-        assert!(mysql_type_is_boolean("boolean", "BOOLEAN"));
-        assert!(mysql_type_is_boolean("tinyint", "TINYINT(1)"));
-        assert!(!mysql_type_is_boolean("tinyint", "TINYINT(4)"));
-    }
-
-    #[test]
-    fn displays_mysql_booleans_as_zero_or_one() {
-        assert_eq!(json_boolean_number(false), json!(0));
-        assert_eq!(json_boolean_number(true), json!(1));
-    }
-
-    #[test]
     fn incomplete_composite_reference_is_not_navigable() {
         let keys = group_foreign_keys([
             (
@@ -811,16 +788,6 @@ mod tests {
     }
 }
 
-fn type_name_is_text(name: &str) -> bool {
-    name == "text"
-        || name.contains("char")
-        || name == "name"
-        || name == "citext"
-        || name == "json"
-        || name == "jsonb"
-        || name == "enum"
-}
-
 fn wrap_pagination(sql: &str, limit: u32, offset: u32) -> String {
     let trimmed = sql.trim();
     if trimmed.to_uppercase().starts_with("SELECT") {
@@ -853,296 +820,6 @@ fn sidebar_item_type_from_table_type(table_type: &str) -> SidebarItemType {
     } else {
         SidebarItemType::Table
     }
-}
-
-macro_rules! postgres_row_to_values {
-    ($row:expr) => {{
-        let mut result_row = Vec::new();
-        for i in 0..$row.columns().len() {
-            let val: Value = if $row.try_get_raw(i).map(|v| v.is_null()).unwrap_or(true) {
-                Value::Null
-            } else {
-                let type_name = $row.column(i).type_info().name().to_lowercase();
-                if type_name == "bool" || type_name == "boolean" || type_name == "bit" {
-                    if let Ok(b) = $row.try_get::<bool, usize>(i) {
-                        Value::Bool(b)
-                    } else {
-                        Value::Null
-                    }
-                } else if type_name == "uuid" {
-                    if let Ok(u) = $row.try_get::<uuid::Uuid, usize>(i) {
-                        Value::String(u.to_string())
-                    } else {
-                        Value::String("Invalid UUID".to_string())
-                    }
-                } else if type_name.contains("int") || type_name == "serial" || type_name == "year"
-                {
-                    if let Ok(n) = $row.try_get::<i64, usize>(i) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i32, usize>(i) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i16, usize>(i) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i8, usize>(i) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else {
-                        Value::String(format!("NumError({})", type_name))
-                    }
-                } else if type_name.contains("float")
-                    || type_name == "real"
-                    || type_name == "double"
-                    || type_name == "numeric"
-                    || type_name == "decimal"
-                {
-                    if let Ok(f) = $row.try_get::<f64, usize>(i) {
-                        serde_json::Number::from_f64(f)
-                            .map(Value::Number)
-                            .unwrap_or(Value::Null)
-                    } else if let Ok(f) = $row.try_get::<f32, usize>(i) {
-                        serde_json::Number::from_f64(f as f64)
-                            .map(Value::Number)
-                            .unwrap_or(Value::Null)
-                    } else if let Ok(d) = $row.try_get::<rust_decimal::Decimal, usize>(i) {
-                        Value::String(d.to_string())
-                    } else {
-                        Value::Null
-                    }
-                } else if type_name == "json" || type_name == "jsonb" {
-                    match $row.try_get::<sqlx::types::Json<Value>, usize>(i) {
-                        Ok(json) => Value::String(json.0.to_string()),
-                        Err(_) => Value::String("Unable to decode JSON".to_string()),
-                    }
-                } else if type_name_is_text(&type_name) {
-                    if let Ok(s) = $row.try_get::<String, usize>(i) {
-                        Value::String(s)
-                    } else {
-                        Value::String("".to_string())
-                    }
-                } else if type_name.contains("time") || type_name == "date" {
-                    if let Ok(dt) = $row.try_get::<chrono::DateTime<chrono::Utc>, usize>(i) {
-                        Value::String(dt.to_rfc3339())
-                    } else if let Ok(dt) = $row.try_get::<chrono::NaiveDateTime, usize>(i) {
-                        Value::String(dt.format("%Y-%m-%d %H:%M:%S").to_string())
-                    } else if let Ok(dt) = $row.try_get::<chrono::NaiveDate, usize>(i) {
-                        Value::String(dt.to_string())
-                    } else if let Ok(t) = $row.try_get::<chrono::NaiveTime, usize>(i) {
-                        Value::String(t.to_string())
-                    } else {
-                        if let Ok(s) = $row.try_get::<String, usize>(i) {
-                            Value::String(s)
-                        } else {
-                            Value::String("Invalid Date".to_string())
-                        }
-                    }
-                } else if type_name.contains("bytea") {
-                    if let Ok(bytes) = $row.try_get::<Vec<u8>, usize>(i) {
-                        let hex_string: String = bytes
-                            .iter()
-                            .map(|b| format!("{:02x}", b))
-                            .collect::<String>();
-                        Value::String(format!("0x{}", hex_string))
-                    } else {
-                        Value::String(format!("BinaryErr({})", type_name))
-                    }
-                } else {
-                    if let Ok(s) = $row.try_get::<String, usize>(i) {
-                        Value::String(s)
-                    } else {
-                        Value::String(format!("Binary/Complex ({})", type_name))
-                    }
-                }
-            };
-            result_row.push(val);
-        }
-        result_row
-    }};
-}
-
-macro_rules! mysql_row_to_values {
-    ($row:expr) => {{
-        let mut result_row = Vec::new();
-        for i in 0..$row.columns().len() {
-            let val: Value = if Row::try_get_raw($row, i as usize)
-                .map(|v| v.is_null())
-                .unwrap_or(true)
-            {
-                Value::Null
-            } else {
-                let type_info = $row.column(i as usize).type_info();
-                let type_name = type_info.name().to_lowercase();
-                if mysql_type_is_boolean(&type_name, &type_info.to_string()) {
-                    if let Ok(b) = $row.try_get::<bool, usize>(i as usize) {
-                        json_boolean_number(b)
-                    } else if let Ok(v) = $row.try_get::<i8, usize>(i as usize) {
-                        json_boolean_number(v != 0)
-                    } else if let Ok(v) = $row.try_get::<u8, usize>(i as usize) {
-                        json_boolean_number(v != 0)
-                    } else {
-                        Value::Null
-                    }
-                } else if type_name.contains("int") || type_name == "serial" || type_name == "year"
-                {
-                    if let Ok(n) = $row.try_get::<i64, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i32, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i16, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i8, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<u64, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<u32, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else {
-                        Value::String(format!("NumError({})", type_name))
-                    }
-                } else if type_name.contains("float")
-                    || type_name == "real"
-                    || type_name == "double"
-                    || type_name == "numeric"
-                    || type_name == "decimal"
-                {
-                    if let Ok(f) = $row.try_get::<f64, usize>(i as usize) {
-                        serde_json::Number::from_f64(f)
-                            .map(Value::Number)
-                            .unwrap_or(Value::Null)
-                    } else if let Ok(f) = $row.try_get::<f32, usize>(i as usize) {
-                        serde_json::Number::from_f64(f as f64)
-                            .map(Value::Number)
-                            .unwrap_or(Value::Null)
-                    } else if let Ok(d) = $row.try_get::<rust_decimal::Decimal, usize>(i as usize) {
-                        Value::String(d.to_string())
-                    } else {
-                        Value::Null
-                    }
-                } else if type_name_is_text(&type_name) {
-                    if let Ok(s) = $row.try_get::<String, usize>(i as usize) {
-                        Value::String(s)
-                    } else {
-                        Value::String("".to_string())
-                    }
-                } else if type_name.contains("time")
-                    || type_name == "date"
-                    || type_name == "timestamp"
-                {
-                    if let Ok(dt) = $row.try_get::<chrono::DateTime<chrono::Utc>, usize>(i as usize)
-                    {
-                        Value::String(dt.to_rfc3339())
-                    } else if let Ok(dt) = $row.try_get::<chrono::NaiveDateTime, usize>(i as usize)
-                    {
-                        Value::String(dt.format("%Y-%m-%d %H:%M:%S").to_string())
-                    } else if let Ok(dt) = $row.try_get::<chrono::NaiveDate, usize>(i as usize) {
-                        Value::String(dt.to_string())
-                    } else if let Ok(t) = $row.try_get::<chrono::NaiveTime, usize>(i as usize) {
-                        Value::String(t.to_string())
-                    } else {
-                        if let Ok(s) = $row.try_get::<String, usize>(i as usize) {
-                            Value::String(s)
-                        } else {
-                            Value::String("Invalid Date".to_string())
-                        }
-                    }
-                } else if type_name.contains("blob") || type_name.contains("binary") {
-                    if let Ok(bytes) = $row.try_get::<Vec<u8>, usize>(i as usize) {
-                        let hex_string: String = bytes
-                            .iter()
-                            .map(|b| format!("{:02x}", b))
-                            .collect::<String>();
-                        if bytes.len() == 16 {
-                            if let Ok(u) = uuid::Uuid::from_slice(&bytes) {
-                                Value::String(u.to_string())
-                            } else {
-                                Value::String(format!("0x{}", hex_string))
-                            }
-                        } else {
-                            Value::String(format!("0x{}", hex_string))
-                        }
-                    } else {
-                        Value::String(format!("BinaryErr({})", type_name))
-                    }
-                } else {
-                    if let Ok(s) = $row.try_get::<String, usize>(i as usize) {
-                        Value::String(s)
-                    } else {
-                        Value::String(format!("Binary/Complex ({})", type_name))
-                    }
-                }
-            };
-            result_row.push(val);
-        }
-        result_row
-    }};
-}
-
-macro_rules! sqlite_row_to_values {
-    ($row:expr) => {{
-        let mut result_row = Vec::new();
-        for i in 0..$row.columns().len() {
-            let val: Value = if Row::try_get_raw($row, i as usize)
-                .map(|v| v.is_null())
-                .unwrap_or(true)
-            {
-                Value::Null
-            } else {
-                let type_name = $row.column(i as usize).type_info().name().to_lowercase();
-                if type_name == "bool" || type_name == "boolean" {
-                    if let Ok(b) = $row.try_get::<bool, usize>(i as usize) {
-                        Value::Bool(b)
-                    } else {
-                        Value::Null
-                    }
-                } else if type_name.contains("int") || type_name == "integer" {
-                    if let Ok(n) = $row.try_get::<i64, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i32, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i16, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else if let Ok(n) = $row.try_get::<i8, usize>(i as usize) {
-                        Value::Number(serde_json::Number::from(n))
-                    } else {
-                        Value::String(format!("NumError({})", type_name))
-                    }
-                } else if type_name.contains("float")
-                    || type_name == "real"
-                    || type_name == "double"
-                {
-                    if let Ok(f) = $row.try_get::<f64, usize>(i as usize) {
-                        serde_json::Number::from_f64(f)
-                            .map(Value::Number)
-                            .unwrap_or(Value::Null)
-                    } else {
-                        Value::Null
-                    }
-                } else if type_name_is_text(&type_name) {
-                    if let Ok(s) = $row.try_get::<String, usize>(i as usize) {
-                        Value::String(s)
-                    } else {
-                        Value::String("".to_string())
-                    }
-                } else if type_name.contains("blob") {
-                    if let Ok(bytes) = $row.try_get::<Vec<u8>, usize>(i as usize) {
-                        let hex_string: String = bytes
-                            .iter()
-                            .map(|b| format!("{:02x}", b))
-                            .collect::<String>();
-                        Value::String(format!("0x{}", hex_string))
-                    } else {
-                        Value::String("Blob Error".to_string())
-                    }
-                } else {
-                    if let Ok(s) = $row.try_get::<String, usize>(i as usize) {
-                        Value::String(s)
-                    } else {
-                        Value::String(format!("Binary/Complex ({})", type_name))
-                    }
-                }
-            };
-            result_row.push(val);
-        }
-        result_row
-    }};
 }
 
 fn build_where_clause(filters: Vec<FilterConfig>, db_type: &str) -> String {
@@ -1378,7 +1055,7 @@ impl QueryEngine {
                 let rows = sqlx::query(&explain_sql).fetch_all(&mut *tx).await?;
                 let mut plan_rows = Vec::with_capacity(rows.len());
                 for row in &rows {
-                    let values = mysql_row_to_values!(row);
+                    let values = cell_values::mysql_row(row);
                     let fields = row
                         .columns()
                         .iter()
@@ -1524,7 +1201,7 @@ impl QueryEngine {
         }
 
         macro_rules! stream_db {
-            ($pool:expr, $db_macro:ident, $stream:expr, $cancel:expr) => {{
+            ($pool:expr, $to_values:path, $stream:expr, $cancel:expr) => {{
                 use sqlx::Either;
                 let mut stream = $stream;
                 let mut columns_sent = false;
@@ -1569,7 +1246,7 @@ impl QueryEngine {
                                 }
                                 continue;
                             }
-                            batch.push($db_macro!(&row));
+                            batch.push($to_values(&row));
                             displayed_rows += 1;
 
                             if batch.len() >= batch_size {
@@ -1644,7 +1321,7 @@ impl QueryEngine {
                         let cancel_pool = (*pool).clone();
                         stream_db!(
                             &mut *tx,
-                            postgres_row_to_values,
+                            cell_values::postgres_row,
                             query.fetch(&mut *tx).map(|row| row
                                 .map(sqlx::Either::<sqlx::postgres::PgQueryResult, _>::Right)),
                             async { cancel_postgres_statement(&cancel_pool, backend_pid).await }
@@ -1653,7 +1330,7 @@ impl QueryEngine {
                     let cancel_pool = (*pool).clone();
                     stream_db!(
                         &mut *tx,
-                        postgres_row_to_values,
+                        cell_values::postgres_row,
                         sqlx::raw_sql(sql).fetch_many(&mut *tx),
                         async { cancel_postgres_statement(&cancel_pool, backend_pid).await }
                     );
@@ -1667,7 +1344,7 @@ impl QueryEngine {
                     let cancel_pool = (*pool).clone();
                     stream_db!(
                         &mut *conn,
-                        postgres_row_to_values,
+                        cell_values::postgres_row,
                         query
                             .fetch(&mut *conn)
                             .map(|row| row
@@ -1678,7 +1355,7 @@ impl QueryEngine {
                 let cancel_pool = (*pool).clone();
                 stream_db!(
                     &mut *conn,
-                    postgres_row_to_values,
+                    cell_values::postgres_row,
                     sqlx::raw_sql(sql).fetch_many(&mut *conn),
                     async { cancel_postgres_statement(&cancel_pool, backend_pid).await }
                 );
@@ -1703,7 +1380,7 @@ impl QueryEngine {
                         let cancel_pool = (*pool).clone();
                         stream_db!(
                             &mut *tx,
-                            mysql_row_to_values,
+                            cell_values::mysql_row,
                             query.fetch(&mut *tx).map(|row| row
                                 .map(sqlx::Either::<sqlx::mysql::MySqlQueryResult, _>::Right)),
                             async { cancel_mysql_statement(&cancel_pool, backend_id).await }
@@ -1712,7 +1389,7 @@ impl QueryEngine {
                     let cancel_pool = (*pool).clone();
                     stream_db!(
                         &mut *tx,
-                        mysql_row_to_values,
+                        cell_values::mysql_row,
                         sqlx::raw_sql(sql).fetch_many(&mut *tx),
                         async { cancel_mysql_statement(&cancel_pool, backend_id).await }
                     );
@@ -1726,7 +1403,7 @@ impl QueryEngine {
                     let cancel_pool = (*pool).clone();
                     stream_db!(
                         &mut *conn,
-                        mysql_row_to_values,
+                        cell_values::mysql_row,
                         query
                             .fetch(&mut *conn)
                             .map(|row| row
@@ -1737,7 +1414,7 @@ impl QueryEngine {
                 let cancel_pool = (*pool).clone();
                 stream_db!(
                     &mut *conn,
-                    mysql_row_to_values,
+                    cell_values::mysql_row,
                     sqlx::raw_sql(sql).fetch_many(&mut *conn),
                     async { cancel_mysql_statement(&cancel_pool, backend_id).await }
                 );
@@ -1767,7 +1444,7 @@ impl QueryEngine {
                         let query = bind_values!(sqlx::query::<sqlx::Sqlite>(sql), values);
                         stream_db!(
                             &mut conn,
-                            sqlite_row_to_values,
+                            cell_values::sqlite_row,
                             query.fetch(&mut conn).map(|row| row
                                 .map(sqlx::Either::<sqlx::sqlite::SqliteQueryResult, _>::Right)),
                             async {}
@@ -1775,7 +1452,7 @@ impl QueryEngine {
                     }
                     stream_db!(
                         &mut conn,
-                        sqlite_row_to_values,
+                        cell_values::sqlite_row,
                         sqlx::raw_sql(sql).fetch_many(&mut conn),
                         async {}
                     );
@@ -1789,7 +1466,7 @@ impl QueryEngine {
                     let query = bind_values!(sqlx::query::<sqlx::Sqlite>(sql), values);
                     stream_db!(
                         pool,
-                        sqlite_row_to_values,
+                        cell_values::sqlite_row,
                         query.fetch(pool).map(|row| row
                             .map(sqlx::Either::<sqlx::sqlite::SqliteQueryResult, _>::Right)),
                         async {}
@@ -1797,7 +1474,7 @@ impl QueryEngine {
                 }
                 stream_db!(
                     pool,
-                    sqlite_row_to_values,
+                    cell_values::sqlite_row,
                     sqlx::raw_sql(sql).fetch_many(pool),
                     async {}
                 );
@@ -1848,7 +1525,7 @@ impl QueryEngine {
         };
 
         macro_rules! read_only_rows {
-            ($connection:expr, $db_macro:ident) => {{
+            ($connection:expr, $to_values:path) => {{
                 let rows = sqlx::query(&final_sql).fetch_all($connection).await?;
                 let mut columns: Vec<String> = rows
                     .first()
@@ -1867,7 +1544,7 @@ impl QueryEngine {
                         .map(|column| Column::name(column).to_string())
                         .collect();
                 }
-                let values = rows.iter().map(|row| $db_macro!(row)).collect();
+                let values = rows.iter().map(|row| $to_values(row)).collect();
                 return Ok(QueryResult {
                     columns,
                     rows: values,
@@ -1888,7 +1565,7 @@ impl QueryEngine {
                 sqlx::query("SET TRANSACTION READ ONLY")
                     .execute(&mut *tx)
                     .await?;
-                read_only_rows!(&mut *tx, postgres_row_to_values);
+                read_only_rows!(&mut *tx, cell_values::postgres_row);
             }
         }
         {
@@ -1899,7 +1576,7 @@ impl QueryEngine {
                     .execute(&mut *conn)
                     .await?;
                 let mut tx = conn.begin().await?;
-                read_only_rows!(&mut *tx, mysql_row_to_values);
+                read_only_rows!(&mut *tx, cell_values::mysql_row);
             }
         }
         {
@@ -1919,7 +1596,7 @@ impl QueryEngine {
                     .read_only(true)
                     .connect()
                     .await?;
-                read_only_rows!(&mut conn, sqlite_row_to_values);
+                read_only_rows!(&mut conn, cell_values::sqlite_row);
             }
         }
 
@@ -1980,7 +1657,7 @@ impl QueryEngine {
                                     .map(|c| Column::name(c).to_string())
                                     .collect::<Vec<String>>();
                             }
-                            result_rows.push(postgres_row_to_values!(&row));
+                            result_rows.push(cell_values::postgres_row(&row));
                         }
                     }
                 }
@@ -2044,7 +1721,7 @@ impl QueryEngine {
                                     .map(|c| Column::name(c).to_string())
                                     .collect::<Vec<String>>();
                             }
-                            result_rows.push(mysql_row_to_values!(&row));
+                            result_rows.push(cell_values::mysql_row(&row));
                         }
                     }
                 }
@@ -2108,7 +1785,7 @@ impl QueryEngine {
                                     .map(|c| Column::name(c).to_string())
                                     .collect::<Vec<String>>();
                             }
-                            result_rows.push(sqlite_row_to_values!(&row));
+                            result_rows.push(cell_values::sqlite_row(&row));
                         }
                     }
                 }
@@ -3234,7 +2911,7 @@ impl QueryEngine {
         };
 
         macro_rules! export_rows {
-            ($pool:expr, $row_macro:ident) => {{
+            ($pool:expr, $to_values:path) => {{
                 let statement = Executor::prepare($pool, sql.as_str()).await?;
                 let columns = statement
                     .columns()
@@ -3248,7 +2925,7 @@ impl QueryEngine {
                 let mut rows_count = 0;
                 let mut stream = sqlx::query(&sql).fetch($pool);
                 while let Some(row) = stream.try_next().await? {
-                    writer.write_row($row_macro!(&row))?;
+                    writer.write_row($to_values(&row))?;
                     rows_count += 1;
                 }
                 drop(stream);
@@ -3266,7 +2943,7 @@ impl QueryEngine {
                     .get(connection_id)
                     .cloned()
                     .ok_or_else(|| anyhow!("Connection not found"))?;
-                export_rows!(&pool, postgres_row_to_values);
+                export_rows!(&pool, cell_values::postgres_row);
             }
             "mysql" => {
                 let pool = manager
@@ -3275,7 +2952,7 @@ impl QueryEngine {
                     .get(connection_id)
                     .cloned()
                     .ok_or_else(|| anyhow!("Connection not found"))?;
-                export_rows!(&pool, mysql_row_to_values);
+                export_rows!(&pool, cell_values::mysql_row);
             }
             "sqlite" => {
                 let pool = manager
@@ -3284,7 +2961,7 @@ impl QueryEngine {
                     .get(connection_id)
                     .cloned()
                     .ok_or_else(|| anyhow!("Connection not found"))?;
-                export_rows!(&pool, sqlite_row_to_values);
+                export_rows!(&pool, cell_values::sqlite_row);
             }
             _ => Err(anyhow!("Unknown database type")),
         }
@@ -3575,7 +3252,7 @@ mod postgres_json_tests {
         .await
         .unwrap();
 
-        let values = postgres_row_to_values!(&row);
+        let values = cell_values::postgres_row(&row);
         assert_eq!(values[0], json!(r#"{"tags":["desk","lighting"]}"#));
         assert_eq!(values[1], json!("[1,2]"));
         assert_eq!(values[2], json!("plain text"));

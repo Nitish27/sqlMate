@@ -33,3 +33,21 @@ services:
       interval: 2s
       timeout: 2s
       retries: 45
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: disposable-root-only
+      MYSQL_DATABASE: sqlmate_smoke
+      MYSQL_USER: sqlmate_smoke
+      MYSQL_PASSWORD: sqlmate-smoke-only
+    ports:
+      - "127.0.0.1:13308:3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      # The entrypoint's temporary init server has no TCP port, so this waits for the real one.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u sqlmate_smoke -psqlmate-smoke-only"]
+      interval: 2s
+      timeout: 2s
+      retries: 45
