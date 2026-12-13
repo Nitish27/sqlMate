@@ -6,7 +6,7 @@ From the repository root:
 
 ```sh
 docker compose -f smoke/compose.yml up -d --wait
-SQLMATE_SMOKE=1 cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity -- --ignored
+SQLMATE_SMOKE=1 cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import -- --ignored --skip benchmark
 docker compose -f smoke/compose.yml down
 ```
 

@@ -24,7 +24,10 @@ export const ImportDialog = () => {
     activeDatabase,
     sidebarItems,
     fetchSidebarItems,
+    savedConnections,
   } = useDatabaseStore();
+  // MySQL commits schema changes immediately, so a file cannot be one transaction there.
+  const supportsTransaction = savedConnections.find(connection => connection.id === activeConnectionId)?.type !== 'MySql';
 
   const [step, setStep] = useState<'selection' | 'config' | 'review' | 'progress'>('selection');
   const [filePath, setFilePath] = useState<string | null>(null);
@@ -49,8 +52,10 @@ export const ImportDialog = () => {
 
   // SQL Options
   const [sqlOptions, setSqlOptions] = useState({
-    stopOnError: false,
+    stopOnError: true,
+    singleTransaction: true,
   });
+  const singleTransaction = supportsTransaction && sqlOptions.singleTransaction;
 
   // Progress State
   const [progress, setProgress] = useState<{
@@ -195,8 +200,8 @@ export const ImportDialog = () => {
       } else {
         const options = {
             file_path: filePath,
-            execute_in_transaction: false,
-            stop_on_error: sqlOptions.stopOnError
+            execute_in_transaction: singleTransaction,
+            stop_on_error: singleTransaction || sqlOptions.stopOnError
         };
         await invokeWithExecutionPolicy('import_sql_dump', activeConnectionId, activeDatabase,
           { kind: 'sql_import', payload: options }, { importId, options });
@@ -347,18 +352,32 @@ export const ImportDialog = () => {
                 </div>
               ) : (
                 <div className="space-y-4">
+                  {supportsTransaction && (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        id="singleTransaction"
+                        checked={sqlOptions.singleTransaction}
+                        onChange={e => setSqlOptions({...sqlOptions, singleTransaction: e.target.checked})}
+                        className="rounded border-[#333] bg-[#252525] text-accent"
+                      />
+                      <label htmlFor="singleTransaction" className="text-xs text-text-secondary">Import everything or nothing (single transaction)</label>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2">
-                    <input 
+                    <input
                       type="checkbox"
                       id="stopOnError"
-                      checked={sqlOptions.stopOnError}
+                      checked={singleTransaction || sqlOptions.stopOnError}
+                      disabled={singleTransaction}
                       onChange={e => setSqlOptions({...sqlOptions, stopOnError: e.target.checked})}
-                      className="rounded border-[#333] bg-[#252525] text-accent"
+                      className="rounded border-[#333] bg-[#252525] text-accent disabled:opacity-50"
                     />
-                    <label htmlFor="stopOnError" className="text-xs text-text-secondary">Stop execution on error</label>
+                    <label htmlFor="stopOnError" className="text-xs text-text-secondary">Stop at the first error</label>
                   </div>
                   <p className="text-[11px] text-text-muted bg-[#252525] p-3 rounded border border-[#333]">
-                    SQL Import will execute instructions from the file directly. Ensure the file contains valid SQL for {activeDatabase}.
+                    Every statement in this file will run on {activeDatabase}. A file that contains USE or CREATE DATABASE can also change other databases, so import only files you trust.
+                    {!supportsTransaction && ' MySQL saves each statement as it runs, so an import that fails partway stays partly applied.'}
                   </p>
                 </div>
               )}
@@ -448,9 +467,9 @@ export const ImportDialog = () => {
                      progress?.status === 'error' ? 'Import Failed' : 'Importing Data...'}
                   </h3>
                   <p className="text-sm text-text-muted">
-                    {progress?.status === 'complete' ? `Processed ${progress.rowsProcessed.toLocaleString()} rows` : 
+                    {progress?.status === 'complete' ? `Processed ${progress.rowsProcessed.toLocaleString()} ${format === 'sql' ? 'statements' : 'rows'}` : 
                      progress?.status === 'error' ? (format === 'csv' ? 'No CSV rows were committed; check the error below.' : 'Import failed; check the error below.') :
-                     `Rows staged: ${progress?.rowsProcessed.toLocaleString() || 0}`}
+                     `${format === 'sql' ? 'Statements run' : 'Rows staged'}: ${progress?.rowsProcessed.toLocaleString() || 0}`}
                   </p>
                 </div>
               </div>
