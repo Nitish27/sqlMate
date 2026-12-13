@@ -30,10 +30,9 @@ jobs:
           node-version: lts/*
           cache: npm
 
-      # SQLx 0.7.4 needs Rust's old never-type fallback. Match the release jobs
-      # until SQLx is upgraded (rust-lang/rust#148922).
-      - name: Install Rust 1.93.1
-        uses: dtolnay/rust-toolchain@1.93.1
+      # Keep in line with rust-toolchain.toml and the release workflows.
+      - name: Install Rust 1.100.1
+        uses: dtolnay/rust-toolchain@1.100.1
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
@@ -52,13 +51,13 @@ jobs:
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Start disposable databases
-        run: docker compose -f smoke/compose.yml up -d --wait
+      - name: Start disposable databases and SSH server
+        run: docker compose -f smoke/compose.yml up -d --build --wait
 
-      - name: Run PostgreSQL, MySQL and MariaDB smoke tests
+      - name: Run PostgreSQL, MySQL, MariaDB and SSH tunnel smoke tests
         env:
           SQLMATE_SMOKE: "1"
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import -- --ignored --skip benchmark
+        run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import --test sessions --test ssh_tunnel -- --ignored --skip benchmark
 
       - name: Stop disposable databases
         if: always()

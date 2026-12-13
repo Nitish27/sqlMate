@@ -39,8 +39,8 @@ jobs:
           cache: npm
 
       # Keep the compiler aligned with smoke-gate.
-      - name: Install Rust 1.93.1
-        uses: dtolnay/rust-toolchain@1.93.1
+      - name: Install Rust 1.100.1
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
