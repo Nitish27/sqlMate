@@ -34,13 +34,19 @@ pub struct TelemetryClient {
 
 impl TelemetryClient {
     pub fn new(app_version: String) -> Result<Self, String> {
-        Ok(Self {
+        Ok(Self::for_installation(load_or_create_installation_id()?, app_version))
+    }
+
+    fn for_installation(installation_id: String, app_version: String) -> Self {
+        let platform = std::env::consts::OS;
+        Self {
             http_client: Client::new(),
-            installation_id: load_or_create_installation_id()?,
+            installation_id,
             app_version,
-            platform: "macos".to_string(),
-            channel: distribution_channel(),
-        })
+            platform: platform.to_string(),
+            channel: std::env::var("SQLMATE_DISTRIBUTION_CHANNEL")
+                .unwrap_or_else(|_| default_channel(platform).to_string()),
+        }
     }
 
     pub async fn send_session(&self) -> Result<(), String> {
@@ -81,6 +87,10 @@ impl TelemetryClient {
 }
 
 pub fn start(app_version: String) {
+    // Development runs are not usage.
+    if cfg!(debug_assertions) {
+        return;
+    }
     let telemetry_client = match TelemetryClient::new(app_version) {
         Ok(client) => client,
         Err(error) => {
@@ -107,8 +117,13 @@ pub fn start(app_version: String) {
     });
 }
 
-fn distribution_channel() -> String {
-    std::env::var("SQLMATE_DISTRIBUTION_CHANNEL").unwrap_or_else(|_| "dmg".to_string())
+/// Windows has two installers, .exe and .msi, and the installed app cannot tell which was used.
+fn default_channel(platform: &str) -> &str {
+    if platform == "macos" {
+        "dmg"
+    } else {
+        platform
+    }
 }
 
 fn load_or_create_installation_id() -> Result<String, String> {
@@ -149,4 +164,18 @@ fn telemetry_state_path() -> Result<PathBuf, String> {
         .ok_or_else(|| "No local data directory available for telemetry.".to_string())?;
 
     Ok(base_dir.join(TELEMETRY_APP_DIR).join(TELEMETRY_STATE_FILE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_platform_reports_itself_and_its_own_installer() {
+        assert_eq!(default_channel("macos"), "dmg");
+        assert_eq!(default_channel("windows"), "windows");
+        assert_eq!(default_channel("linux"), "linux");
+        let client = TelemetryClient::for_installation("id".into(), "0.0.0".into());
+        assert_eq!(client.platform, std::env::consts::OS);
+    }
 }
