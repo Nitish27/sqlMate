@@ -33,7 +33,8 @@
 - **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, Microsoft SQL Server, and ClickHouse.
 - **ClickHouse (read-only preview)**: Use verified HTTPS to browse tables and views, inspect columns, page through rows, and run bounded SELECT queries. Chart and export loaded query results using the existing result tools.
 - **SQL Server (read-only preview)**: Connect to one database per profile using a SQL login with read-only permissions. Browse schema-qualified tables and views, inspect columns, page through rows, and run one bounded T-SQL `SELECT` at a time.
-- **DuckDB (read-only preview)**: Open an existing `.duckdb` file, browse tables and views, run one bounded `SELECT` at a time, and profile a bounded table sample. DuckDB connections cannot edit data, import or export tables, compare databases, or use the relationship map yet; external file access from SQL and extension autoloading are disabled.
+- **DuckDB**: Open an existing `.duckdb` file to run any SQL, filter and edit rows, inspect query plans, import CSV and SQL files, and export tables as CSV, JSON, SQL, or Parquet. See [DuckDB Files](#duckdb-files).
+- **Transactions per Tab**: Each query tab keeps its own database session on PostgreSQL, MySQL, MariaDB, SQLite, and DuckDB. `BEGIN`, `COMMIT`, `ROLLBACK`, temporary tables, and session settings work as they do in the database's own client. An open transaction is marked on the tab, with **Commit** and **Roll back** in the editor.
 - **AI Assistant**: Generate, explain, and fix SQL with your own Gemini, Groq, Claude, or OpenAI API key. Review the outbound request and proposed SQL before use.
 - **Modern Sidebar Experience**:
   - **Items**: Explore your databases, schemas, and tables.
@@ -45,7 +46,7 @@
   - **Search & Filter**: Quickly find past queries using the integrated search.
   - **Replay**: Instant replay of any historical query into a new editor tab.
 - **Unified Quick Open**: Press `Cmd+P` on macOS or `Ctrl+P` on Windows to find open connections, databases, tables, tabs, saved SQL, and recent history. Opening a query fills an editor for review; it never runs automatically.
-- **Persistence**: Your connection settings and query history are saved locally for a seamless experience across restarts.
+- **Persistence**: Your connection settings and query history are saved on this computer. Query history is encrypted with a key in the OS keychain; you can pause it or clear it at any time.
 - **Bulk Connection Import**: On the welcome screen, paste up to 100 PostgreSQL, MySQL or MariaDB URLs (one per line). Preview new profiles and skipped lines before saving. Passwords are discarded and nothing connects automatically. Imported profiles verify the server identity by default; use `sslmode` to specify a different TLS mode.
 - **Unsaved SQL Protection**: Modified query tabs show a dot and offer to save a library copy before closing. Use `Cmd/Ctrl+W` to close the active tab and `Cmd/Ctrl+Shift+T` to reopen a recently closed tab in the current database during the same session.
 - **Connection Removal Review**: Deleting a saved connection requires confirmation and review of unsaved SQL. It removes the profile and stored credentials, not the database or local database file.
@@ -56,7 +57,7 @@
 - **Query Result Charts**: Open **Chart** in the SQL result pane to plot a numeric column as bars or a line. Choose an X label or use row numbers. Charts use the first 200 loaded rows in result order, skip nonnumeric values, and exclude sensitive and manually masked columns. No query is rerun.
 - **Cell Value Inspector**: Press `Space` on a focused table or query-result cell, or choose **Inspect value** from its context menu, to read the full value and explore searchable JSON. Large or deeply nested values remain available as raw text. Sensitive values stay hidden by default; persistent reveal and raw copying require separate confirmations.
 - **Connection-Aware Write Protection**: New writable connections default to **Confirm queries & writes**. Review the target and SQL before execution. **Read-only** allows one read-only `SELECT` at a time and blocks row edits and other writes; use a read-only database account for stronger protection. **No confirmation** runs operations without an approval prompt.
-- **Query Plan Inspector**: Explain the selected or cursor `SELECT` without executing it. Inspect estimated plan steps or raw output for PostgreSQL, MySQL/MariaDB, and SQLite. `EXPLAIN ANALYZE` is intentionally unavailable.
+- **Query Plan Inspector**: Explain the selected or cursor `SELECT` without executing it. Inspect estimated plan steps or raw output for PostgreSQL, MySQL/MariaDB, SQLite, and DuckDB. `EXPLAIN ANALYZE` is intentionally unavailable.
 - **Foreign-Key Navigation**: Follow declared references from table cells into a separate, browse-only filtered tab, then return to the source. Composite keys are supported; masked source values must be revealed before following.
 - **Schema-Aware PostgreSQL Browsing**: Search and open `schema.table` directly. Same-named tables stay distinct in tabs, relationships, metadata, edits, and exports.
 - **Read-Only Schema Compare**: Compare open same-engine connections to spot table and column drift. Review types, nullability, defaults, and primary keys side by side without reading rows or applying migrations.
@@ -95,6 +96,19 @@
 In the connection editor, enable SSH, enter the host and port, and choose **Check fingerprint**. The check does not send SSH credentials. Ask your server administrator for the SHA256 fingerprint of the server's host key over a trusted channel. Enter that fingerprint, choose **Trust matching fingerprint**, then **Save & Connect**. **Test Connection** does not save the fingerprint.
 
 Existing SSH connections need this one-time review. SqlMate stores the trusted fingerprint per connection and does not import your OpenSSH `known_hosts` file. If a key changes, confirm the reason and new fingerprint with your administrator before replacing it. If you cannot confirm it, do not connect.
+
+To sign in, use a password, a private key file (with a passphrase if it has one), or the keys in your running SSH agent.
+
+### DuckDB Files
+
+Choose **DuckDB** in the connection picker and select an existing database file. The connection's safety setting decides how the file is opened:
+
+- **Read-only** opens the file read-only. SQL cannot read or write any other file on your computer.
+- **Confirm queries & writes** and **No confirmation** open it for reading and writing. SQL such as `read_csv(...)` and `COPY` can also use other files.
+
+DuckDB lets only one program write to a file at a time. While SqlMate has a file open for writing, other programs cannot open it; disconnect to release it. DuckDB connections saved by an earlier version stay read-only until you change this setting.
+
+Extensions are not downloaded or loaded automatically. Schema Compare, Data Compare, and the Relationship Map do not support DuckDB yet. A result in the editor shows up to 10,000 rows; table exports are complete.
 
 ### ClickHouse Preview
 

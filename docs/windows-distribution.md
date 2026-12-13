@@ -26,8 +26,8 @@ It:
 
 - runs on tag pushes like `v0.4.1` (and `workflow_dispatch`)
 - builds on a pinned `windows-2025` runner (see note below)
-- installs Node (LTS) + Rust stable, with a Rust build cache
-- installs NASM (for asm-optimized OpenSSL — see [native build notes](#native-build-notes))
+- installs Node (LTS) + the Rust version in `rust-toolchain.toml`, with a Rust build cache
+- installs NASM (see [native build notes](#native-build-notes))
 - builds and bundles the NSIS `.exe` and MSI via `tauri-apps/tauri-action`
 - creates signed updater artifacts and `latest.json`
 - uploads both installers to the GitHub release **draft** for that tag
@@ -60,22 +60,14 @@ can race and create two duplicate draft releases with the artifacts split betwee
 
 `release-windows.yml` pins `runs-on: windows-2025` rather than `windows-latest`.
 GitHub migrated `windows-latest` to Windows Server 2025 in late 2025 and will migrate again
-(VS 2026) during 2026. Pinning keeps the toolchain (MSVC, Windows SDK, Strawberry Perl, WiX)
+(VS 2026) during 2026. Pinning keeps the toolchain (MSVC, Windows SDK, WiX)
 stable across those migrations. `windows-latest` also works today if you prefer to track the
 moving alias — just be aware a future migration can change the build environment silently.
 
 ## Native build notes
 
-The Rust backend depends on `ssh2` with the `vendored-openssl` feature (for SSH tunneling),
-which **compiles OpenSSL from source**. On the MSVC target that has two implications:
-
-- **Perl is required** by OpenSSL's `Configure`. The GitHub runner already ships **Strawberry
-  Perl on `PATH`**, so the workflow does *not* install Perl. Do **not** add a Perl install
-  step: a second Perl shadowing Strawberry on `PATH` is the documented cause of the
-  `Can't locate Locale/Maketext/Simple.pm` build failure.
-- **NASM is optional.** Without it, `openssl-src` falls back to a slower pure-C build. The
-  workflow installs NASM (`ilammy/setup-nasm`) for faster, asm-optimized, deterministic
-  builds and as insurance against a pinned `openssl-src` that lacks the no-asm fallback.
+**NASM** must be on `PATH`: `aws-lc-sys` (TLS for SQL Server connections) assembles code with it.
+The workflow installs it with `ilammy/setup-nasm`.
 
 `reqwest` uses `native-tls`, which on Windows is SChannel (no OpenSSL), and `keyring` uses
 the Windows Credential Manager — neither needs extra build setup.
@@ -89,7 +81,7 @@ locally on Windows, you need:
 - [Rust](https://www.rust-lang.org/) (stable, `x86_64-pc-windows-msvc` — the default host target)
 - **Visual Studio C++ Build Tools** with the *Desktop development with C++* workload and a
   Windows 10/11 SDK (provides the MSVC compiler and linker Rust needs)
-- **Strawberry Perl** and **NASM** on `PATH` (needed to compile `ssh2`'s vendored OpenSSL)
+- **NASM** on `PATH` (needed by `aws-lc-sys`)
 - WebView2 runtime (preinstalled on Windows 10 1803+ / Windows 11)
 
 Install the build tools (once), e.g. with winget:
@@ -97,7 +89,6 @@ Install the build tools (once), e.g. with winget:
 ```powershell
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 winget install --id NASM.NASM -e
-winget install --id StrawberryPerl.StrawberryPerl -e
 ```
 
 Then build:
@@ -112,21 +103,32 @@ Output lands in:
 - NSIS: `src-tauri/target/release/bundle/nsis/`
 - MSI:  `src-tauri/target/release/bundle/msi/`
 
-> The first build is slow — it compiles OpenSSL from source and the full `sqlx` stack.
+> The first build is slow — it compiles DuckDB and SQLite from source and the full `sqlx` stack.
 > Subsequent builds are cached.
 
 ## Code signing (optional, deferred)
 
 Unsigned installers trigger a SmartScreen "unknown publisher" warning. Two paths to sign:
 
-### Azure Trusted Signing (recommended, modern)
+### Azure Artifact Signing (recommended; formerly Trusted Signing)
 
-A cloud signing service (~$10/month, no physical token). Wire it via
-`bundle.windows.signCommand` in `tauri.conf.json` and these workflow secrets:
+A cloud signing service, about $10 a month, with no physical token. The release workflow is ready
+for it and starts signing as soon as the settings below exist. Until then it builds unsigned.
 
-- `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`
+1. Create an Artifact Signing account in Azure, pass the identity validation, and create a
+   certificate profile of type *Public Trust*. Microsoft's guide:
+   <https://learn.microsoft.com/azure/trusted-signing/quickstart>
+2. Create an App Registration with a client secret, and give it the *Certificate Profile Signer*
+   role on that account.
+3. In GitHub, under **Settings → Secrets and variables → Actions**, add these **variables**:
+   `AZURE_SIGNING_ENDPOINT` (for example `https://weu.codesigning.azure.net`),
+   `AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE`.
+4. In the same place, add these **secrets**: `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` and
+   `AZURE_TENANT_ID`.
+5. Run the `release-windows` workflow by hand once, and check the installer's
+   **Properties → Digital Signatures** tab before the next release.
 
-An EV / Trusted Signing certificate clears SmartScreen immediately.
+SmartScreen may still warn about a newly signed app until it has built up a reputation.
 
 ### Classic signtool with a PFX certificate
 
