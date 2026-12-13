@@ -124,7 +124,7 @@ Generate, Explain, and Fix always show the exact request body and destination fo
 
 For moderated connection testing, use the [disposable database fixture and session script](usability/README.md).
 
-For automated PostgreSQL and MariaDB release checks, use the [cross-engine smoke gate](smoke/README.md).
+For automated PostgreSQL, MySQL and MariaDB release checks, use the [cross-engine smoke gate](smoke/README.md).
 
 ## Tech Stack
 
@@ -145,3 +145,7 @@ For automated PostgreSQL and MariaDB release checks, use the [cross-engine smoke
 - Mac App Store scaffolding and upload flow: [docs/mac-app-store.md](docs/mac-app-store.md)
 
 Pushing a `v*` tag builds signed macOS bundles, Windows installers, and updater artifacts and attaches them to a single GitHub release draft.
+
+## License
+
+[MIT](LICENSE)
