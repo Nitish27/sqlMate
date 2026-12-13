@@ -17,6 +17,8 @@ export const ExportDialog = () => {
   } = useDatabaseStore();
   const databaseType = savedConnections.find(connection => connection.id === activeConnectionId)?.type;
 
+  const canExportSchema = databaseType !== 'Postgres';
+
   const [step, setStep] = useState<'config' | 'progress'>('config');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +113,7 @@ export const ExportDialog = () => {
           tables: options.tables,
           output_path: options.outputPath,
           format: options.format,
-          include_schema: options.includeSchema,
+          include_schema: options.includeSchema && canExportSchema,
           include_data: options.includeData,
         }
       });
@@ -228,11 +230,14 @@ export const ExportDialog = () => {
                     <input 
                       type="checkbox"
                       id="incSchema"
-                      checked={options.includeSchema}
+                      checked={options.includeSchema && canExportSchema}
+                      disabled={!canExportSchema}
                       onChange={e => setOptions({...options, includeSchema: e.target.checked})}
                       className="rounded border-[#333] bg-[#252525] text-accent"
                     />
-                    <label htmlFor="incSchema" className="text-xs text-text-secondary">Include DDL (Schema)</label>
+                    <label htmlFor="incSchema" className="text-xs text-text-secondary">
+                      {canExportSchema ? 'Include DDL (Schema)' : 'Table definitions are not available for PostgreSQL yet. Use pg_dump --schema-only.'}
+                    </label>
                   </div>
                   <div className="flex items-center gap-2">
                     <input 
@@ -316,7 +321,8 @@ export const ExportDialog = () => {
               </button>
               <button 
                 onClick={startExport}
-                disabled={loading || !options.outputPath || options.tables.length === 0}
+                disabled={loading || !options.outputPath || options.tables.length === 0
+                  || (options.format === 'sql' && !options.includeData && !(options.includeSchema && canExportSchema))}
                 className="px-6 py-2 bg-accent hover:bg-accent/90 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-all flex items-center gap-2 shadow-lg shadow-accent/20"
               >
                 {loading ? <Loader2 size={14} className="animate-spin" /> : <ChevronRight size={14} />}

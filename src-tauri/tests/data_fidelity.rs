@@ -7,6 +7,7 @@ use sqlmate_db_lib::core::row_commit::{
     commit_row_changes, MutationKind, RowMutation, RowMutationBatch,
 };
 use sqlmate_db_lib::core::{ConnectionConfig, DatabaseType};
+use sqlmate_db_lib::exporter::exporter::{export_tables, ExportOptions};
 use uuid::Uuid;
 
 const POSTGRES: (DatabaseType, u16) = (DatabaseType::Postgres, 15433);
@@ -80,6 +81,39 @@ impl Db {
             .map(|row| row.into_iter().map(through_javascript).collect())
             .collect();
         (page.columns, rows)
+    }
+
+    /// Runs the Export dialog's code path and returns the file's content.
+    async fn export(&self, table: &str, format: &str) -> anyhow::Result<String> {
+        let path = self._dir.path().join(format!("{}.{format}", name("export")));
+        let options: ExportOptions = serde_json::from_value(json!({
+            "tables": [table], "output_path": path, "format": format,
+            "include_schema": false, "include_data": true
+        }))?;
+        export_tables(&|_| {}, &self.manager, &self.id, "test", &options).await?;
+        Ok(std::fs::read_to_string(path)?)
+    }
+
+    /// Executes a whole SQL file the way the database's own client would.
+    async fn run_script(&self, sql: &str) {
+        if let Some(pool) = self.manager.get_postgres_pools().await.get(&self.id) {
+            sqlx::raw_sql(sql).execute(pool).await.unwrap();
+        }
+        if let Some(pool) = self.manager.get_mysql_pools().await.get(&self.id) {
+            sqlx::raw_sql(sql).execute(pool).await.unwrap();
+        }
+        if let Some(pool) = self.manager.get_sqlite_pools().await.get(&self.id) {
+            sqlx::raw_sql(sql).execute(pool).await.unwrap();
+        }
+    }
+
+    /// Exports to SQL, empties the table, runs the file, and expects identical rows.
+    async fn assert_sql_round_trip(&self, table: &str, snapshot: &str) {
+        let before = self.run(snapshot).await;
+        let sql = self.export(table, "sql").await.unwrap();
+        self.run(&format!("DELETE FROM {table}")).await;
+        self.run_script(&sql).await;
+        assert_eq!(self.run(snapshot).await, before, "{sql}");
     }
 
     async fn update(
@@ -282,4 +316,171 @@ async fn postgres_unsupported_values_are_never_shown_as_null() {
     assert!(row[7].as_str().unwrap().contains("05.000006"));
     assert_eq!(row[8], json!("infinity"));
     assert_eq!(row[9], json!("-infinity"));
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn postgres_sql_export_round_trips_every_common_type() {
+    let db = Db::server(POSTGRES).await;
+    let table = name("round_trip");
+    db.run_script(&format!(
+        r#"CREATE TYPE {table}_mood AS ENUM ('ok', 'it''s bad');
+        CREATE TABLE {table} (
+            id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            doubled int GENERATED ALWAYS AS (small * 2) STORED,
+            small smallint, big bigint, r real, d double precision, n numeric, b boolean,
+            t text, c char(5), j jsonb, ints int[], texts text[], u uuid, ip inet, p point,
+            m money, iv interval, ts timestamp, tz timestamptz, dt date, tm time, ttz timetz,
+            bits bit varying, raw bytea, mood {table}_mood, span int4range, "odd ""name" text
+        );
+        INSERT INTO {table} (small, big, r, d, n, b, t, c, j, ints, texts, u, ip, p, m, iv, ts, tz,
+            dt, tm, ttz, bits, raw, mood, span, "odd ""name") VALUES
+        (-7, 9223372036854775807, 0.1, 1e300, 123456789012345678901234567890.123456789, true,
+         E'it''s \\ a; DROP TABLE x; --\n\ttab', 'ab', '{{"a": [1, "x''y"]}}', '{{1,NULL,3}}',
+         '{{"a,b","c\"d",NULL}}', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', '10.0.0.0/8', '(1.5,-2)',
+         '1234.56', '1 year 2 mons 3 days 04:05:06.000007', '2026-01-02 03:04:05.000006',
+         '2026-01-02 03:04:05.000006+05:30', '2026-01-02', '03:04:05.000006', '03:04:05+02',
+         '1011', '\x00ff5c27', 'it''s bad', '[1,5)', ''),
+        (0, 0, 'NaN', '-Infinity', 'NaN', false, '', '', 'null', '{{}}', '{{}}', NULL, NULL, NULL,
+         NULL, NULL, 'infinity', '-infinity', 'infinity', NULL, NULL, '', '', NULL, 'empty', 'NULL'),
+        (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+         NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);"#
+    ))
+    .await;
+    db.assert_sql_round_trip(&table, &format!("SELECT x::text FROM {table} x ORDER BY id"))
+        .await;
+
+    let csv = db.export(&table, "csv").await.unwrap();
+    let mut reader = csv::Reader::from_reader(csv.as_bytes());
+    let headers = reader.headers().unwrap().clone();
+    let first = reader.records().next().unwrap().unwrap();
+    let field = |column: &str| &first[headers.iter().position(|h| h == column).unwrap()];
+    assert_eq!(field("id"), "1");
+    assert_eq!(field("doubled"), "-14");
+    assert_eq!(field("r"), "0.1");
+    assert_eq!(field("j"), r#"{"a": [1, "x'y"]}"#);
+    assert_eq!(field("ints"), "{1,NULL,3}");
+
+    let rows: Value = serde_json::from_str(&db.export(&table, "json").await.unwrap()).unwrap();
+    assert_eq!(rows[0]["big"], json!(9223372036854775807_i64));
+    assert_eq!(rows[0]["small"], json!(-7));
+    assert_eq!(rows[0]["b"], json!(true));
+    assert_eq!(rows[0]["r"], json!(0.1));
+    assert_eq!(rows[1]["r"], json!("NaN"));
+    assert_eq!(rows[1]["t"], json!(""));
+    assert_eq!(rows[2]["t"], Value::Null);
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn mysql_sql_export_round_trips_every_common_type() {
+    for server in [MYSQL, MARIADB] {
+        let db = Db::server(server).await;
+        let table = name("round_trip");
+        db.run_script(&format!(
+            r#"CREATE TABLE {table} (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, ti TINYINT(1), tu TINYINT UNSIGNED,
+                big BIGINT UNSIGNED, f FLOAT, d DOUBLE, n DECIMAL(60,20), t TEXT,
+                cs VARCHAR(20) COLLATE utf8mb4_bin, j JSON, e ENUM('a','it''s'), s SET('x','y'),
+                dt DATE, dm DATETIME(6), ts TIMESTAMP(6) NULL, tm TIME(3), y YEAR, b BIT(10),
+                fixed BINARY(16), raw BLOB, pt POINT, doubled INT GENERATED ALWAYS AS (ti * 2) STORED,
+                `odd ``name` TEXT);
+            INSERT INTO {table} (ti, tu, big, f, d, n, t, cs, j, e, s, dt, dm, ts, tm, y, b, fixed, raw, pt, `odd ``name`) VALUES
+            (2, 200, 18446744073709551615, 0.1, 1e300, 1234567890123456789012345678901234567890.12345678901234567891,
+             'it''s C:\\new\\0; DROP TABLE x; --\n# tab\t☃', 'Käse', '{{"a": "x''y\\n"}}', 'it''s', 'x,y',
+             '2026-01-02', '2026-01-02 03:04:05.000006', '2026-01-02 03:04:05.000006', '-120:30:01.250', 2026,
+             b'1000000001', X'A0EEBC999C0B4EF8BB6D6BB9BD380A11', X'00FF5C27', POINT(1.5, -2), ''),
+            (0, 0, 0, 0, 0, 0, '', '', 'null', NULL, '', NULL, NULL, NULL, '00:00:00', NULL, 0, NULL, '', NULL, 'NULL'),
+            (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);"#
+        ))
+        .await;
+        let columns = [
+            "id", "ti", "tu", "big", "f + 0e0", "d", "n", "HEX(t)", "HEX(cs)", "j", "e", "s", "dt",
+            "dm", "ts", "tm", "y", "HEX(b)", "HEX(fixed)", "HEX(raw)", "ST_AsText(pt)", "doubled",
+            "HEX(`odd ``name`)",
+        ]
+        .map(|column| format!("IFNULL(CAST({column} AS CHAR), '<null>')"))
+        .join(", '|', ");
+        db.assert_sql_round_trip(
+            &table,
+            &format!("SELECT CONCAT({columns}) FROM {table} ORDER BY id"),
+        )
+        .await;
+
+        let rows: Value = serde_json::from_str(&db.export(&table, "json").await.unwrap()).unwrap();
+        assert_eq!(rows[0]["id"], json!(1));
+        assert_eq!(rows[0]["ti"], json!(2));
+        assert_eq!(rows[0]["big"], json!(u64::MAX));
+        assert_eq!(rows[0]["f"], json!(0.1));
+        assert_eq!(rows[0]["raw"], json!("0x00ff5c27"));
+        assert_eq!(rows[0]["cs"], json!("Käse"));
+        assert_eq!(rows[0]["tm"], json!("-120:30:01.250"));
+        assert_eq!(rows[2]["ti"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn sqlite_sql_export_round_trips_every_storage_class() {
+    let db = Db::sqlite().await;
+    db.run_script(
+        r#"CREATE TABLE mixed (id INTEGER PRIMARY KEY, a INTEGER, b, c REAL, d BOOLEAN, e DATETIME,
+            f TEXT, twice INTEGER GENERATED ALWAYS AS (id * 2) VIRTUAL);
+        INSERT INTO mixed (id, a, b, c, d, e, f) VALUES
+            (1, 9223372036854775807, X'00FF', 0.1, 1, '2026-01-02 03:04:05', 'it''s C:\new; DROP TABLE x; --'),
+            (2, 'text in an integer column', 7, 1e300, 0, 1767323045, ''),
+            (3, -9223372036854775808, 9e999, 1, 5, NULL, 'a' || char(0) || 'b'),
+            (4, NULL, NULL, NULL, NULL, NULL, NULL);"#,
+    )
+    .await;
+    db.assert_sql_round_trip(
+        "mixed",
+        "SELECT id, quote(a), quote(b), quote(c), quote(d), quote(e), hex(f), typeof(f), twice FROM mixed ORDER BY id",
+    )
+    .await;
+    let rows: Value = serde_json::from_str(&db.export("mixed", "json").await.unwrap()).unwrap();
+    assert_eq!(rows[0]["a"], json!(i64::MAX));
+    assert_eq!(rows[0]["b"], json!("0x00ff"));
+    assert_eq!(rows[1]["a"], json!("text in an integer column"));
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn postgres_schema_export_is_refused_instead_of_writing_a_comment() {
+    let db = Db::server(POSTGRES).await;
+    let table = name("no_ddl");
+    db.run(&format!("CREATE TABLE {table} (id int)")).await;
+    let path = db._dir.path().join("schema.sql");
+    std::fs::write(&path, "previous export").unwrap();
+    let options: ExportOptions = serde_json::from_value(json!({
+        "tables": [table], "output_path": path, "format": "sql",
+        "include_schema": true, "include_data": true
+    }))
+    .unwrap();
+    let error = export_tables(&|_| {}, &db.manager, &db.id, "test", &options).await.unwrap_err();
+    assert!(error.to_string().contains("pg_dump"), "{error}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "previous export");
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn filtered_grid_export_sorts_by_value_not_by_text() {
+    for server in [POSTGRES, MYSQL, MARIADB] {
+        let db = Db::server(server).await;
+        let table = name("sorted");
+        db.run(&format!("CREATE TABLE {table} (id INT PRIMARY KEY)")).await;
+        db.run(&format!("INSERT INTO {table} VALUES (1), (9), (10), (100)")).await;
+        let path = db._dir.path().join("sorted.csv");
+        let filter = serde_json::from_value(json!({
+            "id": "f", "column": "id", "operator": ">", "value": "1", "enabled": true
+        }))
+        .unwrap();
+        let rows = QueryEngine::export_table_data(
+            &db.manager, &db.id, &table, vec![filter], Some("id".into()), Some("DESC".into()),
+            "csv", path.to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows, 3);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "id\n100\n10\n9\n");
+    }
 }

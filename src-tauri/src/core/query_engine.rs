@@ -5,15 +5,13 @@ use crate::core::{
     StreamingBatch, StreamingComplete, StreamingMetadata, TableColumnStructure,
     TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure,
 };
+use crate::exporter::table_export::{export_table, Dialect, Format, Selection};
 use anyhow::{anyhow, Result};
-use futures::{StreamExt, TryStreamExt};
+use futures::StreamExt;
 use serde_json::Value;
 use sqlx::postgres::types::Oid;
 use sqlx::{Acquire, Column, ConnectOptions, Executor, Row, Statement};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Write};
-use std::path::PathBuf;
 use std::time::Instant;
 use tauri::Emitter;
 use tokio::time::{sleep, Duration};
@@ -21,178 +19,6 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const MAX_QUERY_RESULT_ROWS: u64 = 10_000;
-
-struct PendingExport {
-    temporary: PathBuf,
-    destination: PathBuf,
-}
-
-impl PendingExport {
-    fn create(file_path: &str) -> Result<(Self, File)> {
-        let destination = PathBuf::from(file_path);
-        let filename = destination
-            .file_name()
-            .ok_or_else(|| anyhow!("Invalid export path"))?;
-        let temporary = destination.with_file_name(format!(
-            ".{}.{}.tmp",
-            filename.to_string_lossy(),
-            Uuid::new_v4()
-        ));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        Ok((
-            Self {
-                temporary,
-                destination,
-            },
-            file,
-        ))
-    }
-
-    fn commit(self) -> Result<()> {
-        #[cfg(windows)]
-        std::fs::copy(&self.temporary, &self.destination)?;
-        #[cfg(not(windows))]
-        std::fs::rename(&self.temporary, &self.destination)?;
-        Ok(())
-    }
-}
-
-impl Drop for PendingExport {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.temporary);
-    }
-}
-
-enum TableExportWriter<W: Write> {
-    Csv(csv::Writer<W>),
-    Json {
-        writer: W,
-        columns: Vec<String>,
-        first: bool,
-    },
-    Sql {
-        writer: W,
-        insert_prefix: String,
-    },
-}
-
-impl<W: Write> TableExportWriter<W> {
-    fn new(
-        format: &str,
-        mut writer: W,
-        columns: Vec<String>,
-        table: &str,
-        db_type: &str,
-    ) -> Result<Self> {
-        match format {
-            "csv" => {
-                let mut csv = csv::Writer::from_writer(writer);
-                csv.write_record(&columns)?;
-                Ok(Self::Csv(csv))
-            }
-            "json" => {
-                writer.write_all(b"[")?;
-                Ok(Self::Json {
-                    writer,
-                    columns,
-                    first: true,
-                })
-            }
-            "sql" => {
-                let quote = if db_type == "mysql" { '`' } else { '"' };
-                let quoted = |name: &str| {
-                    format!(
-                        "{quote}{}{quote}",
-                        name.replace(quote, &quote.to_string().repeat(2))
-                    )
-                };
-                let insert_prefix = format!(
-                    "INSERT INTO {} ({}) VALUES (",
-                    if db_type == "postgres" { postgres_table::sql(table) } else { quoted(table) },
-                    columns
-                        .iter()
-                        .map(|column| quoted(column))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                );
-                Ok(Self::Sql {
-                    writer,
-                    insert_prefix,
-                })
-            }
-            _ => Err(anyhow!("Unsupported export format")),
-        }
-    }
-
-    fn write_row(&mut self, row: Vec<Value>) -> Result<()> {
-        match self {
-            Self::Csv(writer) => {
-                let record = row
-                    .into_iter()
-                    .map(|value| match value {
-                        Value::Null => String::new(),
-                        Value::String(value) => value,
-                        Value::Number(value) => value.to_string(),
-                        Value::Bool(value) => value.to_string(),
-                        value => value.to_string(),
-                    })
-                    .collect::<Vec<_>>();
-                writer.write_record(&record)?;
-            }
-            Self::Json {
-                writer,
-                columns,
-                first,
-            } => {
-                if !*first {
-                    writer.write_all(b",")?;
-                }
-                let object = columns
-                    .iter()
-                    .cloned()
-                    .zip(row)
-                    .collect::<serde_json::Map<String, Value>>();
-                serde_json::to_writer(writer, &object)?;
-                *first = false;
-            }
-            Self::Sql {
-                writer,
-                insert_prefix,
-            } => {
-                writer.write_all(insert_prefix.as_bytes())?;
-                for (index, value) in row.into_iter().enumerate() {
-                    if index > 0 {
-                        writer.write_all(b", ")?;
-                    }
-                    match value {
-                        Value::Null => writer.write_all(b"NULL")?,
-                        Value::String(value) => write!(writer, "'{}'", value.replace("'", "''"))?,
-                        Value::Number(value) => write!(writer, "{value}")?,
-                        Value::Bool(value) => write!(writer, "{value}")?,
-                        value => write!(writer, "'{}'", value.to_string().replace("'", "''"))?,
-                    }
-                }
-                writer.write_all(b");\n")?;
-            }
-        }
-        Ok(())
-    }
-
-    fn finish(mut self) -> Result<()> {
-        match &mut self {
-            Self::Csv(writer) => writer.flush()?,
-            Self::Json { writer, .. } => {
-                writer.write_all(b"]")?;
-                writer.flush()?;
-            }
-            Self::Sql { writer, .. } => writer.flush()?,
-        }
-        Ok(())
-    }
-}
 
 fn group_foreign_keys(
     columns: impl IntoIterator<Item = (String, String, String, String)>,
@@ -251,12 +77,12 @@ mod tests {
     use super::{
         build_browse_order_clause, build_explain_sql, build_seek_predicate, build_where_clause,
         group_foreign_keys, quote_database_name,
-        with_seek_predicate, PendingExport, QueryEngine, TableExportWriter,
+        with_seek_predicate, QueryEngine,
     };
     use crate::core::{
         connection_manager::ConnectionManager, ConnectionConfig, DatabaseType, FilterConfig,
     };
-    use serde_json::{json, Value};
+    use serde_json::json;
     use uuid::Uuid;
 
     #[test]
@@ -297,60 +123,6 @@ mod tests {
             "\"id\" > 9"
         );
         assert!(build_seek_predicate(&json!("9 OR 1=1"), "id", "mysql").is_err());
-    }
-
-    #[test]
-    fn streamed_table_export_preserves_csv_json_and_sql_values() {
-        let columns = vec!["id".to_string(), "name".to_string(), "note".to_string()];
-        let row = vec![json!(1), json!("O'Brien"), Value::Null];
-        for format in ["csv", "json", "sql"] {
-            let mut output = Vec::new();
-            let mut writer =
-                TableExportWriter::new(format, &mut output, columns.clone(), "people", "mysql")
-                    .unwrap();
-            writer.write_row(row.clone()).unwrap();
-            writer.finish().unwrap();
-            let content = String::from_utf8(output).unwrap();
-            match format {
-                "csv" => assert_eq!(content, "id,name,note\n1,O'Brien,\n"),
-                "json" => assert_eq!(
-                    serde_json::from_str::<Value>(&content).unwrap(),
-                    json!([{"id": 1, "name": "O'Brien", "note": null}])
-                ),
-                "sql" => assert_eq!(
-                    content,
-                    "INSERT INTO `people` (`id`, `name`, `note`) VALUES (1, 'O''Brien', NULL);\n"
-                ),
-                _ => unreachable!(),
-            }
-        }
-    }
-
-    #[test]
-    fn empty_json_export_is_valid() {
-        let mut output = Vec::new();
-        TableExportWriter::new("json", &mut output, vec!["id".into()], "people", "sqlite")
-            .unwrap()
-            .finish()
-            .unwrap();
-        assert_eq!(String::from_utf8(output).unwrap(), "[]");
-    }
-
-    #[test]
-    fn failed_stream_keeps_the_previous_export_and_removes_partial_file() {
-        use std::io::Write;
-
-        let path =
-            std::env::temp_dir().join(format!("sqlmate-export-abort-{}.json", Uuid::new_v4()));
-        std::fs::write(&path, b"previous export").unwrap();
-        let (pending, mut file) = PendingExport::create(path.to_str().unwrap()).unwrap();
-        let temporary = pending.temporary.clone();
-        file.write_all(b"incomplete").unwrap();
-        drop(file);
-        drop(pending);
-        assert_eq!(std::fs::read(&path).unwrap(), b"previous export");
-        assert!(!temporary.exists());
-        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]
@@ -2869,102 +2641,18 @@ impl QueryEngine {
         format: &str,
         file_path: &str,
     ) -> Result<u64> {
-        let db_type = {
-            if manager
-                .get_postgres_pools()
-                .await
-                .contains_key(connection_id)
-            {
-                Some("postgres")
-            } else if manager.get_mysql_pools().await.contains_key(connection_id) {
-                Some("mysql")
-            } else if manager.get_sqlite_pools().await.contains_key(connection_id) {
-                Some("sqlite")
-            } else {
-                None
-            }
+        let db_type = match Dialect::of(manager, connection_id).await? {
+            Dialect::Postgres => "postgres",
+            Dialect::MySql => "mysql",
+            Dialect::Sqlite => "sqlite",
         };
-
-        if db_type.is_none() {
-            return Err(anyhow!("Connection not found"));
-        }
-        let db_type = db_type.unwrap();
-
-        let where_clause = build_where_clause(filters, db_type);
-        let order_clause = build_order_clause(sort_column, sort_direction, db_type);
-
-        let sql = match db_type {
-            "postgres" => format!("SELECT * FROM {} {} {};", postgres_table::sql(table_name), where_clause, order_clause),
-            "sqlite" => format!(
-                "SELECT * FROM \"{}\" {} {};",
-                table_name.replace("\"", "\"\""),
-                where_clause,
-                order_clause
-            ),
-            "mysql" => format!(
-                "SELECT * FROM `{}` {} {};",
-                table_name.replace("`", "``"),
-                where_clause,
-                order_clause
-            ),
-            _ => return Err(anyhow!("Unknown database type")),
+        let selection = Selection {
+            where_clause: build_where_clause(filters, db_type),
+            order_clause: build_order_clause(sort_column, sort_direction, db_type),
         };
-
-        macro_rules! export_rows {
-            ($pool:expr, $to_values:path) => {{
-                let statement = Executor::prepare($pool, sql.as_str()).await?;
-                let columns = statement
-                    .columns()
-                    .iter()
-                    .map(|column| column.name().to_string())
-                    .collect();
-                let (pending, file) = PendingExport::create(file_path)?;
-                let file = BufWriter::new(file);
-                let mut writer =
-                    TableExportWriter::new(format, file, columns, table_name, db_type)?;
-                let mut rows_count = 0;
-                let mut stream = sqlx::query(&sql).fetch($pool);
-                while let Some(row) = stream.try_next().await? {
-                    writer.write_row($to_values(&row))?;
-                    rows_count += 1;
-                }
-                drop(stream);
-                writer.finish()?;
-                pending.commit()?;
-                return Ok(rows_count);
-            }};
-        }
-
-        match db_type {
-            "postgres" => {
-                let pool = manager
-                    .get_postgres_pools()
-                    .await
-                    .get(connection_id)
-                    .cloned()
-                    .ok_or_else(|| anyhow!("Connection not found"))?;
-                export_rows!(&pool, cell_values::postgres_row);
-            }
-            "mysql" => {
-                let pool = manager
-                    .get_mysql_pools()
-                    .await
-                    .get(connection_id)
-                    .cloned()
-                    .ok_or_else(|| anyhow!("Connection not found"))?;
-                export_rows!(&pool, cell_values::mysql_row);
-            }
-            "sqlite" => {
-                let pool = manager
-                    .get_sqlite_pools()
-                    .await
-                    .get(connection_id)
-                    .cloned()
-                    .ok_or_else(|| anyhow!("Connection not found"))?;
-                export_rows!(&pool, cell_values::sqlite_row);
-            }
-            _ => Err(anyhow!("Unknown database type")),
-        }
+        let format = Format::parse(format)?;
+        export_table(manager, connection_id, table_name, &selection, format, file_path, &|_| {})
+            .await
     }
 
     pub async fn get_sidebar_items(
