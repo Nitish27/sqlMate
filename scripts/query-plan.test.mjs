@@ -53,3 +53,21 @@ test('malformed plan is represented as unavailable instead of crashing', () => {
   assert.equal(nodes[0].title, 'Plan unavailable');
   assert.equal(getQueryPlanNodes({ databaseType: 'MySql', planningTimeMs: 0, plan: [] })[0].title, 'Plan unavailable');
 });
+
+test('DuckDB plan shows tables, conditions, and estimates without internal steps', () => {
+  const scan = { children: [], name: 'SEQ_SCAN', extra_info: {
+    'Estimated Cardinality': '1', Filters: '(id = 1)', Projections: ['id', 'name'], Table: 'shop.main.items', Type: 'Sequential Scan',
+  } };
+  const [node] = getQueryPlanNodes({
+    databaseType: 'DuckDb', planningTimeMs: 1,
+    plan: [{ name: 'PROJECTION', extra_info: { 'Estimated Cardinality': '0', Projections: ['__internal_decompress_string(#0)', '#1'] },
+      children: [{ name: 'HASH_JOIN', extra_info: { Conditions: 'id = id', 'Join Type': 'INNER' }, children: [scan] }] }],
+  });
+  assert.equal(node.title, 'Projection');
+  assert.deepEqual(node.meta, ['Est. rows: 0']);
+  assert.deepEqual(node.children[0].meta, ['Conditions: id = id', 'Join Type: INNER']);
+  const table = node.children[0].children[0];
+  assert.deepEqual([table.title, table.badge], ['Seq scan on shop.main.items', 'scan']);
+  assert.deepEqual(table.meta, ['Filters: (id = 1)', 'Projections: id, name', 'Est. rows: 1']);
+  assert.equal(getQueryPlanNodes({ databaseType: 'DuckDb', planningTimeMs: 1, plan: null })[0].title, 'Plan unavailable');
+});

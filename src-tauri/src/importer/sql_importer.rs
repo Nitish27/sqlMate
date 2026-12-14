@@ -1,11 +1,11 @@
 use crate::core::connection_manager::ConnectionManager;
 use crate::core::AppState;
-use crate::exporter::table_export::Dialect;
+use crate::core::dialect::Dialect;
 use crate::importer::sql_splitter::{SqlReader, Statement};
 use crate::importer::ImportProgress;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
-use sqlx::{Connection, Executor};
+use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::time::{Duration, Instant};
@@ -84,6 +84,7 @@ enum Session {
         connection: sqlx::pool::PoolConnection<sqlx::Sqlite>,
         foreign_keys: i64,
     },
+    DuckDb(std::sync::Arc<crate::core::duckdb_database::DuckDbSession>),
 }
 
 impl Session {
@@ -98,6 +99,7 @@ impl Session {
                 let pool = manager.get_mysql_pools().await.get(id).cloned();
                 Self::MySql(pool.ok_or_else(missing)?.acquire().await?.detach())
             }
+            Dialect::DuckDb => Self::DuckDb(manager.duckdb(id).await?.session()?),
             Dialect::Sqlite => {
                 // An in-memory database lives in its only connection, so it is borrowed.
                 let pool = manager.get_sqlite_pools().await.get(id).cloned();
@@ -116,16 +118,20 @@ impl Session {
     async fn execute(&mut self, sql: &str) -> Result<()> {
         match self {
             Self::Postgres(connection) => {
-                connection.execute(sqlx::raw_sql(sql)).await?;
+                connection.execute(sqlx::raw_sql(AssertSqlSafe(sql))).await?;
             }
-            Self::MySql(connection) => match connection.execute(sqlx::raw_sql(sql)).await {
+            Self::MySql(connection) => match connection.execute(sqlx::raw_sql(AssertSqlSafe(sql))).await {
                 Err(sqlx::Error::Database(error)) if is_empty_mysql_query(&*error) => {}
                 result => {
                     result?;
                 }
             },
             Self::Sqlite { connection, .. } => {
-                connection.execute(sqlx::raw_sql(sql)).await?;
+                connection.execute(sqlx::raw_sql(AssertSqlSafe(sql))).await?;
+            }
+            Self::DuckDb(session) => {
+                let sql = sql.to_string();
+                session.run(move |connection| Ok(connection.execute_batch(&sql)?)).await?;
             }
         }
         Ok(())
@@ -180,6 +186,7 @@ impl Session {
             Self::MySql(connection) => {
                 connection.close().await.ok();
             }
+            Self::DuckDb(session) => drop(session),
             Self::Sqlite {
                 mut connection,
                 foreign_keys,
@@ -188,7 +195,7 @@ impl Session {
                     "PRAGMA foreign_keys = {foreign_keys}; PRAGMA writable_schema = OFF;"
                 );
                 connection.execute(sqlx::raw_sql("ROLLBACK")).await.ok();
-                connection.execute(sqlx::raw_sql(&restore)).await.ok();
+                connection.execute(sqlx::raw_sql(AssertSqlSafe(restore.as_str()))).await.ok();
             }
         }
     }

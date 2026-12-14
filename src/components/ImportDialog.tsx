@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { X, Upload, FileText, Database, Check, AlertCircle, Loader2, ChevronRight } from 'lucide-react';
 import { useDatabaseStore, type TableStructure } from '../store/databaseStore';
 import { open } from '@tauri-apps/plugin-dialog';
+import { sidebarTableName } from '../utils/sqlIdentifiers';
 import { invoke } from '@tauri-apps/api/core';
 import { invokeWithExecutionPolicy } from '../utils/executionPolicy';
 import { isSensitiveColumn } from '../utils/sensitiveData';
@@ -27,7 +28,8 @@ export const ImportDialog = () => {
     savedConnections,
   } = useDatabaseStore();
   // MySQL commits schema changes immediately, so a file cannot be one transaction there.
-  const supportsTransaction = savedConnections.find(connection => connection.id === activeConnectionId)?.type !== 'MySql';
+  const databaseType = savedConnections.find(connection => connection.id === activeConnectionId)?.type;
+  const supportsTransaction = databaseType !== 'MySql';
 
   const [step, setStep] = useState<'selection' | 'config' | 'review' | 'progress'>('selection');
   const [filePath, setFilePath] = useState<string | null>(null);
@@ -217,7 +219,8 @@ export const ImportDialog = () => {
 
   const knownTables = (activeConnectionId ? sidebarItems[activeConnectionId] || [] : [])
     .filter(item => item.item_type === 'Table')
-    .map(item => item.name);
+    .map(item => databaseType && item.schema && !['public', 'main'].includes(item.schema)
+      ? sidebarTableName(item.name, item.schema, databaseType) : item.name);
   const mappedTargets = Object.values(columnMapping);
   const mappingValid = mappedTargets.length > 0
     && mappedTargets.every(value => value.trim().length > 0)

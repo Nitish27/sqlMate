@@ -1,7 +1,7 @@
 use crate::core::connection_manager::ConnectionManager;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -201,7 +201,7 @@ pub async fn get_schema_snapshot_with_options(
         for row in rows {
             let name: String = row.get("name");
             let sql = format!("PRAGMA table_xinfo(\"{}\")", name.replace('"', "\"\""));
-            let column_rows = sqlx::query(&sql).fetch_all(&pool).await?;
+            let column_rows = sqlx::query(AssertSqlSafe(sql.as_str())).fetch_all(&pool).await?;
             let columns = column_rows
                 .into_iter()
                 .map(|column| SchemaColumn {

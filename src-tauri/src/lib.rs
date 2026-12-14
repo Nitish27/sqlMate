@@ -16,8 +16,10 @@ use crate::core::data_compare::{
 };
 use crate::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
 use crate::core::query_engine::QueryEngine;
-use crate::core::query_parameters::{compile_query, DatabaseDialect, QueryParameter};
+use crate::core::dialect::Dialect;
+use crate::core::query_parameters::{compile_query, QueryParameter};
 use crate::core::relationships::{get_relationships as read_relationships, Relationship};
+use crate::core::tab_session::{self, Finished, QueryEvent, QueryRun};
 use crate::core::schema_snapshot::{get_schema_snapshot_with_options, SchemaSnapshot};
 use crate::core::{
     connection_manager::ConnectionManager, telemetry, AiSchemaCacheEntry, AiSchemaTable, AppState,
@@ -38,7 +40,6 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Window};
 use tokio::sync::Mutex;
 use tokio::sync::OwnedRwLockReadGuard;
-use tokio_util::sync::CancellationToken;
 
 const AI_SCHEMA_CACHE_TTL: Duration = Duration::from_secs(300);
 const MAX_AI_SCHEMA_TABLES: usize = 12;
@@ -284,7 +285,7 @@ async fn authorize_execution(
         .await
         .map_err(|e| e.to_string())?;
     let config = state.connection_manager.get_config(&connection_id).await.map_err(|error| error.to_string())?;
-    if matches!(config.db_type, DatabaseType::SqlServer | DatabaseType::ClickHouse) {
+    if config.db_type.is_read_only_preview() {
         if database != expected_database {
             return Err("The database changed. Review the target and try again.".into());
         }
@@ -390,11 +391,34 @@ async fn cancel_query(state: State<'_, AppState>, query_id: Uuid) -> Result<(), 
     Ok(())
 }
 
+/// Commits or rolls back the transaction that a query tab has open.
+#[tauri::command]
+async fn finish_transaction(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    session_id: Uuid,
+    commit: bool,
+) -> Result<Finished, String> {
+    let _guard = state.connection_manager.execution_guard(&connection_id).await;
+    Ok(tab_session::finish(&state.connection_manager, &connection_id, &session_id, commit).await)
+}
+
+#[tauri::command]
+async fn close_query_session(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    session_id: Uuid,
+) -> Result<(), String> {
+    state.connection_manager.close_tab_session(&connection_id, &session_id).await;
+    Ok(())
+}
+
 #[tauri::command]
 async fn execute_query_streaming(
     state: State<'_, AppState>,
     window: Window,
     connection_id: Uuid,
+    session_id: Uuid,
     query_id: Uuid,
     sql: String,
     expected_database: String,
@@ -407,16 +431,10 @@ async fn execute_query_streaming(
             .get_config(&connection_id)
             .await
             .map_err(|e| e.to_string())?;
-        let dialect = match config.db_type {
-            DatabaseType::Postgres => DatabaseDialect::Postgres,
-            DatabaseType::MySql => DatabaseDialect::MySql,
-            DatabaseType::Sqlite => DatabaseDialect::Sqlite,
-            DatabaseType::DuckDb => {
-                return Err("Query parameters are not yet supported for DuckDB".to_string())
-            }
-            DatabaseType::SqlServer => return Err("Query parameters are not supported in the SQL Server preview".into()),
-            DatabaseType::ClickHouse => return Err("Query parameters are not supported in the ClickHouse preview".into()),
-        };
+        if !config.db_type.capabilities().parameters {
+            return Err("Query parameters are not supported for this connection".to_string());
+        }
+        let dialect = Dialect::of_type(&config.db_type).map_err(|e| e.to_string())?;
         Some(compile_query(&sql, parameters, dialect)?)
     } else {
         None
@@ -429,7 +447,7 @@ async fn execute_query_streaming(
         approval_token,
     )
     .await?;
-    let token = CancellationToken::new();
+    let token = state.connection_manager.query_token(&connection_id).await;
 
     {
         let mut active = state.active_queries.lock().await;
@@ -447,21 +465,29 @@ async fn execute_query_streaming(
             .as_ref()
             .map_or(sql.as_str(), |query| query.sql.as_str());
         let parameter_values = compiled.as_ref().map(|query| query.values.as_slice());
-        let result = QueryEngine::execute_query_streaming(
-            &connection_manager,
-            &connection_id,
-            query_sql,
+        let run = QueryRun {
+            connection_id,
+            session_id,
             query_id,
-            &window,
-            token.clone(),
-            mode == SafetyMode::Safe || parameter_values.is_some(),
-            parameter_values,
-        )
+            sql: query_sql,
+            parameters: parameter_values,
+            read_only: mode == SafetyMode::Safe || parameter_values.is_some(),
+        };
+        let result = QueryEngine::execute_query_streaming(&connection_manager, &run, &token, &|event| {
+            Ok(match event {
+                QueryEvent::Metadata(metadata) => window.emit("query-metadata", metadata),
+                QueryEvent::Batch(batch) => window.emit("query-batch", batch),
+                QueryEvent::Complete(complete) => window.emit("query-complete", complete),
+                QueryEvent::Session(status) => window.emit("query-session", status),
+            }?)
+        })
         .await;
 
         if let Err(e) = result {
             let error = if parameter_values.is_some() {
-                if e.to_string().contains("in-memory SQLite databases") {
+                if e.to_string().contains("transaction") {
+                    e.to_string()
+                } else if e.to_string().contains("in-memory SQLite databases") {
                     "Parameterized SELECT is unavailable for in-memory SQLite databases. Use a file-backed database."
                         .to_string()
                 } else {
@@ -498,6 +524,16 @@ async fn execute_query_streaming(
     Ok(())
 }
 
+/// Fills in the saved SSH password or key passphrase, unless the user just typed one.
+fn load_saved_ssh_secret(config: &mut ConnectionConfig) -> Result<(), String> {
+    let uses_secret = matches!(config.ssh_auth_method.as_deref(), Some("password" | "key"));
+    if config.ssh_enabled && uses_secret && config.ssh_password.is_none() {
+        config.ssh_password =
+            SecureStore::get_optional_ssh_password(&config.id).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn connect(
     state: State<'_, AppState>,
@@ -513,13 +549,8 @@ async fn connect(
     } else {
         SecureStore::get_optional_password(&connection_id).map_err(|e| e.to_string())?
     };
-    if config.ssh_enabled
-        && config.ssh_auth_method.as_deref() == Some("password")
-        && config.ssh_password.is_none()
-        && remember
-    {
-        config.ssh_password =
-            SecureStore::get_optional_ssh_password(&connection_id).map_err(|e| e.to_string())?;
+    if remember {
+        load_saved_ssh_secret(&mut config)?;
     }
     let ssh_password = config.ssh_password.clone();
     invalidate_ai_schema_cache(&state, &connection_id).await;
@@ -600,9 +631,10 @@ async fn disconnect(state: State<'_, AppState>, connection_id: Uuid) -> Result<(
 
 #[tauri::command]
 async fn forget_connection(state: State<'_, AppState>, connection_id: Uuid) -> Result<(), String> {
+    // First, because it can be refused while a change is being saved.
+    disconnect(state.clone(), connection_id).await?;
     SecureStore::delete_password(&connection_id).map_err(|e| e.to_string())?;
     SecureStore::delete_ssh_password(&connection_id).map_err(|e| e.to_string())?;
-    disconnect(state.clone(), connection_id).await?;
     Ok(())
 }
 
@@ -626,13 +658,8 @@ async fn test_connection(
         password
     };
     let mut config = config;
-    if config.ssh_enabled
-        && config.ssh_auth_method.as_deref() == Some("password")
-        && config.ssh_password.is_none()
-        && remember_credentials.unwrap_or(false)
-    {
-        config.ssh_password =
-            SecureStore::get_optional_ssh_password(&config.id).map_err(|e| e.to_string())?;
+    if remember_credentials.unwrap_or(false) {
+        load_saved_ssh_secret(&mut config)?;
     }
     state
         .connection_manager
@@ -659,24 +686,12 @@ async fn execute_query(
         approval_token,
     )
     .await?;
+    let (manager, id) = (&state.connection_manager, &connection_id);
     let result = if mode == SafetyMode::Safe {
-        QueryEngine::execute_read_only_query(
-            &state.connection_manager,
-            &connection_id,
-            &sql,
-            page,
-            page_size,
-        )
-        .await
+        let read = QueryEngine::execute_read_only_query(manager, id, &sql, page, page_size);
+        manager.until_closed(id, read).await
     } else {
-        QueryEngine::execute_query(
-            &state.connection_manager,
-            &connection_id,
-            &sql,
-            page,
-            page_size,
-        )
-        .await
+        QueryEngine::execute_query(manager, id, &sql, page, page_size).await
     };
     result.map_err(|e| e.to_string())
 }
@@ -697,7 +712,9 @@ async fn explain_query(
         approval_token,
     )
     .await?;
-    QueryEngine::explain_query(&state.connection_manager, &connection_id, &sql)
+    let manager = &state.connection_manager;
+    manager
+        .until_closed(&connection_id, QueryEngine::explain_query(manager, &connection_id, &sql))
         .await
         .map_err(|error| error.to_string())
 }
@@ -923,13 +940,13 @@ async fn get_schema_snapshot(
     connection_id: Uuid,
     include_migration: Option<bool>,
 ) -> Result<SchemaSnapshot, String> {
-    let _guard = state.connection_manager.execution_guard(&connection_id).await;
-    get_schema_snapshot_with_options(
-        &state.connection_manager,
-        &connection_id,
-        include_migration.unwrap_or(false),
-    )
-    .await
+    let manager = &state.connection_manager;
+    let _guard = manager.execution_guard(&connection_id).await;
+    let include_migration = include_migration.unwrap_or(false);
+    let snapshot = get_schema_snapshot_with_options(manager, &connection_id, include_migration);
+    manager
+        .until_closed(&connection_id, snapshot)
+        .await
     .map_err(|error| error.to_string())
 }
 
@@ -942,15 +959,11 @@ async fn get_comparison_rows(
     limit: u32,
     range: Option<PrimaryKeyRange>,
 ) -> Result<ComparisonRows, String> {
-    read_comparison_rows(
-        &state.connection_manager,
-        &connection_id,
-        schema,
-        table,
-        limit,
-        range,
-    )
-    .await
+    let manager = &state.connection_manager;
+    let rows = read_comparison_rows(manager, &connection_id, schema, table, limit, range);
+    manager
+        .until_closed(&connection_id, rows)
+        .await
     .map_err(|error| error.to_string())
 }
 
@@ -1263,29 +1276,16 @@ async fn prepare_ai_request(
         .filter(|name| !name.trim().is_empty())
         .or_else(|| settings.models.get(&provider).cloned())
         .unwrap_or_else(|| ai_adapters::default_model(provider).to_string());
-    let db_type = if state
-        .connection_manager
-        .get_postgres_pools()
-        .await
-        .contains_key(&connection_id)
-    {
-        "PostgreSQL"
-    } else if state
-        .connection_manager
-        .get_mysql_pools()
-        .await
-        .contains_key(&connection_id)
-    {
-        "MySQL"
-    } else if state
-        .connection_manager
-        .get_sqlite_pools()
-        .await
-        .contains_key(&connection_id)
-    {
-        "SQLite"
-    } else {
-        return Err("Connection not found".to_string());
+    let config =
+        state.connection_manager.get_config(&connection_id).await.map_err(|error| error.to_string())?;
+    let db_type = match config.db_type {
+        DatabaseType::Postgres => "PostgreSQL",
+        DatabaseType::MySql => "MySQL",
+        DatabaseType::Sqlite => "SQLite",
+        DatabaseType::DuckDb => "DuckDB",
+        DatabaseType::SqlServer | DatabaseType::ClickHouse => {
+            return Err("AI assistance is not available for this connection".to_string())
+        }
     };
     let failed = if action == AiAction::Fix {
         state.ai_failed_queries.get(connection_id, &database)
@@ -1387,6 +1387,14 @@ fn workspace_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tau
                 submenu.append(&MenuItem::with_id(app, "workspace-close-tab", "Close Tab", true, Some("CmdOrCtrl+W"))?)?;
                 submenu.append(&MenuItem::with_id(app, "workspace-reopen-tab", "Reopen Closed Tab", true, Some("CmdOrCtrl+Shift+T"))?)?;
             }
+            // The default Quit item ends the app without asking the window, which could lose an
+            // open transaction.
+            name if name == app.package_info().name => {
+                if let Some(index) = submenu.items()?.len().checked_sub(1) {
+                    submenu.remove_at(index)?;
+                }
+                submenu.append(&MenuItem::with_id(app, "workspace-quit", format!("Quit {name}"), true, Some("CmdOrCtrl+Q"))?)?;
+            }
             "Window" => {
                 if let Some(index) = submenu.items()?.len().checked_sub(1) {
                     submenu.remove_at(index)?;
@@ -1420,7 +1428,7 @@ pub fn run() {
         match event.id().as_ref() {
             "workspace-close-tab" => { let _ = app.emit("workspace-tab-shortcut", "close"); }
             "workspace-reopen-tab" => { let _ = app.emit("workspace-tab-shortcut", "reopen"); }
-            "workspace-close-window" => {
+            "workspace-close-window" | "workspace-quit" => {
                 if let Some(window) = app.get_webview_window("main") { let _ = window.close(); }
             }
             _ => {}
@@ -1458,6 +1466,8 @@ pub fn run() {
             explain_query,
             execute_query_streaming,
             cancel_query,
+            finish_transaction,
+            close_query_session,
             create_database,
             switch_database,
             get_databases,
@@ -1482,6 +1492,9 @@ pub fn run() {
             row_drafts::save_workspace,
             row_drafts::load_saved_queries,
             row_drafts::save_saved_queries,
+            row_drafts::load_query_history,
+            row_drafts::save_query_history,
+            row_drafts::clear_query_history,
             export_table_data,
             exporter::query_results::export_query_results,
             exporter::query_results::export_migration_preview,

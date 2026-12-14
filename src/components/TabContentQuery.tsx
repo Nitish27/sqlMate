@@ -18,7 +18,9 @@ import { requestExecutionApproval } from '../utils/executionPolicy';
 import type { QueryPlanResult } from '../utils/queryPlan';
 import { findQueryParameters, type QueryParameter } from '../utils/queryParameters';
 import { connectionTargetFingerprint } from '../utils/connectionTarget';
-import { isReadOnlyPreview } from '../utils/connectionTypes';
+import { isReadOnlyPreview, engineCan } from '../utils/connectionTypes';
+import { useTransactionStore } from '../store/transactionStore';
+import { finishTransaction } from '../utils/openTransactions';
 import { captureQueryResultExport, type QueryResultExportSnapshot } from '../utils/queryResultExport';
 
 interface TabContentQueryProps {
@@ -35,7 +37,8 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
   const connection = savedConnections.find(saved => saved.id === connectionId);
   const databaseType = connection?.type;
   const readOnlyPreview = isReadOnlyPreview(databaseType);
-  const previewName = databaseType === 'ClickHouse' ? 'ClickHouse' : databaseType === 'SqlServer' ? 'SQL Server' : 'DuckDB';
+  const can = engineCan(databaseType);
+  const previewName = databaseType === 'ClickHouse' ? 'ClickHouse' : 'SQL Server';
   const editorRef = useRef<SQLEditorHandle | null>(null);
   const preparingRef = useRef(false);
   const planRequestRef = useRef(0);
@@ -88,11 +91,38 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
     stats: streamingStats,
     runQuery,
     cancelQuery
-  } = useStreamingQuery(connectionId, tab?.database || activeDatabase || '', {
+  } = useStreamingQuery(id, connectionId, tab?.database || activeDatabase || '', {
     rows: tab?.rows,
     columns: tab?.columns,
     stats: tab?.stats
   });
+  const transaction = useTransactionStore(state => state.sessions[id]);
+  const [finishing, setFinishing] = useState(false);
+  const endTransaction = async (commit: boolean) => {
+    setFinishing(true);
+    setExecutionNotice(null);
+    try {
+      await finishTransaction(connectionId, id, commit);
+      setMessages(prev => [...prev, `[${new Date().toLocaleTimeString()}] Transaction ${commit ? 'committed' : 'rolled back'}.`]);
+      triggerRefresh(true);
+    } catch (error) {
+      setExecutionNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setFinishing(false);
+    }
+  };
+  // A tab stays mounted while its query runs, even when another tab is shown.
+  useEffect(() => {
+    const { setRunning } = useTransactionStore.getState();
+    if (isLoading) {
+      setRunning(id, true);
+      return;
+    }
+    // Leaves time to store the last rows and messages before the tab is unmounted.
+    const timer = setTimeout(() => setRunning(id, false), 250);
+    return () => clearTimeout(timer);
+  }, [id, isLoading]);
+  useEffect(() => () => useTransactionStore.getState().setRunning(id, false), [id]);
   const handledStatsRef = useRef<typeof streamingStats>(null);
   const maskOverrides = useMemo(() => new Set(tab?.resultMaskOverrides), [tab?.resultMaskOverrides]);
   const toggleColumnMask = (name: string) => {
@@ -204,12 +234,12 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
       addToHistory({
         sql: queryForResult,
         connectionId,
-        database: activeDatabase || undefined,
+        database: queryDatabase || undefined,
         executionTimeMs: streamingStats.time,
         rowsAffected: streamingStats.affectedRows || streamingStats.rows
       });
     }
-  }, [error, streamingStats, isLoading, connectionId, activeDatabase, addToHistory, query, executedQuery, triggerRefresh]);
+  }, [error, streamingStats, isLoading, connectionId, queryDatabase, addToHistory, query, executedQuery, triggerRefresh]);
 
   const executeSql = async (sqlToRun: string, parameters?: QueryParameter[]) => {
     preparingRef.current = true;
@@ -254,7 +284,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
     }
     const sqlToRun = resolution.target.sql;
     const names = findQueryParameters(sqlToRun);
-    if (readOnlyPreview && names.length > 0) {
+    if (!can.parameters && names.length > 0) {
       setExecutionNotice(`Named query parameters are not yet supported for ${previewName}.`);
       return;
     }
@@ -275,7 +305,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
   };
 
   const explainEditorQuery = async () => {
-    if (readOnlyPreview) {
+    if (!can.explain) {
       setExecutionNotice(`Query plans are not yet supported for ${previewName}.`);
       return;
     }
@@ -418,7 +448,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
         <button
           onMouseDown={(event) => event.preventDefault()}
           onClick={explainEditorQuery}
-          disabled={isLoading || planLoading || readOnlyPreview}
+          disabled={isLoading || planLoading || !can.explain}
           title={`Explain current SELECT (${shortcutModifier}+Alt+E)`}
           className="flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-bold text-text-secondary hover:bg-hover hover:text-text-primary disabled:opacity-50 disabled:cursor-not-allowed"
         >
@@ -447,7 +477,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
 
         <div className="w-[1px] h-4 bg-border-strong mx-1" />
 
-        {!readOnlyPreview && <button ref={assistantButtonRef} onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen} aria-controls="query-ai-assistant" className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] transition-colors ${assistantOpen ? 'bg-accent/15 text-accent' : 'text-text-muted hover:text-accent hover:bg-hover'}`}>
+        {can.ai && <button ref={assistantButtonRef} onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen} aria-controls="query-ai-assistant" className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] transition-colors ${assistantOpen ? 'bg-accent/15 text-accent' : 'text-text-muted hover:text-accent hover:bg-hover'}`}>
           <Sparkles size={14} /> AI Assistant
         </button>}
 
@@ -461,6 +491,26 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
         ><Save size={14} /> Save query</button>
       </div>
 
+      {transaction && transaction.state !== 'idle' && (
+        <div role="status" className={`flex items-center gap-3 border-b px-4 py-1.5 text-xs ${transaction.state === 'failed'
+          ? 'border-red-600/40 bg-red-500/10 text-red-400' : 'border-amber-600/40 bg-amber-500/10 text-amber-500'}`}>
+          <span className="font-semibold">{transaction.state === 'failed' ? 'Transaction failed' : 'Transaction open'}</span>
+          <span className="min-w-0 flex-1 truncate text-text-secondary">
+            {transaction.state === 'failed'
+              ? 'A statement failed, so this transaction can only be rolled back.'
+              : 'Changes made in this tab are not saved until you commit.'}
+          </span>
+          {transaction.state === 'open' && <button type="button" disabled={finishing || isLoading} onClick={() => void endTransaction(true)}
+            className="rounded bg-accent px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-accent-hover disabled:opacity-40">Commit</button>}
+          <button type="button" disabled={finishing || isLoading} onClick={() => void endTransaction(false)}
+            className="rounded border border-border-strong px-2.5 py-1 text-[11px] font-semibold text-text-primary hover:bg-hover disabled:opacity-40">Roll back</button>
+        </div>
+      )}
+
+      {transaction?.notice && !executionNotice && (
+        <div role="alert" className="border-b border-border bg-surface px-4 py-2 text-xs text-text-secondary">{transaction.notice}</div>
+      )}
+
       {executionNotice && (
         <div role="status" className="px-4 py-2 text-xs text-text-secondary bg-surface border-b border-border">
           {executionNotice}
@@ -469,7 +519,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
 
       {(connection?.safetyMode === 'Safe' || readOnlyPreview) && !executionNotice && (
         <div role="status" className="px-4 py-2 text-xs text-text-secondary bg-surface border-b border-border">
-          {databaseType === 'ClickHouse' ? 'ClickHouse preview runs one bounded SELECT at a time over HTTPS.' : databaseType === 'SqlServer' ? 'SQL Server preview runs one SELECT at a time. Use a SQL login with read-only permissions.' : databaseType === 'DuckDb' ? 'DuckDB file is open read-only. Run one SELECT at a time; writes and external file access are blocked.' : 'Safe mode runs one SELECT at a time in a read-only database context. Writes remain blocked; use a read-only database account for stronger protection.'}
+          {databaseType === 'ClickHouse' ? 'ClickHouse preview runs one bounded SELECT at a time over HTTPS.' : databaseType === 'SqlServer' ? 'SQL Server preview runs one SELECT at a time. Use a SQL login with read-only permissions.' : databaseType === 'DuckDb' ? 'The DuckDB file is open read-only. Run one SELECT at a time; writes and access to other files are blocked.' : 'Read-only mode runs one SELECT at a time in a read-only database context. Writes remain blocked; use a read-only database account for stronger protection.'}
         </div>
       )}
 

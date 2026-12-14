@@ -15,6 +15,9 @@ static DRAFT_KEY: Mutex<Option<[u8; 32]>> = Mutex::new(None);
 const KEY_SERVICE: &str = "com.sqlmate.row-drafts";
 const KEY_ACCOUNT: &str = "master-key-v1";
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// Every file encrypted with the same key.
+const STORES: [&str; 3] = ["row-drafts.enc", "workspace.enc", HISTORY_STORE];
+const HISTORY_STORE: &str = "query-history.enc";
 
 #[derive(Serialize, Deserialize)]
 struct EncryptedDrafts {
@@ -90,6 +93,21 @@ fn workspace_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         .join("workspace.enc"))
 }
 
+fn history_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join(HISTORY_STORE))
+}
+
+/// A new key must never replace a lost one while files still need the old one.
+fn any_store_exists(path: &Path) -> bool {
+    STORES.iter().map(|name| path.with_file_name(name)).any(|store| {
+        store.exists() || (cfg!(windows) && store.with_extension("bak").exists())
+    })
+}
+
 fn key(existing_file: bool) -> Result<[u8; 32], String> {
     let mut cached = DRAFT_KEY.lock().map_err(|_| "Draft key unavailable")?;
     if let Some(key) = *cached {
@@ -139,17 +157,7 @@ fn read(path: &Path) -> Result<HashMap<String, Value>, String> {
 }
 
 fn write(path: &Path, drafts: &HashMap<String, Value>) -> Result<(), String> {
-    #[cfg(windows)]
-    let existing_file = path.exists() || path.with_extension("bak").exists();
-    #[cfg(not(windows))]
-    let existing_file = path.exists();
-    let other_file = if path.file_name().and_then(|name| name.to_str()) == Some("workspace.enc") {
-        path.with_file_name("row-drafts.enc")
-    } else {
-        path.with_file_name("workspace.enc")
-    };
-    let secret =
-        key(existing_file || other_file.exists() || other_file.with_extension("bak").exists())?;
+    let secret = key(any_store_exists(path))?;
     let encrypted = encrypt(&secret, drafts)?;
     if encrypted.len() as u64 > MAX_FILE_BYTES {
         return Err("Draft file is too large".into());
@@ -306,9 +314,57 @@ pub fn save_saved_queries(app: AppHandle, queries: Value) -> Result<(), String> 
     write(&path, &entries)
 }
 
+#[tauri::command]
+pub fn load_query_history(app: AppHandle) -> Result<Option<Value>, String> {
+    let _guard = DRAFT_LOCK
+        .lock()
+        .map_err(|_| "Query history unavailable")?;
+    Ok(read(&history_path(&app)?)?.remove("history"))
+}
+
+#[tauri::command]
+pub fn save_query_history(app: AppHandle, history: Vec<Value>) -> Result<(), String> {
+    let _guard = DRAFT_LOCK
+        .lock()
+        .map_err(|_| "Query history unavailable")?;
+    let entries = HashMap::from([("history".to_string(), Value::Array(history))]);
+    write(&history_path(&app)?, &entries)
+}
+
+/// Deletes the file instead of saving an empty list, so it also works when the key is lost.
+#[tauri::command]
+pub fn clear_query_history(app: AppHandle) -> Result<(), String> {
+    let _guard = DRAFT_LOCK
+        .lock()
+        .map_err(|_| "Query history unavailable")?;
+    let path = history_path(&app)?;
+    for file in [path.with_extension("bak"), path] {
+        match fs::remove_file(file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.to_string())
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_key_is_never_replaced_while_any_store_needs_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.enc");
+        assert!(!any_store_exists(&path));
+        for store in STORES {
+            let file = dir.path().join(store);
+            fs::write(&file, "encrypted").unwrap();
+            assert!(any_store_exists(&path), "{store}");
+            fs::remove_file(file).unwrap();
+        }
+    }
 
     #[test]
     fn saved_query_store_rejects_unknown_formats() {

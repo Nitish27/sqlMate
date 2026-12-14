@@ -43,7 +43,7 @@ const tokenize = (sql: string, databaseType: DatabaseType) => {
       index += 2;
       let depth = 1;
       while (index < sql.length && depth > 0) {
-        if ((databaseType === 'Postgres' || databaseType === 'SqlServer') && sql[index] === '/' && sql[index + 1] === '*') {
+        if ((databaseType === 'Postgres' || databaseType === 'SqlServer' || databaseType === 'DuckDb') && sql[index] === '/' && sql[index + 1] === '*') {
           depth += 1;
           index += 2;
         } else if (sql[index] === '*' && sql[index + 1] === '/') {
@@ -56,7 +56,7 @@ const tokenize = (sql: string, databaseType: DatabaseType) => {
       suppressed.push({ start, end: index });
       continue;
     }
-    if (char === '$' && databaseType === 'Postgres') {
+    if (char === '$' && (databaseType === 'Postgres' || databaseType === 'DuckDb')) {
       const delimiter = sql.slice(index).match(/^\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$/)?.[0];
       if (delimiter) {
         const close = sql.indexOf(delimiter, index + delimiter.length);

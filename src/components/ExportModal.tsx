@@ -1,8 +1,18 @@
 import { useState } from 'react';
-import { X, Download, FileJson, FileText, Database } from 'lucide-react';
+import { X, Columns3, Download, FileJson, FileText, Database } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
+import { useDatabaseStore } from '../store/databaseStore';
+import { engineCan } from '../utils/connectionTypes';
 import { hasSensitiveColumns } from '../utils/sensitiveData';
+import { tableDisplayName } from '../utils/sqlIdentifiers';
+
+const FORMATS = [
+  { id: 'csv', label: 'CSV', Icon: FileText },
+  { id: 'json', label: 'JSON', Icon: FileJson },
+  { id: 'sql', label: 'SQL', Icon: Database },
+  { id: 'parquet', label: 'Parquet', Icon: Columns3 },
+] as const;
 
 interface ExportModalProps {
   tableName: string;
@@ -14,7 +24,9 @@ interface ExportModalProps {
 }
 
 export const ExportModal = ({ tableName, columns, connectionId, filters, sortConfig, onClose }: ExportModalProps) => {
-  const [format, setFormat] = useState<'csv' | 'json' | 'sql'>('csv');
+  const databaseType = useDatabaseStore(state => state.savedConnections.find(connection => connection.id === connectionId)?.type);
+  const formats = FORMATS.filter(({ id }) => id !== 'parquet' || engineCan(databaseType).parquet);
+  const [format, setFormat] = useState<typeof FORMATS[number]['id']>('csv');
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,7 +38,7 @@ export const ExportModal = ({ tableName, columns, connectionId, filters, sortCon
       setError(null);
 
       // 1. Get save path from user
-      const defaultPath = `${tableName.replace(/[^a-zA-Z0-9._-]/g, '_')}.${format}`;
+      const defaultPath = `${tableDisplayName(tableName, databaseType).replace(/[^a-zA-Z0-9._-]/g, '_')}.${format}`;
       const filePath = await save({
         defaultPath,
         filters: [
@@ -69,7 +81,7 @@ export const ExportModal = ({ tableName, columns, connectionId, filters, sortCon
         <div className="px-4 py-3 border-b border-[#3C3C3C] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Download size={16} className="text-accent" />
-            <span className="text-[13px] font-bold text-white">Export Table: {tableName}</span>
+            <span className="text-[13px] font-bold text-white">Export Table: {tableDisplayName(tableName, databaseType)}</span>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-white transition-colors">
             <X size={16} />
@@ -84,40 +96,22 @@ export const ExportModal = ({ tableName, columns, connectionId, filters, sortCon
           )}
           <div className="flex flex-col gap-2">
             <label className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Format</label>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                onClick={() => setFormat('csv')}
-                className={`flex flex-col items-center justify-center gap-2 p-4 rounded-md border transition-all ${
-                  format === 'csv' 
-                    ? 'bg-accent/10 border-accent text-white' 
-                    : 'bg-[#333333] border-transparent text-gray-400 hover:border-[#444444]'
-                }`}
-              >
-                <FileText size={20} />
-                <span className="text-[11px] font-medium">CSV</span>
-              </button>
-              <button
-                onClick={() => setFormat('json')}
-                className={`flex flex-col items-center justify-center gap-2 p-4 rounded-md border transition-all ${
-                  format === 'json' 
-                    ? 'bg-accent/10 border-accent text-white' 
-                    : 'bg-[#333333] border-transparent text-gray-400 hover:border-[#444444]'
-                }`}
-              >
-                <FileJson size={20} />
-                <span className="text-[11px] font-medium">JSON</span>
-              </button>
-              <button
-                onClick={() => setFormat('sql')}
-                className={`flex flex-col items-center justify-center gap-2 p-4 rounded-md border transition-all ${
-                  format === 'sql' 
-                    ? 'bg-accent/10 border-accent text-white' 
-                    : 'bg-[#333333] border-transparent text-gray-400 hover:border-[#444444]'
-                }`}
-              >
-                <Database size={20} />
-                <span className="text-[11px] font-medium">SQL</span>
-              </button>
+            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${formats.length}, minmax(0, 1fr))` }}>
+              {formats.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => setFormat(id)}
+                  aria-pressed={format === id}
+                  className={`flex flex-col items-center justify-center gap-2 p-4 rounded-md border transition-all ${
+                    format === id
+                      ? 'bg-accent/10 border-accent text-white'
+                      : 'bg-[#333333] border-transparent text-gray-400 hover:border-[#444444]'
+                  }`}
+                >
+                  <Icon size={20} />
+                  <span className="text-[11px] font-medium">{label}</span>
+                </button>
+              ))}
             </div>
           </div>
 

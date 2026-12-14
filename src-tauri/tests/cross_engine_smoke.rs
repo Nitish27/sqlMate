@@ -1,11 +1,12 @@
 use serde_json::{json, Map, Value};
 use sqlmate_db_lib::core::connection_manager::ConnectionManager;
 use sqlmate_db_lib::core::data_compare::{get_comparison_rows, PrimaryKeyRange};
+use sqlmate_db_lib::core::dialect::Dialect;
 use sqlmate_db_lib::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
 use sqlmate_db_lib::core::postgres_table;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
 use sqlmate_db_lib::core::query_parameters::{
-    compile_query, DatabaseDialect, ParameterValue, QueryParameter,
+    compile_query, ParameterValue, QueryParameter,
 };
 use sqlmate_db_lib::core::relationships::get_relationships;
 use sqlmate_db_lib::core::row_commit::{
@@ -327,10 +328,10 @@ async fn run_smoke(database_type: DatabaseType, port: u16) {
     match database_type {
         DatabaseType::Postgres => {
             let compiled =
-                compile_query(&template, &[parameter], DatabaseDialect::Postgres).unwrap();
+                compile_query(&template, &[parameter], Dialect::Postgres).unwrap();
             assert_eq!(compiled.values.len(), 1);
             let pools = manager.get_postgres_pools().await;
-            let row: (String,) = sqlx::query_as(&compiled.sql)
+            let row: (String,) = sqlx::query_as(sqlx::AssertSqlSafe(compiled.sql.as_str()))
                 .bind(1_i64)
                 .fetch_one(pools.get(&id).unwrap())
                 .await
@@ -338,10 +339,10 @@ async fn run_smoke(database_type: DatabaseType, port: u16) {
             assert_eq!(row.0, "original");
         }
         DatabaseType::MySql => {
-            let compiled = compile_query(&template, &[parameter], DatabaseDialect::MySql).unwrap();
+            let compiled = compile_query(&template, &[parameter], Dialect::MySql).unwrap();
             assert_eq!(compiled.values.len(), 2);
             let pools = manager.get_mysql_pools().await;
-            let row: (String,) = sqlx::query_as(&compiled.sql)
+            let row: (String,) = sqlx::query_as(sqlx::AssertSqlSafe(compiled.sql.as_str()))
                 .bind(1_i64)
                 .bind(1_i64)
                 .fetch_one(pools.get(&id).unwrap())
@@ -482,7 +483,7 @@ async fn postgres_snapshot_marks_only_plain_migration_candidates() {
         .unwrap();
     let pool = manager.get_postgres_pools().await.get(&id).unwrap().clone();
     let schema = format!("smoke_migration_{}", Uuid::new_v4().simple());
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         r#"CREATE SCHEMA {schema};
         CREATE DOMAIN {schema}."text" AS text;
         CREATE TABLE {schema}.plain (
@@ -503,7 +504,7 @@ async fn postgres_snapshot_marks_only_plain_migration_candidates() {
         CREATE TABLE {schema}.child PARTITION OF {schema}.family FOR VALUES FROM (1) TO (100);
         CREATE TABLE {schema}.ancestor (id integer);
         CREATE TABLE {schema}.descendant () INHERITS ({schema}.ancestor);"#
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();
@@ -534,7 +535,7 @@ async fn postgres_snapshot_marks_only_plain_migration_candidates() {
         .collect();
     assert_eq!(candidates, vec![("note", "text")]);
 
-    sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&pool)
         .await
         .unwrap();
@@ -557,7 +558,7 @@ async fn postgres_sidebar_lists_relations_and_routines() {
     let private_schema = format!("{schema}_private");
     let role = format!("{schema}_reader");
     let pool = manager.get_postgres_pools().await.get(&id).unwrap().clone();
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SCHEMA {schema};
          CREATE SCHEMA {private_schema};
          CREATE ROLE {role} LOGIN PASSWORD 'sidebar-smoke-only';
@@ -572,7 +573,7 @@ async fn postgres_sidebar_lists_relations_and_routines() {
          CREATE PROCEDURE {schema}.sample_proc() LANGUAGE sql AS 'SELECT 1';
          CREATE AGGREGATE {schema}.sample_count(bigint) (SFUNC = int8pl, STYPE = bigint, INITCOND = '0');
          REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA {schema} FROM PUBLIC;"
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();
@@ -616,7 +617,7 @@ async fn postgres_sidebar_lists_relations_and_routines() {
         .get(&reader_id)
         .unwrap()
         .clone();
-    let error = sqlx::query_scalar::<_, i32>(&format!("SELECT id FROM {schema}.products"))
+    let error = sqlx::query_scalar::<_, i32>(sqlx::AssertSqlSafe(format!("SELECT id FROM {schema}.products")))
         .fetch_all(&reader_pool)
         .await
         .unwrap_err();
@@ -682,9 +683,9 @@ async fn postgres_sidebar_lists_relations_and_routines() {
     .is_err());
 
     manager.disconnect(&reader_id).await.unwrap();
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "DROP SCHEMA {schema}, {private_schema} CASCADE; DROP ROLE {role};"
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();

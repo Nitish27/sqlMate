@@ -39,8 +39,8 @@ jobs:
           cache: npm
 
       # Keep the compiler aligned with smoke-gate.
-      - name: Install Rust 1.93.1
-        uses: dtolnay/rust-toolchain@1.93.1
+      - name: Install Rust 1.100.1
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: x86_64-pc-windows-msvc
 
@@ -49,19 +49,26 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      # `ssh2` is built with the `vendored-openssl` feature, which compiles OpenSSL from
-      # source on the MSVC target. OpenSSL's Configure needs Perl — Strawberry Perl is
-      # ALREADY preinstalled on the runner, so we deliberately do NOT install another Perl
-      # (a second Perl shadowing Strawberry on PATH is the documented cause of the
-      # `Can't locate Locale/Maketext/Simple.pm` build failure).
-      # NASM is optional (OpenSSL silently falls back to a slower C build without it); we
-      # add it for faster, asm-optimized builds and as insurance if a pinned openssl-src
-      # ever lacks the no-asm fallback. setup-nasm does not touch Perl.
+      # `aws-lc-sys` (TLS for SQL Server) assembles its code with NASM on this target.
       - name: Install NASM
         uses: ilammy/setup-nasm@v1
 
       - name: Install frontend dependencies
         run: npm ci
+
+      # Skipped until the Azure account exists: see "Code signing" in docs/windows-distribution.md.
+      - name: Set up Authenticode signing
+        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        shell: pwsh
+        env:
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE_NAME: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          cargo install artifact-signing-cli --locked --version 0.12.0
+          $sign = "artifact-signing-cli -e $env:ENDPOINT -a $env:ACCOUNT -c $env:PROFILE_NAME -d SqlMate %1"
+          @{ bundle = @{ windows = @{ signCommand = $sign } } } | ConvertTo-Json -Depth 5 | Set-Content signing.json
+          "SIGNING_ARGS=--config $((Resolve-Path signing.json).Path -replace '\\', '/')" >> $env:GITHUB_ENV
 
       # Builds the NSIS (.exe) and MSI installers, updater signatures, and latest.json,
       # then uploads them into the SAME draft
@@ -73,6 +80,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         with:
           tagName: v__VERSION__
           releaseName: SqlMate v__VERSION__
@@ -81,4 +91,4 @@ jobs:
           prerelease: false
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
-          args: --bundles nsis,msi
+          args: --bundles nsis,msi ${{ env.SIGNING_ARGS }}

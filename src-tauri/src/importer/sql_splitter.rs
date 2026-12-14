@@ -5,7 +5,7 @@
 use anyhow::{anyhow, bail, Result};
 use std::io::BufRead;
 
-use crate::exporter::table_export::Dialect;
+use crate::core::dialect::Dialect;
 
 #[derive(Debug, PartialEq)]
 pub struct Statement {
@@ -98,7 +98,7 @@ impl Builder {
                     ["create", "trigger", ..] | ["create", "temp" | "temporary", "trigger", ..]
                 );
             }
-            Dialect::MySql => {}
+            Dialect::MySql | Dialect::DuckDb => {}
         }
         self.last_word = word;
         self.last_word_end = self.sql.len();
@@ -108,7 +108,7 @@ impl Builder {
         match dialect {
             Dialect::Postgres => self.parens == 0 && self.blocks == 0,
             Dialect::Sqlite => !self.trigger || self.trigger_tail == 2,
-            Dialect::MySql => true,
+            Dialect::MySql | Dialect::DuckDb => true,
         }
     }
 
@@ -247,14 +247,14 @@ impl<R: BufRead> SqlReader<R> {
                     match dialect {
                         Dialect::MySql => hex_encode_binary(&mut builder.sql, start),
                         Dialect::Sqlite => decode_unistr(&mut builder.sql, start),
-                        Dialect::Postgres => {}
+                        Dialect::Postgres | Dialect::DuckDb => {}
                     }
                 }
                 index
             }
             Mode::Comment { depth, .. } => {
                 let close = find(rest, b"*/");
-                let open = find(rest, b"/*").filter(|_| dialect == Dialect::Postgres);
+                let open = find(rest, b"/*").filter(|_| matches!(dialect, Dialect::Postgres | Dialect::DuckDb));
                 let end = match (open, close) {
                     (Some(open), close) if close.is_none_or(|close| open < close) => {
                         *depth += 1;
@@ -373,14 +373,15 @@ impl<R: BufRead> SqlReader<R> {
             return Ok(length);
         }
 
+        let duckdb = self.dialect == Dialect::DuckDb;
         let quote = match first {
             b'\'' | b'"' => Some(first),
-            b'`' if !postgres => Some(b'`'),
+            b'`' if !postgres && !duckdb => Some(b'`'),
             b'[' if self.dialect == Dialect::Sqlite => Some(b']'),
             _ => None,
         };
         if let Some(close) = quote {
-            let escape_string = postgres
+            let escape_string = (postgres || duckdb)
                 && first == b'\''
                 && builder.last_word == "e"
                 && builder.last_word_end == builder.sql.len();
@@ -393,7 +394,7 @@ impl<R: BufRead> SqlReader<R> {
             builder.sql.push(first);
             return Ok(1);
         }
-        if postgres && first == b'$' {
+        if (postgres || duckdb) && first == b'$' {
             if let Some(tag) = dollar_tag(rest) {
                 builder.mode = Mode::Dollar { tag: tag.to_vec(), line: number };
                 builder.sql.extend_from_slice(tag);
@@ -555,6 +556,7 @@ mod tests {
     fn semicolons_and_quotes_in_comments_are_ignored() {
         assert_eq!(split(Postgres, "SELECT 1 -- it's; here\n; SELECT 2").len(), 2);
         assert_eq!(split(Postgres, "/* a /* nested; */ still; ' */ SELECT 1; SELECT 2").len(), 2);
+        assert_eq!(split(Dialect::DuckDb, "/* a /* nested; */ still; ' */ SELECT 1; SELECT 2").len(), 2);
         assert_eq!(split(MySql, "# it's; \nSELECT 1; SELECT 5--1; SELECT 2").len(), 3);
         assert!(split(Postgres, "-- only a comment;\n/* ; */ ;;\n").is_empty());
         assert_eq!(split(MySql, "/*!40101 SET x=1 */;\n-- done"), ["/*!40101 SET x=1 */"]);

@@ -6,6 +6,7 @@ import { useDatabaseStore } from '../store/databaseStore';
 import { comparableTargets, type SchemaSnapshot } from '../utils/schemaCompare';
 import { comparableTables, compareRows, comparisonCoverage, parsePrimaryKeyRange, type ComparableTable, type ComparedRow, type ComparisonRows, type PrimaryKeyRange } from '../utils/dataCompare';
 import { isSensitiveColumn } from '../utils/sensitiveData';
+import { engineCan } from '../utils/connectionTypes';
 
 interface Result {
   source: SchemaSnapshot;
@@ -62,7 +63,7 @@ export function DataCompareDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
 
-  const openConnections = savedConnections.filter(connection => connection.type !== 'SqlServer' && connection.type !== 'ClickHouse' && openConnectionIds.includes(connection.id));
+  const openConnections = savedConnections.filter(connection => engineCan(connection.type).compare && openConnectionIds.includes(connection.id));
   const sourceConnection = openConnections.find(connection => connection.id === sourceId);
   const targets = comparableTargets(sourceConnection, savedConnections, openConnectionIds);
   const targetConnection = targets.find(connection => connection.id === targetId);

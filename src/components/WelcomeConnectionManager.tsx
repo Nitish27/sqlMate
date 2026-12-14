@@ -4,9 +4,9 @@ import { useDatabaseStore, SavedConnection } from '../store/databaseStore';
 import { useRecoveryStore } from '../store/recoveryStore';
 import { parseRowDraftContext } from '../utils/rowDrafts';
 import { invoke } from '@tauri-apps/api/core';
-import { needsCredentialPrompt, type CredentialStatus } from '../utils/connectionCredentials';
+import { connectionErrorText, needsCredentialPrompt, needsKeyPassphrase, sshSecretLabel, type CredentialStatus } from '../utils/connectionCredentials';
 import { BulkConnectionImportDialog } from './BulkConnectionImportDialog';
-import { defaultConnectionPort } from '../utils/connectionTypes';
+import { defaultConnectionPort, isFileConnection } from '../utils/connectionTypes';
 
 export const WelcomeConnectionManager = () => {
   const { 
@@ -71,7 +71,7 @@ export const WelcomeConnectionManager = () => {
     if (recoveryStatus === 'loading') return;
     setError(null);
     try {
-      const status = conn.rememberCredentials && conn.type !== 'Sqlite' && conn.type !== 'DuckDb'
+      const status = conn.rememberCredentials && !isFileConnection(conn.type)
         ? await invoke<CredentialStatus>('credential_status', { connectionId: conn.id }) : null;
       if (!needsCredentialPrompt(conn, status)) {
         await performConnect(conn);
@@ -94,7 +94,11 @@ export const WelcomeConnectionManager = () => {
       setPasswordPrompt({ visible: false, connection: null, password: '', sshPassword: '', remember: false });
     } catch (err: any) {
       console.error('Connection failed:', err);
-      setError(`Failed to connect: ${err.toString()}`);
+      setError(`Failed to connect: ${connectionErrorText(err)}`);
+      if (needsKeyPassphrase(err)) {
+        setPasswordPrompt(prev => prev.visible ? prev
+          : { visible: true, connection: conn, password: '', sshPassword: '', remember: Boolean(conn.rememberCredentials) });
+      }
     } finally {
       setConnectingId(null);
     }
@@ -154,7 +158,7 @@ export const WelcomeConnectionManager = () => {
   };
 
   const getConnectionInfo = (conn: SavedConnection) => {
-    if (conn.type === 'Sqlite' || conn.type === 'DuckDb') {
+    if (isFileConnection(conn.type)) {
       return conn.database || 'No file selected';
     }
     const host = conn.host || 'localhost';
@@ -228,7 +232,7 @@ export const WelcomeConnectionManager = () => {
                 </div>
                 <div className="text-[11px] text-text-muted flex items-center gap-2 mt-0.5">
                   <span className="truncate">{getConnectionInfo(conn)}</span>
-                  {conn.database && conn.type !== 'Sqlite' && conn.type !== 'DuckDb' && (
+                  {conn.database && !isFileConnection(conn.type) && (
                     <span className="text-text-muted/50">• {conn.database}</span>
                   )}
                 </div>
@@ -311,6 +315,9 @@ export const WelcomeConnectionManager = () => {
               <p className="text-[12px] text-text-muted">
                 Enter password for <span className="text-text-primary font-medium">{passwordPrompt.connection.name}</span>
               </p>
+              {error && (
+                <div role="alert" className="p-2 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-[11px]">{error}</div>
+              )}
               <input 
                 type="password"
                 autoFocus
@@ -324,8 +331,8 @@ export const WelcomeConnectionManager = () => {
                 }}
                 className="w-full bg-surface border border-border rounded px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
               />
-              {passwordPrompt.connection.ssh_enabled && passwordPrompt.connection.ssh_auth_method !== 'key' && (
-                <input type="password" aria-label="SSH password" placeholder="SSH password" value={passwordPrompt.sshPassword} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, sshPassword: e.target.value }))} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none" />
+              {sshSecretLabel(passwordPrompt.connection) && (
+                <input type="password" aria-label={sshSecretLabel(passwordPrompt.connection)!} placeholder={sshSecretLabel(passwordPrompt.connection)!} value={passwordPrompt.sshPassword} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, sshPassword: e.target.value }))} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none" />
               )}
               <label className="flex items-center gap-2 text-xs text-text-secondary"><input type="checkbox" checked={passwordPrompt.remember} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, remember: e.target.checked }))} /> Remember passwords in OS keychain</label>
             </div>

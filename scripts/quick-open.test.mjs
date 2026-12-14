@@ -87,9 +87,9 @@ test('quick open keeps DuckDB tables with the same name in different schemas dis
     queryHistory: [],
   };
   const tables = buildQuickOpenItems(duckdbState).filter(item => item.kind === 'table');
-  assert.deepEqual(tables.map(item => item.targetId), ['main.orders', 'archive.orders']);
+  assert.deepEqual(tables.map(item => item.targetId), ['"main"."orders"', '"archive"."orders"']);
   assert.equal(new Set(tables.map(item => item.id)).size, 2);
-  assert.equal(resolveQuickOpenTarget(tables[1], duckdbState)?.targetId, 'archive.orders');
+  assert.equal(resolveQuickOpenTarget(tables[1], duckdbState)?.targetId, '"archive"."orders"');
 });
 
 test('quick open rejects stale targets rather than using an old connection or database', () => {

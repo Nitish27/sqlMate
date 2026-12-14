@@ -1,12 +1,12 @@
 {
   "name": "sqlmate-db",
   "private": true,
-  "version": "0.19.1",
+  "version": "0.21.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "node --test scripts/*.test.mjs",
+    "test": "node --test scripts/*.test.mjs tests/*.test.ts",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",

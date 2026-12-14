@@ -1,5 +1,5 @@
 export interface QueryPlanResult {
-  databaseType: 'Postgres' | 'MySql' | 'Sqlite';
+  databaseType: 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb';
   plan: unknown;
   planningTimeMs: number;
 }
@@ -83,6 +83,28 @@ function sqliteNodes(value: unknown): QueryPlanNode[] {
   return roots.length ? roots : unavailable();
 }
 
+function duckdbNode(value: unknown, id: string): QueryPlanNode | null {
+  const item = record(value);
+  if (!item) return null;
+  const info = record(item.extra_info) || {};
+  const name = (text(item.name) || 'Plan step').trim();
+  const operation = name.replace(/_/g, ' ').toLowerCase().replace(/^./, first => first.toUpperCase());
+  const table = text(info.Table);
+  const details = Object.entries(info)
+    .filter(([key]) => !['Table', 'Type', 'Estimated Cardinality'].includes(key))
+    .map(([key, detail]) => `${key}: ${Array.isArray(detail) ? detail.join(', ') : typeof detail === 'object' ? JSON.stringify(detail) : detail}`)
+    .filter(detail => !detail.includes('__internal_'));
+  const rows = text(info['Estimated Cardinality']);
+  const children = Array.isArray(item.children)
+    ? item.children.map((child, index) => duckdbNode(child, `${id}.${index}`)).filter((child): child is QueryPlanNode => child !== null)
+    : [];
+  return {
+    id, title: table ? `${operation} on ${table}` : operation,
+    meta: [...details, ...(rows ? [`Est. rows: ${rows}`] : [])], children,
+    badge: /INDEX/i.test(`${name} ${info.Type ?? ''}`) ? 'index' : name.endsWith('SCAN') ? 'scan' : undefined,
+  };
+}
+
 export function getQueryPlanNodes(result: QueryPlanResult): QueryPlanNode[] {
   if (result.databaseType === 'Postgres') {
     const top = Array.isArray(result.plan) ? record(result.plan[0]) : record(result.plan);
@@ -91,5 +113,10 @@ export function getQueryPlanNodes(result: QueryPlanResult): QueryPlanNode[] {
   }
   if (result.databaseType === 'MySql') return mysqlNodes(result.plan);
   if (result.databaseType === 'Sqlite') return sqliteNodes(result.plan);
+  if (result.databaseType === 'DuckDb') {
+    const steps = Array.isArray(result.plan) ? result.plan : [result.plan];
+    const nodes = steps.map((step, index) => duckdbNode(step, String(index))).filter((node): node is QueryPlanNode => node !== null);
+    return nodes.length ? nodes : unavailable();
+  }
   return unavailable();
 }

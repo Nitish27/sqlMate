@@ -3,8 +3,9 @@ import { useDatabaseStore, SavedConnection } from '../store/databaseStore';
 import { X, Search, Monitor, Key, Loader2, Server } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { invoke } from '@tauri-apps/api/core';
-import { needsCredentialPrompt, type CredentialStatus } from '../utils/connectionCredentials';
+import { connectionErrorText, needsCredentialPrompt, sshSecretLabel, type CredentialStatus } from '../utils/connectionCredentials';
 import { connectionIdentity } from '../utils/connectionClarity';
+import { isFileConnection } from '../utils/connectionTypes';
 
 export const ConnectionSelectorModal = () => {
   const { 
@@ -56,7 +57,7 @@ export const ConnectionSelectorModal = () => {
     setConnectingId(conn.id);
     setError(null);
     try {
-      const status = !credentials && conn.rememberCredentials && conn.type !== 'Sqlite' && conn.type !== 'DuckDb'
+      const status = !credentials && conn.rememberCredentials && !isFileConnection(conn.type)
         ? await invoke<CredentialStatus>('credential_status', { connectionId: conn.id }) : null;
       if (!credentials && needsCredentialPrompt(conn, status)) {
         setConnectingId(null);
@@ -68,8 +69,8 @@ export const ConnectionSelectorModal = () => {
       // store.connect handles setShowConnectionSelector(false)
       setPasswordPrompt({ visible: false, connection: null, password: '', sshPassword: '', remember: false });
     } catch (err: any) {
-      setError(err.toString());
-      if (!credentials && conn.type !== 'Sqlite' && conn.type !== 'DuckDb') {
+      setError(connectionErrorText(err));
+      if (!credentials && !isFileConnection(conn.type)) {
         setPasswordPrompt({ visible: true, connection: conn, password: '', sshPassword: '', remember: Boolean(conn.rememberCredentials) });
       }
     } finally {
@@ -300,8 +301,8 @@ export const ConnectionSelectorModal = () => {
                   className="w-full bg-[#1e1e1e] border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none transition-all placeholder:text-text-muted/30"
                 />
               </div>
-              {passwordPrompt.connection.ssh_enabled && passwordPrompt.connection.ssh_auth_method !== 'key' && (
-                <label className="block space-y-1 text-[10px] font-bold text-text-muted uppercase tracking-wider">SSH Password
+              {sshSecretLabel(passwordPrompt.connection) && (
+                <label className="block space-y-1 text-[10px] font-bold text-text-muted uppercase tracking-wider">{sshSecretLabel(passwordPrompt.connection)}
                   <input type="password" value={passwordPrompt.sshPassword} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, sshPassword: e.target.value }))} className="w-full bg-[#1e1e1e] border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white normal-case" />
                 </label>
               )}

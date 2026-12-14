@@ -2,7 +2,7 @@ use crate::core::connection_manager::ConnectionManager;
 use crate::core::schema_snapshot::{get_schema_snapshot, SchemaTable};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
-use sqlx::{Acquire, ConnectOptions, Row};
+use sqlx::{Acquire, AssertSqlSafe, ConnectOptions, Row};
 use uuid::Uuid;
 
 const MAX_ROWS: u32 = 200;
@@ -318,7 +318,7 @@ pub async fn get_comparison_rows(
         sqlx::query("SET TRANSACTION READ ONLY")
             .execute(&mut *tx)
             .await?;
-        read_rows!(bind_signed!(sqlx::query(&sql)), &mut *tx);
+        read_rows!(bind_signed!(sqlx::query(AssertSqlSafe(sql.as_str()))), &mut *tx);
     }
     if let Some(pool) = manager.get_mysql_pools().await.get(connection_id).cloned() {
         let mut connection = pool.acquire().await?;
@@ -326,7 +326,7 @@ pub async fn get_comparison_rows(
             .execute(&mut *connection)
             .await?;
         let mut tx = connection.begin().await?;
-        let query = sqlx::query(&sql);
+        let query = sqlx::query(AssertSqlSafe(sql.as_str()));
         let query = match &bounds {
             RangeBounds::Signed(values) => {
                 values.iter().fold(query, |query, value| query.bind(*value))
@@ -351,7 +351,7 @@ pub async fn get_comparison_rows(
             .read_only(true)
             .connect()
             .await?;
-        read_rows!(bind_signed!(sqlx::query(&sql)), &mut connection);
+        read_rows!(bind_signed!(sqlx::query(AssertSqlSafe(sql.as_str()))), &mut connection);
     }
     Err(anyhow!("Connection not found"))
 }

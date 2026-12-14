@@ -21,7 +21,7 @@ import { buildRowMutationBatch } from '../utils/rowMutations';
 import { integerKeysetCursor, tablePageCache, tablePageKeys } from '../utils/tablePageCache';
 import { tableStructureCache } from '../utils/tableStructureCache';
 import { quoteIdentifier, quoteTableReference, sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
-import { isReadOnlyPreview, isSingleDatabasePreview } from '../utils/connectionTypes';
+import { isReadOnlyPreview, engineCan } from '../utils/connectionTypes';
 import {
   clampTableConsoleHeight, DEFAULT_TABLE_CONSOLE_HEIGHT,
   maxTableConsoleHeight, MIN_TABLE_CONSOLE_HEIGHT,
@@ -125,6 +125,7 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
   const consoleDragRef = useRef<{ pointerId: number; y: number; height: number; available: number } | null>(null);
   const databaseType = connection?.type || 'Postgres';
   const readOnlyPreview = isReadOnlyPreview(connection?.type);
+  const can = engineCan(connection?.type);
   const isSafeMode = connection?.safetyMode === 'Safe' || readOnlyPreview;
   const dirtyRef = useRef(false);
   const commitInFlightRef = useRef(false);
@@ -305,7 +306,7 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
             offset: offset - limit, generation: refreshTrigger,
           }) : null;
           const previous = previousKeys ? tablePageCache.getPage(id, previousKeys.page) : undefined;
-          const seekAfter = !isSingleDatabasePreview(databaseType) && previous?.fresh
+          const seekAfter = !readOnlyPreview && previous?.fresh
             ? integerKeysetCursor(previous.value, pkColumns, columnTypes, sortConfig?.column || null)
             : undefined;
           const result = await invoke<any>('get_table_data', {
@@ -737,13 +738,13 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
         onCountRows={handleCountRows}
         onPageChange={handlePageChange}
         executionTime={executionTime}
-        onToggleFilters={readOnlyPreview ? undefined : handleToggleFilters}
+        onToggleFilters={!can.filters ? undefined : handleToggleFilters}
         isFiltersVisible={activeTab?.isFilterVisible}
         onToggleColumns={() => id && toggleColumnsPopover(id)}
         isColumnsVisible={activeTab?.isColumnsPopoverVisible}
-        onExport={readOnlyPreview ? undefined : () => setShowExportModal(true)}
-        onViewRelationships={readOnlyPreview ? undefined : () => setShowRelationshipMap(true)}
-        onProfileData={isSingleDatabasePreview(databaseType) ? undefined : () => setShowDataProfiler(true)}
+        onExport={!can.transfer ? undefined : () => setShowExportModal(true)}
+        onViewRelationships={!can.compare ? undefined : () => setShowRelationshipMap(true)}
+        onProfileData={readOnlyPreview ? undefined : () => setShowDataProfiler(true)}
       />
 
       {showExportModal && (
@@ -805,7 +806,7 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
               error={commitError}
               disableDiscard={!!activeTab?.originTabId}
               disabledReason={activeTab?.originTabId ? 'Referenced-row tabs are browse-only. Return to a table tab to commit edits.'
-                : isSafeMode ? 'Safe mode blocks row commits. Switch modes before committing.'
+                : isSafeMode ? 'Read-only mode blocks row commits. Switch modes before committing.'
                 : !draftReady ? 'Restoring saved draft...' : draftSchemaError || previewError || structureError
                 || (!structureLoaded ? 'Checking row identity...'
                   : !metadataMatches ? 'Table structure does not match the displayed rows. Grid edits are unavailable.' : null)}

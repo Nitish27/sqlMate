@@ -78,11 +78,11 @@ impl ExecutionPolicy {
             SafetyMode::Silent => Ok(()),
             SafetyMode::Safe => match operation {
                 Operation::Sql(sql) => validate_read_only_sql(sql),
-                _ => Err("Safe mode blocks data changes on this connection".to_string()),
+                _ => Err("Read-only mode blocks data changes on this connection".to_string()),
             },
             SafetyMode::Alert => {
                 let token =
-                    approval_token.ok_or("Alert mode requires approval for this operation")?;
+                    approval_token.ok_or("This connection asks for confirmation, and this operation was not confirmed")?;
                 let approval = self
                     .approvals
                     .lock()

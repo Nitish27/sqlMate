@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveActiveSqlStatement } from '../src/utils/sqlStatements.ts';
 
-const dialects = ['Postgres', 'MySql', 'Sqlite'] as const;
+const dialects = ['Postgres', 'MySql', 'Sqlite', 'DuckDb'] as const;
 
 for (const dialect of dialects) {
   test(`${dialect}: cursor boundaries and ranges agree`, () => {
@@ -107,4 +107,15 @@ test('Postgres Unicode dollar tags protect semicolons in function bodies', () =>
 test('MariaDB anonymous blocks and SQLite triggers require complete explicit selection', () => {
   assert.equal(resolveActiveSqlStatement('BEGIN NOT ATOMIC select 1; select 2; END;', 22, 'MySql'), null);
   assert.equal(resolveActiveSqlStatement('CREATE TRIGGER t AFTER INSERT ON a BEGIN select 1; select 2; END;', 45, 'Sqlite'), null);
+});
+
+test('DuckDB reads dollar quotes, nested comments, and escape strings like Postgres', () => {
+  for (const first of [
+    'SELECT $$a;b$$;',
+    'SELECT 1 /* a; /* b; */ c; */;',
+    String.raw`SELECT 'C:\';`,
+    String.raw`SELECT E'it\'s; here';`,
+  ]) {
+    assert.equal(resolveActiveSqlStatement(`${first}\nSELECT 2`, 0, 'DuckDb')?.sql, first);
+  }
 });

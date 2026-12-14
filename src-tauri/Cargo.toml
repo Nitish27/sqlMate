@@ -1,6 +1,6 @@
 [package]
 name = "sqlmate-db"
-version = "0.19.1"
+version = "0.21.0"
 description = "SqlMate — A native database client"
 authors = ["you"]
 edition = "2021"
@@ -27,21 +27,22 @@ tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["full"] }
-sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "postgres", "mysql", "sqlite", "chrono", "uuid", "json", "rust_decimal"] }
-duckdb = { version = "=1.20000.1", features = ["bundled"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "mysql", "mysql-rsa", "sqlite", "chrono", "uuid", "json", "rust_decimal"] }
+duckdb = { version = "=1.20000.1", features = ["bundled", "parquet", "json"] }
 keyring = "2"
 aes-gcm = "0.10"
+async-trait = "0.1"
 anyhow = "1.0"
 thiserror = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
 rust_decimal = "1.33"
 futures = "0.3"
 uuid = { version = "1.0", features = ["v4", "serde"] }
-ssh2 = { version = "0.9", features = ["vendored-openssl"] }
+russh = { version = "0.66.1", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 base64 = "0.22"
 csv = "1.3"
 tokio-util = { version = "0.7", features = ["compat"] }
-tiberius = { version = "=0.12.3", default-features = false, features = ["rustls", "tds73", "chrono"] }
+tiberius = { version = "=0.13.0", default-features = false, features = ["rustls", "tds73", "chrono"] }
 sqlparser = { version = "=0.53.0", features = ["visitor"] }
 reqwest = { version = "0.12", features = ["json"] }
 dotenvy = "0.15"

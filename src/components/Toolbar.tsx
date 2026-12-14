@@ -4,11 +4,11 @@ import { useDatabaseStore, SavedConnection } from '../store/databaseStore';
 import { invoke } from '@tauri-apps/api/core';
 import { useOutsideClick } from '../hooks/useOutsideClick';
 import { ThemeSettings } from './ThemeSettings';
-import { needsCredentialPrompt, type CredentialStatus } from '../utils/connectionCredentials';
+import { connectionErrorText, needsCredentialPrompt, needsKeyPassphrase, sshSecretLabel, type CredentialStatus } from '../utils/connectionCredentials';
 import { connectionIdentity, requiresProtectionDowngradeConfirmation, safetyModeDescription, safetyModeLabel, type SafetyMode } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
-import { isReadOnlyPreview, isSingleDatabasePreview } from '../utils/connectionTypes';
+import { isReadOnlyPreview, engineCan, isFileConnection } from '../utils/connectionTypes';
 
 interface ToolbarProps {
   onQuickOpen?: () => void;
@@ -71,7 +71,7 @@ export const Toolbar = ({
   
   const connection = savedConnections.find(c => c.id === activeConnectionId);
   const readOnlyPreview = isReadOnlyPreview(connection?.type);
-  const singleDatabasePreview = isSingleDatabasePreview(connection?.type);
+  const can = engineCan(connection?.type);
   const connectionDetails = connection ? connectionIdentity(connection) : null;
 
   // Handle switching to a different saved connection
@@ -87,7 +87,7 @@ export const Toolbar = ({
     }
     setSwitchError(null);
     try {
-      const status = conn.rememberCredentials && conn.type !== 'Sqlite' && conn.type !== 'DuckDb'
+      const status = conn.rememberCredentials && !isFileConnection(conn.type)
         ? await invoke<CredentialStatus>('credential_status', { connectionId: conn.id }) : null;
       if (!needsCredentialPrompt(conn, status)) await performConnect(conn);
       else setPasswordPrompt({ visible: true, connection: conn, password: '', sshPassword: '', remember: Boolean(conn.rememberCredentials) });
@@ -107,7 +107,11 @@ export const Toolbar = ({
       setConnDropdownOpen(false);
     } catch (err: any) {
       console.error('Switch connection failed:', err);
-      setSwitchError(`Failed: ${err.toString()}`);
+      setSwitchError(`Failed: ${connectionErrorText(err)}`);
+      if (needsKeyPassphrase(err)) {
+        setPasswordPrompt(prev => prev.visible ? prev
+          : { visible: true, connection: conn, password: '', sshPassword: '', remember: Boolean(conn.rememberCredentials) });
+      }
     } finally {
       setSwitchingId(null);
     }
@@ -162,9 +166,9 @@ export const Toolbar = ({
         </button>
         <button 
           onClick={() => setShowDatabaseSelector(true)}
-          disabled={singleDatabasePreview}
+          disabled={readOnlyPreview}
           className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-30 disabled:hover:bg-transparent"
-          title={singleDatabasePreview ? 'This preview uses one database per profile' : 'Open Database (⌘K)'}
+          title={readOnlyPreview ? 'This preview uses one database per profile' : 'Open Database (⌘K)'}
           aria-label="Open database"
         >
           <Database size={16} />
@@ -174,7 +178,7 @@ export const Toolbar = ({
 
         <button 
           onClick={() => setShowImportDialog(true)}
-          disabled={!activeConnectionId || readOnlyPreview}
+          disabled={!activeConnectionId || !can.transfer}
           className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           title="Import Data"
           aria-label="Import data"
@@ -183,7 +187,7 @@ export const Toolbar = ({
         </button>
         <button 
           onClick={() => setShowExportDialog(true)}
-          disabled={!activeConnectionId || readOnlyPreview}
+          disabled={!activeConnectionId || !can.transfer}
           className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           title="Export Data"
           aria-label="Export data"
@@ -192,14 +196,14 @@ export const Toolbar = ({
         </button>
         <button
           onClick={onCompareSchema}
-          disabled={!activeConnectionId || readOnlyPreview}
+          disabled={!activeConnectionId || !can.compare}
           className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           title="Compare schemas across open connections"
           aria-label="Compare schemas"
         >
           <GitCompareArrows size={16} />
         </button>
-        <button onClick={onCompareData} disabled={!activeConnectionId || readOnlyPreview} className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" title="Compare table data across open connections" aria-label="Compare table data"><GitCompare size={16} /></button>
+        <button onClick={onCompareData} disabled={!activeConnectionId || !can.compare} className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" title="Compare table data across open connections" aria-label="Compare table data"><GitCompare size={16} /></button>
 
         {pendingChangesCount > 0 && <div className="mx-0.5 h-5 w-px bg-border-strong" />}
 
@@ -324,9 +328,9 @@ export const Toolbar = ({
                   setConnDropdownOpen(false);
                   setShowDatabaseSelector(true);
                 }}
-                disabled={singleDatabasePreview}
-                aria-label={singleDatabasePreview ? `Connected database: ${activeDatabase}` : 'Open database'}
-                title={singleDatabasePreview ? 'This preview uses one database per profile' : 'Open Database (Cmd/Ctrl+K)'}
+                disabled={readOnlyPreview}
+                aria-label={readOnlyPreview ? `Connected database: ${activeDatabase}` : 'Open database'}
+                title={readOnlyPreview ? 'This preview uses one database per profile' : 'Open Database (Cmd/Ctrl+K)'}
                 className="flex h-full min-w-0 items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Database size={12} className="shrink-0 opacity-70" />
@@ -427,8 +431,8 @@ export const Toolbar = ({
                 }}
                 className="w-full bg-surface border border-border rounded px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none"
               />
-              {passwordPrompt.connection.ssh_enabled && passwordPrompt.connection.ssh_auth_method !== 'key' && (
-                <input type="password" aria-label="SSH password" placeholder="SSH password" value={passwordPrompt.sshPassword} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, sshPassword: e.target.value }))} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none" />
+              {sshSecretLabel(passwordPrompt.connection) && (
+                <input type="password" aria-label={sshSecretLabel(passwordPrompt.connection)!} placeholder={sshSecretLabel(passwordPrompt.connection)!} value={passwordPrompt.sshPassword} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, sshPassword: e.target.value }))} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none" />
               )}
               <label className="flex items-center gap-2 text-xs text-text-secondary"><input type="checkbox" checked={passwordPrompt.remember} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, remember: e.target.checked }))} /> Remember passwords in OS keychain</label>
             </div>

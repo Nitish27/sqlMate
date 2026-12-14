@@ -30,7 +30,7 @@ export interface StreamingComplete {
   truncated: boolean;
 }
 
-export const useStreamingQuery = (connectionId: string, expectedDatabase: string, initialData?: { rows?: any[][], columns?: string[], stats?: QueryStats | null }) => {
+export const useStreamingQuery = (tabId: string, connectionId: string, expectedDatabase: string, initialData?: { rows?: any[][], columns?: string[], stats?: QueryStats | null }) => {
   const [rows, setRows] = useState<any[][]>(initialData?.rows || []);
   const [columns, setColumns] = useState<string[]>(initialData?.columns || []);
   const [isLoading, setIsLoading] = useState(false);
@@ -178,6 +178,7 @@ export const useStreamingQuery = (connectionId: string, expectedDatabase: string
         connectionId,
         expectedDatabase,
         approvalToken,
+        sessionId: tabId,
         queryId: newQueryId,
         sql,
         parameters: parameters ?? null
@@ -188,7 +189,7 @@ export const useStreamingQuery = (connectionId: string, expectedDatabase: string
       setIsLoading(false);
       queryIdRef.current = null;
     }
-  }, [connectionId, expectedDatabase, cancelQuery]);
+  }, [tabId, connectionId, expectedDatabase, cancelQuery]);
 
   return {
     rows,

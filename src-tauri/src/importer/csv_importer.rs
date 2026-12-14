@@ -1,15 +1,19 @@
-use crate::core::{postgres_table, query_engine::QueryEngine, AppState};
+use crate::core::connection_manager::ConnectionManager;
+use crate::core::dialect::Dialect;
+use crate::core::duckdb_database::DuckDbSession;
+use crate::core::{query_engine::QueryEngine, AppState};
 use anyhow::{anyhow, Result};
 use csv::ReaderBuilder;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
-use crate::importer::{ImportProgress, InsertTarget};
+use crate::importer::ImportProgress;
 
 #[derive(Deserialize, Serialize, Debug)]
 pub struct CsvImportOptions {
@@ -207,8 +211,11 @@ pub async fn import_csv(
 
     tokio::spawn(async move {
         let _guard = guard;
-        let result = do_import_csv(
-            app_handle.clone(),
+        let emit = |progress: ImportProgress| {
+            let _ = app_handle.emit("import-progress", progress);
+        };
+        let result = import_csv_file(
+            &emit,
             &manager,
             &connection_id,
             &import_id,
@@ -217,26 +224,23 @@ pub async fn import_csv(
         .await;
 
         if let Err(e) = result {
-            let _ = app_handle.emit(
-                "import-progress",
-                ImportProgress {
-                    import_id: import_id.clone(),
-                    rows_processed: 0,
-                    total_rows: None,
-                    percentage: None,
-                    status: "error".to_string(),
-                    error: Some(e.to_string()),
-                },
-            );
+            emit(ImportProgress {
+                import_id: import_id.clone(),
+                rows_processed: 0,
+                total_rows: None,
+                percentage: None,
+                status: "error".to_string(),
+                error: Some(e.to_string()),
+            });
         }
     });
 
     Ok(())
 }
 
-async fn do_import_csv(
-    app_handle: AppHandle,
-    manager: &crate::core::connection_manager::ConnectionManager,
+pub async fn import_csv_file(
+    emit: &(dyn Fn(ImportProgress) + Send + Sync),
+    manager: &ConnectionManager,
     connection_id: &Uuid,
     import_id: &str,
     options: &CsvImportOptions,
@@ -276,25 +280,9 @@ async fn do_import_csv(
     let mapping = resolve_mapping(&inspection.source_keys, &options.column_mapping)?;
     let columns: Vec<String> = mapping.iter().map(|(_, column)| column.clone()).collect();
 
-    let db_type = {
-        if manager
-            .get_postgres_pools()
-            .await
-            .contains_key(connection_id)
-        {
-            Some("postgres")
-        } else if manager.get_mysql_pools().await.contains_key(connection_id) {
-            Some("mysql")
-        } else if manager.get_sqlite_pools().await.contains_key(connection_id) {
-            Some("sqlite")
-        } else {
-            None
-        }
-    }
-    .ok_or_else(|| anyhow!("Connection not found"))?;
-
+    let dialect = Dialect::of(manager, connection_id).await?;
     if options.create_table_if_missing {
-        create_table_if_not_exists(manager, connection_id, &options.table_name, &columns).await?;
+        create_table_if_not_exists(manager, connection_id, &options.table_name, &columns, dialect).await?;
     }
     let structure =
         QueryEngine::get_table_structure(manager, connection_id, &options.table_name).await?;
@@ -318,36 +306,8 @@ async fn do_import_csv(
         ));
     }
 
-    let pool_guard = match db_type {
-        "postgres" => {
-            let pools = manager.get_postgres_pools().await;
-            let pool = pools
-                .get(connection_id)
-                .ok_or_else(|| anyhow!("Pool not found"))?;
-            InsertTarget::Postgres(pool.clone())
-        }
-        "mysql" => {
-            let pools = manager.get_mysql_pools().await;
-            let pool = pools
-                .get(connection_id)
-                .ok_or_else(|| anyhow!("Pool not found"))?;
-            InsertTarget::MySql(pool.clone())
-        }
-        "sqlite" => {
-            let pools = manager.get_sqlite_pools().await;
-            let pool = pools
-                .get(connection_id)
-                .ok_or_else(|| anyhow!("Pool not found"))?;
-            InsertTarget::Sqlite(pool.clone())
-        }
-        _ => return Err(anyhow!("Unsupported database type")),
-    };
-    let sql = insert_sql(&options.table_name, &columns, db_type);
-    let mut tx = match &pool_guard {
-        InsertTarget::Postgres(pool) => CsvTransaction::Postgres(pool.begin().await?),
-        InsertTarget::MySql(pool) => CsvTransaction::MySql(pool.begin().await?),
-        InsertTarget::Sqlite(pool) => CsvTransaction::Sqlite(pool.begin().await?),
-    };
+    let sql = insert_sql(&options.table_name, &columns, dialect);
+    let mut tx = CsvTransaction::begin(manager, connection_id, dialect, columns.len()).await?;
     let mut reader = ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(options.has_header)
@@ -361,17 +321,14 @@ async fn do_import_csv(
         tx.insert(&sql, &record, &mapping).await?;
         rows_processed += 1;
         if rows_processed % options.batch_size as u64 == 0 {
-            app_handle.emit(
-                "import-progress",
-                ImportProgress {
-                    import_id: import_id.to_string(),
-                    rows_processed,
-                    total_rows: Some(inspection.total_rows),
-                    percentage: Some(rows_processed as f32 * 100.0 / inspection.total_rows as f32),
-                    status: "processing".to_string(),
-                    error: None,
-                },
-            )?;
+            emit(ImportProgress {
+                import_id: import_id.to_string(),
+                rows_processed,
+                total_rows: Some(inspection.total_rows),
+                percentage: Some(rows_processed as f32 * 100.0 / inspection.total_rows as f32),
+                status: "processing".to_string(),
+                error: None,
+            });
         }
     }
     if rows_processed != inspection.total_rows || file_stamp(&options.file_path)? != expected_stamp
@@ -380,60 +337,88 @@ async fn do_import_csv(
             "The CSV changed during import. No rows were committed."
         ));
     }
-    tx.commit().await?;
+    tx.commit(sql).await?;
 
-    let _ = app_handle.emit(
-        "import-progress",
-        ImportProgress {
-            import_id: import_id.to_string(),
-            rows_processed,
-            total_rows: Some(rows_processed),
-            percentage: Some(100.0),
-            status: "complete".to_string(),
-            error: None,
-        },
-    );
+    emit(ImportProgress {
+        import_id: import_id.to_string(),
+        rows_processed,
+        total_rows: Some(rows_processed),
+        percentage: Some(100.0),
+        status: "complete".to_string(),
+        error: None,
+    });
 
     Ok(())
 }
 
-fn insert_sql(table_name: &str, columns: &[String], db_type: &str) -> String {
-    let quoted_table = match db_type {
-        "postgres" => postgres_table::sql(table_name),
-        "mysql" => format!("`{}`", table_name.replace("`", "``")),
-        _ => format!("\"{}\"", table_name.replace("\"", "\"\"")),
-    };
-
-    let quoted_columns: Vec<String> = columns
-        .iter()
-        .map(|c| match db_type {
-            "mysql" => format!("`{}`", c.replace("`", "``")),
-            _ => format!("\"{}\"", c.replace("\"", "\"\"")),
-        })
-        .collect();
-
-    let placeholders: Vec<String> = (0..columns.len())
-        .map(|i| match db_type {
-            "postgres" => format!("${}", i + 1),
+fn insert_sql(table_name: &str, columns: &[String], dialect: Dialect) -> String {
+    let names: Vec<String> = columns.iter().map(|column| dialect.identifier(column)).collect();
+    let placeholders: Vec<String> = (1..=columns.len())
+        .map(|index| match dialect {
+            Dialect::Postgres => format!("${index}"),
             _ => "?".to_string(),
         })
         .collect();
-
-    format!(
-        "INSERT INTO {} ({}) VALUES ({})",
-        quoted_table,
-        quoted_columns.join(", "),
-        placeholders.join(", ")
-    )
+    let target = format!("INSERT INTO {} ({})", dialect.table(table_name), names.join(", "));
+    match dialect {
+        Dialect::DuckDb => format!("{target} SELECT * FROM temp.main.sqlmate_csv"),
+        _ => format!("{target} VALUES ({})", placeholders.join(", ")),
+    }
 }
 
 enum CsvTransaction {
     Postgres(sqlx::Transaction<'static, sqlx::Postgres>),
     MySql(sqlx::Transaction<'static, sqlx::MySql>),
     Sqlite(sqlx::Transaction<'static, sqlx::Sqlite>),
+    DuckDb { session: Arc<DuckDbSession>, waiting: Vec<Vec<String>> },
 }
 
 impl CsvTransaction {
+    async fn begin(
+        manager: &ConnectionManager,
+        id: &Uuid,
+        dialect: Dialect,
+        columns: usize,
+    ) -> Result<Self> {
+        let missing = || anyhow!("Connection not found");
+        Ok(match dialect {
+            Dialect::Postgres => {
+                let pool = manager.get_postgres_pools().await.remove(id).ok_or_else(missing)?;
+                Self::Postgres(pool.begin().await?)
+            }
+            Dialect::MySql => {
+                let pool = manager.get_mysql_pools().await.remove(id).ok_or_else(missing)?;
+                Self::MySql(pool.begin().await?)
+            }
+            Dialect::Sqlite => {
+                let pool = manager.get_sqlite_pools().await.remove(id).ok_or_else(missing)?;
+                Self::Sqlite(pool.begin().await?)
+            }
+            Dialect::DuckDb => {
+                let session = manager.duckdb(id).await?.session()?;
+                let columns: Vec<String> = (0..columns).map(|index| format!("c{index} VARCHAR")).collect();
+                let sql = format!("BEGIN TRANSACTION; CREATE TEMP TABLE sqlmate_csv ({})", columns.join(", "));
+                session.run(move |connection| Ok(connection.execute_batch(&sql)?)).await?;
+                Self::DuckDb { session, waiting: Vec::new() }
+            }
+        })
+    }
+
+    /// One INSERT per row is slow in DuckDB, so rows are collected as text in a temporary table
+    /// and copied to the target, with their types converted, just before the COMMIT.
+    async fn flush(session: &Arc<DuckDbSession>, waiting: &mut Vec<Vec<String>>) -> Result<()> {
+        let rows = std::mem::take(waiting);
+        session
+            .run(move |connection| {
+                let mut appender = connection.appender_to_catalog_and_db("sqlmate_csv", "temp", "main")?;
+                for row in rows {
+                    appender.append_row(duckdb::appender_params_from_iter(row))?;
+                }
+                Ok(appender.flush()?)
+            })
+            .await
+    }
+
     async fn insert(
         &mut self,
         sql: &str,
@@ -442,114 +427,72 @@ impl CsvTransaction {
     ) -> Result<()> {
         match self {
             Self::Postgres(tx) => {
-                let mut query = sqlx::query(sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
                 for (index, _) in mapping {
                     query = query.bind(record.get(*index).unwrap_or(""));
                 }
                 query.execute(&mut **tx).await?;
             }
             Self::MySql(tx) => {
-                let mut query = sqlx::query(sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
                 for (index, _) in mapping {
                     query = query.bind(record.get(*index).unwrap_or(""));
                 }
                 query.execute(&mut **tx).await?;
             }
             Self::Sqlite(tx) => {
-                let mut query = sqlx::query(sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
                 for (index, _) in mapping {
                     query = query.bind(record.get(*index).unwrap_or(""));
                 }
                 query.execute(&mut **tx).await?;
             }
+            Self::DuckDb { session, waiting } => {
+                let values = mapping.iter().map(|(index, _)| record.get(*index).unwrap_or("").to_string());
+                waiting.push(values.collect());
+                if waiting.len() == 1000 {
+                    Self::flush(session, waiting).await?;
+                }
+            }
         }
         Ok(())
     }
 
-    async fn commit(self) -> Result<()> {
+    async fn commit(self, sql: String) -> Result<()> {
         match self {
             Self::Postgres(tx) => tx.commit().await?,
             Self::MySql(tx) => tx.commit().await?,
             Self::Sqlite(tx) => tx.commit().await?,
+            // Without the COMMIT, closing the session rolls back.
+            Self::DuckDb { session, mut waiting } => {
+                Self::flush(&session, &mut waiting).await?;
+                session
+                    .run(move |connection| {
+                        Ok(connection.execute_batch(&format!("{sql}; DROP TABLE temp.main.sqlmate_csv; COMMIT"))?)
+                    })
+                    .await?;
+            }
         }
         Ok(())
     }
 }
 
 async fn create_table_if_not_exists(
-    manager: &crate::core::connection_manager::ConnectionManager,
+    manager: &ConnectionManager,
     connection_id: &Uuid,
     table_name: &str,
     columns: &[String],
+    dialect: Dialect,
 ) -> Result<()> {
     // Table creation is separate from the row transaction and may leave an empty table on failure.
-    let db_type = {
-        if manager
-            .get_postgres_pools()
-            .await
-            .contains_key(connection_id)
-        {
-            Some("postgres")
-        } else if manager.get_mysql_pools().await.contains_key(connection_id) {
-            Some("mysql")
-        } else if manager.get_sqlite_pools().await.contains_key(connection_id) {
-            Some("sqlite")
-        } else {
-            None
-        }
-    }
-    .ok_or_else(|| anyhow!("Connection not found"))?;
-
-    // 3. Build CREATE TABLE statement
-    let quoted_table = match db_type {
-        "postgres" => postgres_table::sql(table_name),
-        "mysql" => format!("`{}`", table_name.replace("`", "``")),
-        _ => format!("\"{}\"", table_name.replace("\"", "\"\"")),
-    };
-
-    let col_defs: Vec<String> = columns
-        .iter()
-        .map(|c| {
-            let quoted_col = match db_type {
-                "mysql" => format!("`{}`", c.replace("`", "``")),
-                _ => format!("\"{}\"", c.replace("\"", "\"\"")),
-            };
-            format!("{} TEXT", quoted_col)
-        })
-        .collect();
-
+    let columns: Vec<String> =
+        columns.iter().map(|column| format!("{} TEXT", dialect.identifier(column))).collect();
     let sql = format!(
         "CREATE TABLE IF NOT EXISTS {} ({})",
-        quoted_table,
-        col_defs.join(", ")
+        dialect.table(table_name),
+        columns.join(", ")
     );
-
-    // 4. Execute
-    match db_type {
-        "postgres" => {
-            let pools = manager.get_postgres_pools().await;
-            let pool = pools
-                .get(connection_id)
-                .ok_or_else(|| anyhow!("Pool not found"))?;
-            sqlx::query(&sql).execute(pool).await?;
-        }
-        "mysql" => {
-            let pools = manager.get_mysql_pools().await;
-            let pool = pools
-                .get(connection_id)
-                .ok_or_else(|| anyhow!("Pool not found"))?;
-            sqlx::query(&sql).execute(pool).await?;
-        }
-        "sqlite" => {
-            let pools = manager.get_sqlite_pools().await;
-            let pool = pools
-                .get(connection_id)
-                .ok_or_else(|| anyhow!("Pool not found"))?;
-            sqlx::query(&sql).execute(pool).await?;
-        }
-        _ => return Err(anyhow!("Unsupported database type")),
-    }
-
+    QueryEngine::execute_query(manager, connection_id, &sql, None, None).await?;
     Ok(())
 }
 

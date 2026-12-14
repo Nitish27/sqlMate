@@ -6,7 +6,9 @@ pub mod cell_values;
 mod clickhouse_adapter;
 pub mod connection_manager;
 pub mod data_compare;
-pub mod duckdb_adapter;
+pub mod dialect;
+pub mod drivers;
+pub mod duckdb_database;
 pub mod execution_policy;
 pub mod postgres_table;
 pub mod query_engine;
@@ -15,6 +17,8 @@ pub mod read_only_sql;
 pub mod relationships;
 pub mod row_commit;
 pub mod schema_snapshot;
+pub mod ssh_tunnel;
+pub mod tab_session;
 mod sql_server_policy;
 mod sql_server_adapter;
 pub mod telemetry;
@@ -38,7 +42,7 @@ pub enum DatabaseType {
 
 impl DatabaseType {
     pub fn is_read_only_preview(&self) -> bool {
-        matches!(self, Self::DuckDb | Self::SqlServer | Self::ClickHouse)
+        !self.capabilities().writes
     }
 }
 
@@ -65,7 +69,8 @@ pub struct ConnectionConfig {
     pub ssh_port: Option<u16>,
     pub ssh_host_fingerprint: Option<String>,
     pub ssh_username: Option<String>,
-    pub ssh_auth_method: Option<String>, // "password" | "key"
+    pub ssh_auth_method: Option<String>, // "password" | "key" | "agent"
+    /// The password, or the passphrase of the private key.
     pub ssh_password: Option<String>,
     pub ssh_private_key_path: Option<String>,
     pub environment: Option<String>, // "local", "test", "dev", "staging", "production"
@@ -78,7 +83,7 @@ pub struct ConnectionConfig {
 
 impl ConnectionConfig {
     pub fn ai_allowed(&self) -> bool {
-        if self.db_type.is_read_only_preview() {
+        if !self.db_type.capabilities().ai {
             return false;
         }
         match self.environment.as_deref().map(str::trim) {

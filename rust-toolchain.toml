@@ -1,0 +1,5 @@
+# One Rust version for local builds and CI. sqlx 0.9 needs 1.94 or newer.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy"]
+profile = "minimal"

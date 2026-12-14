@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 });
-const { sanitizeConnections, needsCredentialPrompt } = await import(
+const { sanitizeConnections, needsCredentialPrompt, sshSecretLabel, sshSecretToSend, needsKeyPassphrase, connectionErrorText } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
 );
 
@@ -36,4 +36,31 @@ test('unremembered connections still request credentials', () => {
   assert.equal(needsCredentialPrompt({ type: 'Postgres' }, { database: true, ssh: true }), true);
   assert.equal(needsCredentialPrompt({ type: 'Sqlite' }, null), false);
   assert.equal(needsCredentialPrompt({ type: 'DuckDb' }, null), false);
+});
+
+test('only SSH sign-ins that need a secret ask for one', () => {
+  assert.equal(sshSecretLabel({ ssh_enabled: false, ssh_auth_method: 'password' }), null);
+  assert.equal(sshSecretLabel({ ssh_enabled: true, ssh_auth_method: 'agent' }), null);
+  assert.equal(sshSecretLabel({ ssh_enabled: true }), 'SSH password');
+  assert.match(sshSecretLabel({ ssh_enabled: true, ssh_auth_method: 'key' }), /passphrase/);
+  const remembered = { type: 'MySql', rememberCredentials: true, ssh_enabled: true };
+  for (const ssh_auth_method of ['key', 'agent']) {
+    assert.equal(needsCredentialPrompt({ ...remembered, ssh_auth_method }, { database: true, ssh: false }), false);
+  }
+});
+
+test('an empty SSH field keeps the saved secret and never becomes a wrong passphrase', () => {
+  assert.equal(sshSecretToSend('password', '', true), null);
+  assert.equal(sshSecretToSend('password', '', false), '');
+  assert.equal(sshSecretToSend('key', '', false), null);
+  assert.equal(sshSecretToSend('key', 'secret', true), 'secret');
+  assert.equal(sshSecretToSend('agent', 'secret', false), null);
+  assert.equal(sshSecretToSend('password', undefined, true), null);
+});
+
+test('a missing key passphrase is recognised and shown without its code', () => {
+  const error = 'SSH_KEY_PASSPHRASE_REQUIRED: This SSH key is protected. Enter its passphrase.';
+  assert.equal(needsKeyPassphrase(error), true);
+  assert.equal(needsKeyPassphrase('timeout'), false);
+  assert.equal(connectionErrorText(error), 'This SSH key is protected. Enter its passphrase.');
 });

@@ -7,6 +7,7 @@ import { invokeWithExecutionPolicy } from '../utils/executionPolicy';
 import { filterDatabases, moveDatabaseSelection } from '../utils/databasePicker';
 import { parseRowDraftContext } from '../utils/rowDrafts';
 import { cn } from '../utils/cn';
+import { engineCan } from '../utils/connectionTypes';
 
 export const DatabaseSelectorModal = () => {
   const showDatabaseSelector = useDatabaseStore(state => state.showDatabaseSelector);
@@ -31,7 +32,7 @@ export const DatabaseSelectorModal = () => {
 
   const filteredDatabases = filterDatabases(databases, search);
   const selectedDatabase = filteredDatabases[selectedIndex];
-  const canCreateDatabase = !['Sqlite', 'DuckDb', 'SqlServer', 'ClickHouse'].includes(savedConnections.find(connection => connection.id === activeConnectionId)?.type || '');
+  const canCreateDatabase = engineCan(savedConnections.find(connection => connection.id === activeConnectionId)?.type).createDatabase;
 
   useEffect(() => {
     if (!showDatabaseSelector || !activeConnectionId) return;
