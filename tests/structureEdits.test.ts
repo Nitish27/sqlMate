@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TableStructure } from '../src/store/databaseStore.ts';
 import {
-  addColumn, addForeignKey, addIndex, changesFromDraft, draftFromStructure, structureEditSupport,
+  addColumn, addForeignKey, addIndex, changesFromDraft, defaultColumnType, draftFromStructure, getStructureDraft,
+  setStructureDraft, structureDraftChangeCount, structureEditSupport, typeSuggestions, unavailableReason,
 } from '../src/utils/structureEdits.ts';
 
 const users = (): TableStructure => ({
@@ -114,4 +115,24 @@ test('each engine offers only the changes it can make', () => {
   assert.equal(structureEditSupport('DuckDb', 'add_foreign_key'), false);
   assert.equal(structureEditSupport('SqlServer', 'add_column'), false);
   assert.equal(structureEditSupport(undefined, 'add_column'), false);
+});
+
+test('a tab keeps its draft until it is cleared, and reports how many changes it holds', () => {
+  const draft = draftFromStructure(users());
+  setStructureDraft('tab-1', { base: users(), draft });
+  assert.equal(structureDraftChangeCount('tab-1'), 0);
+  draft.columns[2].dropped = true;
+  assert.equal(structureDraftChangeCount('tab-1'), 1);
+  assert.equal(getStructureDraft('tab-1')?.draft, draft);
+  setStructureDraft('tab-1', null);
+  assert.equal(getStructureDraft('tab-1'), undefined);
+  assert.equal(structureDraftChangeCount('tab-1'), 0);
+});
+
+test('unavailable changes explain why, and new columns start with a type the engine knows', () => {
+  assert.match(unavailableReason('Sqlite', 'alter_column') ?? '', /rebuild/);
+  assert.match(unavailableReason('DuckDb', 'add_foreign_key') ?? '', /DuckDB/);
+  assert.equal(unavailableReason('Postgres', 'alter_column'), null);
+  assert.equal(defaultColumnType('MySql'), 'varchar(255)');
+  assert.ok(typeSuggestions('Postgres').includes('jsonb'));
 });

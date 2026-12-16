@@ -279,3 +279,47 @@ export function changesFromDraft(structure: TableStructure, draft: StructureDraf
   }
   return changes;
 }
+
+/** Why an engine cannot make a change in place, or `null` when it can. */
+export function unavailableReason(engine: string | undefined, kind: StructureEditKind): string | null {
+  if (structureEditSupport(engine, kind)) return null;
+  if (engine === 'Sqlite') return 'SQLite can only make this change by rebuilding the table, which SqlMate does not do yet.';
+  if (engine === 'DuckDb' && (kind === 'add_foreign_key' || kind === 'drop_foreign_key')) return 'DuckDB cannot add or drop foreign keys on an existing table.';
+  if (engine === 'DuckDb' && kind === 'drop_primary_key') return 'DuckDB cannot drop a primary key.';
+  return 'This database does not support this change.';
+}
+
+const TYPES: Record<string, string[]> = {
+  Postgres: ['integer', 'bigint', 'smallint', 'numeric(10,2)', 'real', 'double precision', 'boolean', 'text', 'varchar(255)', 'char(1)', 'date', 'timestamp', 'timestamptz', 'time', 'interval', 'uuid', 'json', 'jsonb', 'bytea', 'inet'],
+  MySql: ['int', 'bigint', 'tinyint(1)', 'smallint', 'decimal(10,2)', 'double', 'float', 'varchar(255)', 'char(1)', 'text', 'mediumtext', 'longtext', 'date', 'datetime', 'timestamp', 'time', 'json', 'blob', "enum('a','b')"],
+  Sqlite: ['INTEGER', 'REAL', 'TEXT', 'BLOB', 'NUMERIC'],
+  DuckDb: ['INTEGER', 'BIGINT', 'DOUBLE', 'DECIMAL(10,2)', 'BOOLEAN', 'VARCHAR', 'DATE', 'TIMESTAMP', 'TIMESTAMPTZ', 'UUID', 'JSON', 'BLOB', 'VARCHAR[]'],
+};
+
+export const typeSuggestions = (engine: string | undefined) => TYPES[engine ?? ''] ?? [];
+
+export const defaultColumnType = (engine: string | undefined) =>
+  ({ Postgres: 'text', MySql: 'varchar(255)', Sqlite: 'TEXT', DuckDb: 'VARCHAR' } as Record<string, string>)[engine ?? ''] ?? 'text';
+
+// Drafts live outside components so switching between Data and Structure, or between tabs,
+// keeps unapplied edits for the rest of the session.
+
+export interface StructureDraftEntry {
+  /** The structure the edits started from. */
+  base: TableStructure;
+  draft: StructureDraft;
+}
+
+const drafts = new Map<string, StructureDraftEntry>();
+
+export const getStructureDraft = (tabId: string) => drafts.get(tabId);
+
+export function setStructureDraft(tabId: string, entry: StructureDraftEntry | null) {
+  if (entry) drafts.set(tabId, entry);
+  else drafts.delete(tabId);
+}
+
+export function structureDraftChangeCount(tabId: string): number {
+  const entry = drafts.get(tabId);
+  return entry ? changesFromDraft(entry.base, entry.draft).length : 0;
+}

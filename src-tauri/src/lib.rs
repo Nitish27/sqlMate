@@ -1007,6 +1007,12 @@ async fn commit_row_changes(
     Ok(affected_rows)
 }
 
+/// Identifies the structure an edit starts from, so an edit made from an older copy is refused.
+#[tauri::command]
+fn structure_fingerprint(structure: crate::core::TableStructure) -> String {
+    crate::core::structure_edit::fingerprint(&structure)
+}
+
 /// The SQL a set of structure changes would run. Reads only.
 #[tauri::command]
 async fn plan_structure_changes(
@@ -1557,6 +1563,7 @@ pub fn run() {
             get_sql_completion_tables,
             get_sql_completion_columns,
             commit_row_changes,
+            structure_fingerprint,
             plan_structure_changes,
             apply_structure_changes,
             plan_create_table,

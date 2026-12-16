@@ -1366,6 +1366,15 @@ mod tests {
     }
 
     #[test]
+    fn the_interface_copy_of_a_structure_has_the_same_fingerprint() {
+        // The interface keeps the structure as JSON and sends it back as the edits' base.
+        let mut live = mysql_items();
+        live.foreign_keys.push(users().foreign_keys[0].clone());
+        let copy: TableStructure = serde_json::from_value(serde_json::to_value(&live).unwrap()).unwrap();
+        assert_eq!(fingerprint(&copy), fingerprint(&live));
+    }
+
+    #[test]
     fn every_engine_lists_only_known_changes() {
         let known = ["create_table", "add_column", "rename_column", "alter_column", "drop_column", "set_primary_key", "drop_primary_key", "add_index", "drop_index", "add_foreign_key", "drop_foreign_key"];
         for (engine, kinds) in SUPPORT.iter() {

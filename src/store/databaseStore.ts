@@ -28,6 +28,7 @@ import { clearHistory, isHistoryPaused, limitHistory, loadHistory, saveHistory, 
 import { resolveOpenTransactions } from '../utils/openTransactions';
 import { useTransactionStore } from './transactionStore';
 import { isUnsavedQuery } from '../utils/tabClose';
+import { setStructureDraft, structureDraftChangeCount } from '../utils/structureEdits';
 import { useRecoveryStore } from './recoveryStore';
 import { parseRowDraftContext, waitForRowDraftWrites } from '../utils/rowDrafts';
 
@@ -428,6 +429,15 @@ async function reviewTabClose(ids: string[]) {
   for (const id of ids) {
     const state = useDatabaseStore.getState();
     const tab = state.tabs.find(item => item.id === id);
+    const structureChanges = structureDraftChangeCount(id);
+    if (tab && structureChanges > 0) {
+      const action = await requestReview({ title: `Close ${tab.title}?`,
+        description: `This tab has ${structureChanges} structure change${structureChanges === 1 ? '' : 's'} that ${structureChanges === 1 ? 'is' : 'are'} not applied.`,
+        actions: [{ id: 'discard', label: 'Close and discard changes', destructive: true }],
+      });
+      if (action !== 'discard') return false;
+      setStructureDraft(id, null);
+    }
     if (!tab || !isUnsavedQuery(tab, state.savedQueryStatus === 'ready' ? state.savedQueries : [])) continue;
     const action = await requestReview({ title: `Close ${tab.title}?`,
       description: 'This tab contains SQL that is not saved in the query library.',

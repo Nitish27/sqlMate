@@ -4,6 +4,8 @@ import { useDatabaseStore, TableStructure } from '../store/databaseStore';
 import { Package, Key, Hash, ShieldAlert } from 'lucide-react';
 import { tableStructureCache } from '../utils/tableStructureCache';
 import { isReadOnlyPreview } from '../utils/connectionTypes';
+import { structureEditSupport } from '../utils/structureEdits';
+import { StructureEditor } from './StructureEditor';
 
 interface TabContentStructureProps {
   tableName: string;
@@ -14,7 +16,13 @@ interface TabContentStructureProps {
 export const TabContentStructure = ({ tableName, connectionId, tabId }: TabContentStructureProps) => {
   const { setTableStructure, tabs } = useDatabaseStore();
   const limitedStructure = useDatabaseStore(state => isReadOnlyPreview(state.savedConnections.find(connection => connection.id === connectionId)?.type));
+  const connection = useDatabaseStore(state => state.savedConnections.find(saved => saved.id === connectionId));
+  const activeDatabase = useDatabaseStore(state => state.activeDatabase);
   const activeTab = tabs.find(t => t.id === tabId);
+  const engine = connection?.type;
+  const engineEdits = !!engine && !isReadOnlyPreview(engine) && structureEditSupport(engine, 'add_column');
+  // Browse-only tabs opened from a foreign key stay read-only, like their data.
+  const editable = engineEdits && connection?.safetyMode !== 'Safe' && !activeTab?.originTabId;
   const [loading, setLoading] = useState(false);
   const structure = activeTab?.tableStructure;
 
@@ -58,9 +66,21 @@ export const TabContentStructure = ({ tableName, connectionId, tabId }: TabConte
     );
   }
 
+  if (editable && engine) {
+    return (
+      <StructureEditor tabId={tabId} connectionId={connectionId} tableName={tableName} engine={engine}
+        database={activeTab?.database || activeDatabase || connection?.database || ''} structure={structure} />
+    );
+  }
+
   return (
     <div className="flex-1 overflow-auto bg-background p-6">
       <div className="max-w-5xl mx-auto space-y-8">
+        {engineEdits && connection?.safetyMode === 'Safe' && (
+          <p role="status" className="rounded border border-border bg-sidebar px-3 py-2 text-xs text-text-secondary">
+            Structure editing is off because this connection is read-only. Change its safety setting to edit tables.
+          </p>
+        )}
         
         {/* Columns Section */}
         <section>
