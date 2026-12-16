@@ -228,6 +228,7 @@ fn structure(connection: &Connection, table: &str) -> Result<TableStructure> {
                 // DuckDB does not allow references to another schema.
                 target_table: postgres_table::encode(&schema, &row.get::<_, Option<String>>(4)?.unwrap_or_default()),
                 target_columns: names(row.get(5)?),
+                ..Default::default()
             }),
             _ => {}
         }
@@ -249,6 +250,7 @@ fn structure(connection: &Connection, table: &str) -> Result<TableStructure> {
                 is_nullable: row.get(2)?,
                 default_value: row.get(3)?,
                 comment: row.get(4)?,
+                ..Default::default()
             })
         })?
         .collect::<duckdb::Result<Vec<_>>>()?;
@@ -270,6 +272,7 @@ fn structure(connection: &Connection, table: &str) -> Result<TableStructure> {
                 columns: expressions.split(", ").map(|name| name.trim_matches(['\'', '"']).to_string()).collect(),
                 is_unique: row.get(1)?,
                 index_type: "ART".to_string(),
+                ..Default::default()
             })
         })?
         .collect::<duckdb::Result<Vec<_>>>()?;
@@ -305,6 +308,7 @@ fn ai_tables(connection: &Connection) -> Result<Vec<AiSchemaTable>> {
                 default_value: row.get(6)?,
                 is_primary_key: row.get(7)?,
                 comment: None,
+                ..Default::default()
             });
         }
     }

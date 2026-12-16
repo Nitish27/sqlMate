@@ -248,6 +248,7 @@ impl Session {
                         .map(str::to_owned),
                     // ClickHouse sorting keys are not guaranteed to be unique.
                     is_primary_key: false,
+                    ..Default::default()
                 })
             })
             .collect::<Result<_>>()?;

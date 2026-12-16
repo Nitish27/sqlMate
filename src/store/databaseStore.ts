@@ -56,6 +56,15 @@ export interface TableColumnStructure {
   default_value: string | null;
   is_primary_key: boolean;
   comment: string | null;
+  /** Exact declared type, such as `character varying(255)`. Empty when the engine does not report it. */
+  full_type?: string;
+  /** The default as SQL text that can be written back. */
+  default_sql?: string | null;
+  extra?: string | null;
+  charset?: string | null;
+  collation?: string | null;
+  /** Why the structure editor may not change this column's type, nullability or default. */
+  locked?: string | null;
 }
 
 export type SidebarItemType = 'Table' | 'View' | 'Function' | 'Procedure';
@@ -78,6 +87,9 @@ export interface TableIndexStructure {
   columns: string[];
   is_unique: boolean;
   index_type: string;
+  is_primary?: boolean;
+  /** The constraint that owns this index. */
+  constraint?: string | null;
 }
 
 export interface TableConstraintStructure {
@@ -91,6 +103,8 @@ export interface ForeignKeyStructure {
   source_columns: string[];
   target_table: string;
   target_columns: string[];
+  on_update?: string | null;
+  on_delete?: string | null;
 }
 
 export interface TableStructure {

@@ -129,6 +129,7 @@ impl Driver for MySql {
                 default_value: row.get(6),
                 is_primary_key: row.get::<String, _>(7) == "PRI",
                 comment: None,
+                ..Default::default()
             });
         }
 
@@ -162,6 +163,7 @@ impl Driver for MySql {
                 default_value: row.get(3),
                 is_primary_key: row.get::<String, _>(4) == "PRI",
                 comment: row.get(5),
+                ..Default::default()
             })
             .collect();
 
@@ -184,6 +186,7 @@ impl Driver for MySql {
                     columns: vec![],
                     is_unique: non_unique == 0,
                     index_type: row.get("Index_type"),
+                    ..Default::default()
                 });
             entry.columns.push(column);
         }

@@ -57,7 +57,7 @@ jobs:
       - name: Run PostgreSQL, MySQL, MariaDB and SSH tunnel smoke tests
         env:
           SQLMATE_SMOKE: "1"
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import --test sessions --test ssh_tunnel -- --ignored --skip benchmark
+        run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import --test sessions --test ssh_tunnel --test structure_edit -- --ignored --skip benchmark
 
       - name: Stop disposable databases
         if: always()

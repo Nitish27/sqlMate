@@ -13,6 +13,7 @@ mod tests {
                 default_value: None,
                 is_primary_key: name != "name",
                 comment: None,
+                ..Default::default()
             })
             .collect()
     }
@@ -52,6 +53,7 @@ mod tests {
             default_value: None,
             is_primary_key: false,
             comment: None,
+            ..Default::default()
         });
         let batch = RowMutationBatch {
             table_name: "company_targets".to_string(),
