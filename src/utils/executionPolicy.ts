@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { RowMutationBatch } from './rowMutations';
+import type { CreateTable, StructureChangeSet } from './structureEdits';
 import { useDatabaseStore } from '../store/databaseStore';
 import { connectionIdentity } from './connectionClarity';
 import { requestReview } from './actionReview';
@@ -9,13 +10,17 @@ export type ExecutionOperation =
   | { kind: 'sql'; payload: string }
   | { kind: 'row_changes'; payload: RowMutationBatch }
   | { kind: 'create_database'; payload: string }
-  | { kind: 'csv_import' | 'sql_import'; payload: Record<string, unknown> };
+  | { kind: 'csv_import' | 'sql_import'; payload: Record<string, unknown> }
+  | { kind: 'structure_changes'; payload: StructureChangeSet }
+  | { kind: 'create_table'; payload: CreateTable };
 
 export async function requestExecutionApproval(
   connectionId: string,
   expectedDatabase: string,
   operation: ExecutionOperation,
   action = 'Run',
+  /** What the review shows instead of a summary, such as the SQL a structure change will run. */
+  reviewDetails?: string,
 ): Promise<string | undefined> {
   const [database, mode] = await invoke<[string, 'Silent' | 'Alert' | 'Safe']>('get_execution_context', { connectionId });
   if (database !== expectedDatabase) {
@@ -30,7 +35,10 @@ export async function requestExecutionApproval(
     operation = structuredClone(operation);
     const connection = useDatabaseStore.getState().savedConnections.find(item => item.id === connectionId);
     const target = connection ? connectionIdentity({ ...connection, database }).description : database;
-    const details = operation.kind === 'sql' ? operation.payload
+    const details = reviewDetails !== undefined ? reviewDetails
+      : operation.kind === 'sql' ? operation.payload
+      : operation.kind === 'structure_changes' ? `Change table: ${operation.payload.table}`
+      : operation.kind === 'create_table' ? `Create table: ${operation.payload.name}`
       : operation.kind === 'row_changes' ? `Table: ${operation.payload.table_name}\n${operation.payload.changes.map(change => change.kind).join(', ')}`
       : operation.kind === 'create_database' ? `Create database: ${operation.payload}`
       : `${operation.kind === 'csv_import' ? 'Import CSV' : 'Import SQL'}: ${String(operation.payload.file_path || '')}`;
@@ -57,9 +65,10 @@ export async function invokeWithExecutionPolicy<T>(
   expectedDatabase: string,
   operation: ExecutionOperation,
   args: Record<string, unknown>,
+  reviewDetails?: string,
 ): Promise<T> {
   args = structuredClone(args);
-  const approvalToken = await requestExecutionApproval(connectionId, expectedDatabase, operation);
+  const approvalToken = await requestExecutionApproval(connectionId, expectedDatabase, operation, 'Run', reviewDetails);
   return invoke<T>(command, {
     ...args,
     connectionId,

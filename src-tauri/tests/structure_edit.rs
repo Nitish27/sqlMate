@@ -3,6 +3,10 @@
 use serde_json::{json, Value};
 use sqlmate_db_lib::core::connection_manager::ConnectionManager;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
+use sqlmate_db_lib::core::structure_edit::{
+    fingerprint, ColumnChange, ColumnDefinition, CreateTable, DefaultValue, IndexDefinition,
+    StructureChange, StructureChangeSet,
+};
 use sqlmate_db_lib::core::{
     ConnectionConfig, DatabaseType, TableColumnStructure, TableIndexStructure, TableStructure,
 };
@@ -263,4 +267,213 @@ async fn duckdb_reports_exact_types_defaults_and_indexes() {
     assert_eq!(price.default_sql.as_deref(), Some("1.5"));
     assert_eq!(price.comment.as_deref(), Some("Unit price"));
     assert_eq!(index(&structure, "items_name_price").columns, ["name", "price"]);
+}
+
+// Applying changes.
+
+impl Db {
+    async fn change(&self, table: &str, changes: Vec<StructureChange>) -> anyhow::Result<()> {
+        let base = fingerprint(&self.structure(table).await);
+        let set = StructureChangeSet { table: table.into(), base, changes };
+        QueryEngine::apply_structure_changes(&self.manager, &self.id, &set).await
+    }
+}
+
+fn text_column(name: &str) -> ColumnDefinition {
+    ColumnDefinition {
+        name: name.into(),
+        data_type: "varchar(20)".into(),
+        nullable: true,
+        default: DefaultValue::Literal { value: "none".into() },
+        comment: None,
+        identity: false,
+    }
+}
+
+/// Create a table, then add, rename, change and drop columns and add and drop an index, reading
+/// the structure back after each step.
+async fn round_trip(db: &Db, table: &str, reference: &str) {
+    let created = QueryEngine::create_table(&db.manager, &db.id, &CreateTable {
+        schema: None,
+        name: table.into(),
+        columns: vec![
+            ColumnDefinition { name: "id".into(), data_type: "integer".into(), nullable: false, default: DefaultValue::None, comment: None, identity: false },
+            text_column("label"),
+        ],
+        primary_key: vec!["id".into()],
+        indexes: vec![IndexDefinition { name: format!("{table}_label"), columns: vec!["label".into()], unique: false }],
+        foreign_keys: vec![],
+    })
+    .await
+    .unwrap();
+    assert_eq!(created, reference);
+    let structure = db.structure(reference).await;
+    assert_eq!(column(&structure, "label").default_sql.as_deref().map(|sql| sql.contains("'none'")), Some(true));
+
+    db.change(reference, vec![
+        StructureChange::DropIndex { name: format!("{table}_label") },
+        StructureChange::AddColumn { column: text_column("extra") },
+        StructureChange::RenameColumn { from: "label".into(), to: "title".into() },
+        StructureChange::DropColumn { name: "extra".into() },
+    ])
+    .await
+    .unwrap();
+    let structure = db.structure(reference).await;
+    let names: Vec<&str> = structure.columns.iter().map(|column| column.name.as_str()).collect();
+    assert_eq!(names, ["id", "title"]);
+    assert!(structure.indexes.iter().all(|index| index.name != format!("{table}_label")));
+
+    db.change(reference, vec![StructureChange::AddIndex {
+        index: IndexDefinition { name: format!("{table}_title"), columns: vec!["title".into()], unique: true },
+    }])
+    .await
+    .unwrap();
+    assert!(index(&db.structure(reference).await, &format!("{table}_title")).is_unique);
+}
+
+/// Change a column's type, nullability and default, and read it back.
+async fn alter_round_trip(db: &Db, reference: &str) {
+    alter_to(db, reference, "varchar(50)", "50").await;
+}
+
+async fn alter_to(db: &Db, reference: &str, data_type: &str, expected: &str) {
+    db.change(reference, vec![StructureChange::AlterColumn(ColumnChange {
+        name: "title".into(),
+        data_type: Some(data_type.into()),
+        nullable: Some(false),
+        default: Some(DefaultValue::Literal { value: "x".into() }),
+        comment: None,
+    })])
+    .await
+    .unwrap();
+    let structure = db.structure(reference).await;
+    let title = column(&structure, "title");
+    assert!(title.full_type.contains(expected), "{}", title.full_type);
+    assert!(!title.is_nullable);
+    assert!(title.default_sql.as_deref().unwrap().contains('x'));
+}
+
+#[tokio::test]
+#[ignore = "requires SQLMATE_SMOKE=1 and the smoke Compose stack"]
+async fn postgres_applies_structure_changes() {
+    let db = Db::server(POSTGRES).await;
+    let table = unique("edit");
+    let reference = format!("\"public\".\"{table}\"");
+    round_trip(&db, &table, &reference).await;
+    alter_round_trip(&db, &reference).await;
+    db.run(&format!("DROP TABLE {table}")).await;
+}
+
+#[tokio::test]
+#[ignore = "requires SQLMATE_SMOKE=1 and the smoke Compose stack"]
+async fn mysql_and_mariadb_apply_structure_changes() {
+    for server in [MYSQL, MARIADB] {
+        let db = Db::server(server).await;
+        let table = unique("edit");
+        round_trip(&db, &table, &table).await;
+        alter_round_trip(&db, &table).await;
+        db.run(&format!("DROP TABLE {table}")).await;
+    }
+}
+
+#[tokio::test]
+async fn sqlite_applies_structure_changes() {
+    let db = Db::sqlite().await;
+    round_trip(&db, "edit", "edit").await;
+    let error = db.change("edit", vec![StructureChange::AlterColumn(ColumnChange { name: "title".into(), nullable: Some(false), ..Default::default() })]).await.unwrap_err();
+    assert!(error.to_string().contains("rebuild"), "{error}");
+}
+
+#[tokio::test]
+async fn duckdb_applies_structure_changes() {
+    let db = Db::duckdb().await;
+    let reference = "\"main\".\"edit\"";
+    round_trip(&db, "edit", reference).await;
+    db.change(reference, vec![StructureChange::DropIndex { name: "edit_title".into() }]).await.unwrap();
+    // DuckDB ignores lengths, so change to a different type.
+    alter_to(&db, reference, "VARCHAR[]", "VARCHAR[]").await;
+}
+
+/// Changing nullability makes MySQL restate the column; nothing else about it may change.
+#[tokio::test]
+#[ignore = "requires SQLMATE_SMOKE=1 and the smoke Compose stack"]
+async fn mysql_keeps_column_attributes_when_restating_a_column() {
+    for server in [MYSQL, MARIADB] {
+        let db = Db::server(server).await;
+        let table = unique("keep");
+        db.run(&format!(
+            "CREATE TABLE {table} (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'it''s' COMMENT 'c',
+                updated TIMESTAMP(3) NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+            )"
+        ))
+        .await;
+        let before = db.structure(&table).await;
+        db.change(&table, vec![
+            StructureChange::AlterColumn(ColumnChange { name: "name".into(), nullable: Some(true), ..Default::default() }),
+            StructureChange::AlterColumn(ColumnChange { name: "updated".into(), comment: Some("Last change".into()), ..Default::default() }),
+        ])
+        .await
+        .unwrap();
+        let after = db.structure(&table).await;
+        let (old, new) = (column(&before, "name"), column(&after, "name"));
+        assert!(new.is_nullable);
+        assert_eq!((&new.full_type, &new.charset, &new.collation, &new.default_sql, &new.comment),
+                   (&old.full_type, &old.charset, &old.collation, &old.default_sql, &old.comment));
+        let (old, new) = (column(&before, "updated"), column(&after, "updated"));
+        assert_eq!((&new.full_type, &new.default_sql, &new.extra), (&old.full_type, &old.default_sql, &old.extra));
+        assert_eq!(new.comment.as_deref(), Some("Last change"));
+        db.change(&table, vec![StructureChange::AlterColumn(ColumnChange { name: "id".into(), comment: Some("Key".into()), ..Default::default() })])
+            .await
+            .unwrap();
+        assert_eq!(column(&db.structure(&table).await, "id").extra.as_deref(), Some("auto_increment"));
+        db.run(&format!("DROP TABLE {table}")).await;
+    }
+}
+
+/// The second statement fails, so the first must not stay applied.
+async fn failed_change_leaves_nothing(db: &Db, reference: &str) {
+    let error = db
+        .change(reference, vec![
+            StructureChange::AddColumn { column: text_column("kept") },
+            StructureChange::AddIndex { index: IndexDefinition { name: "bad".into(), columns: vec!["title".into()], unique: true } },
+        ])
+        .await
+        .unwrap_err();
+    assert!(!error.to_string().is_empty());
+    let structure = db.structure(reference).await;
+    assert!(structure.columns.iter().all(|column| column.name != "kept"), "first statement stayed applied");
+}
+
+#[tokio::test]
+#[ignore = "requires SQLMATE_SMOKE=1 and the smoke Compose stack"]
+async fn postgres_rolls_back_a_failed_change() {
+    let db = Db::server(POSTGRES).await;
+    let table = unique("fail");
+    db.run(&format!("CREATE TABLE {table} (id integer, title text); INSERT INTO {table} VALUES (1, 'a'), (2, 'a')")).await;
+    failed_change_leaves_nothing(&db, &format!("\"public\".\"{table}\"")).await;
+    db.run(&format!("DROP TABLE {table}")).await;
+}
+
+#[tokio::test]
+async fn sqlite_and_duckdb_roll_back_a_failed_change() {
+    let sqlite = Db::sqlite().await;
+    sqlite.run("CREATE TABLE fail (id INTEGER, title TEXT); INSERT INTO fail VALUES (1, 'a'), (2, 'a')").await;
+    failed_change_leaves_nothing(&sqlite, "fail").await;
+    let duckdb = Db::duckdb().await;
+    duckdb.run("CREATE TABLE fail (id INTEGER, title VARCHAR); INSERT INTO fail VALUES (1, 'a'), (2, 'a')").await;
+    failed_change_leaves_nothing(&duckdb, "\"main\".\"fail\"").await;
+}
+
+#[tokio::test]
+async fn a_change_made_from_an_older_structure_is_refused() {
+    let db = Db::sqlite().await;
+    db.run("CREATE TABLE t (id INTEGER, name TEXT)").await;
+    let base = fingerprint(&db.structure("t").await);
+    db.run("ALTER TABLE t ADD COLUMN other TEXT").await;
+    let set = StructureChangeSet { table: "t".into(), base, changes: vec![StructureChange::DropColumn { name: "name".into() }] };
+    let error = QueryEngine::apply_structure_changes(&db.manager, &db.id, &set).await.unwrap_err();
+    assert!(error.to_string().contains("changed since"), "{error}");
+    assert!(db.structure("t").await.columns.iter().any(|column| column.name == "name"));
 }

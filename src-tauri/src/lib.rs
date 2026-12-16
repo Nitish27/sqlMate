@@ -16,6 +16,7 @@ use crate::core::data_compare::{
 };
 use crate::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
 use crate::core::query_engine::QueryEngine;
+use crate::core::structure_edit::{CreateTable, Plan, StructureChangeSet};
 use crate::core::dialect::Dialect;
 use crate::core::query_parameters::{compile_query, QueryParameter};
 use crate::core::relationships::{get_relationships as read_relationships, Relationship};
@@ -1006,6 +1007,78 @@ async fn commit_row_changes(
     Ok(affected_rows)
 }
 
+/// The SQL a set of structure changes would run. Reads only.
+#[tauri::command]
+async fn plan_structure_changes(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    change_set: StructureChangeSet,
+) -> Result<Plan, String> {
+    QueryEngine::plan_structure_changes(&state.connection_manager, &connection_id, &change_set)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn apply_structure_changes(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    change_set: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<(), String> {
+    let (_guard, _) = authorize_execution(
+        &state,
+        connection_id,
+        &expected_database,
+        &Operation::StructureChanges(change_set.clone()),
+        approval_token,
+    )
+    .await?;
+    let change_set: StructureChangeSet = serde_json::from_value(change_set).map_err(|e| e.to_string())?;
+    let result = QueryEngine::apply_structure_changes(&state.connection_manager, &connection_id, &change_set).await;
+    // Clear the cache even after a failure: someone else may have changed the table.
+    invalidate_ai_schema_cache(&state, &connection_id).await;
+    result.map_err(|error| error.to_string())
+}
+
+/// The SQL that creating a table would run. Reads nothing.
+#[tauri::command]
+async fn plan_create_table(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    spec: CreateTable,
+) -> Result<Plan, String> {
+    QueryEngine::plan_create_table(&state.connection_manager, &connection_id, &spec)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Creates a table and returns its name as the sidebar names tables.
+#[tauri::command]
+async fn create_table(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    spec: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<String, String> {
+    let (_guard, _) = authorize_execution(
+        &state,
+        connection_id,
+        &expected_database,
+        &Operation::CreateTable(spec.clone()),
+        approval_token,
+    )
+    .await?;
+    let spec: CreateTable = serde_json::from_value(spec).map_err(|e| e.to_string())?;
+    let table = QueryEngine::create_table(&state.connection_manager, &connection_id, &spec)
+        .await
+        .map_err(|error| error.to_string())?;
+    invalidate_ai_schema_cache(&state, &connection_id).await;
+    Ok(table)
+}
+
 #[tauri::command]
 async fn export_table_data(
     state: State<'_, AppState>,
@@ -1484,6 +1557,10 @@ pub fn run() {
             get_sql_completion_tables,
             get_sql_completion_columns,
             commit_row_changes,
+            plan_structure_changes,
+            apply_structure_changes,
+            plan_create_table,
+            create_table,
             row_drafts::load_row_draft,
             row_drafts::save_row_draft,
             row_drafts::delete_row_draft,

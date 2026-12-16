@@ -264,6 +264,22 @@ impl Driver for MySql {
         })
     }
 
+    async fn apply_ddl(&self, statements: &[String]) -> Result<()> {
+        // MySQL cannot roll back structure changes; the planner sends one statement, which the
+        // server applies completely or not at all.
+        let mut connection = self.pool.acquire().await?;
+        connection.execute(sqlx::raw_sql("SET SESSION lock_wait_timeout = 5")).await?;
+        let mut result = Ok(());
+        for sql in statements {
+            if let Err(error) = connection.execute(sqlx::raw_sql(AssertSqlSafe(sql.as_str()))).await {
+                result = Err(error.into());
+                break;
+            }
+        }
+        connection.execute(sqlx::raw_sql("SET SESSION lock_wait_timeout = DEFAULT")).await?;
+        result
+    }
+
     async fn sidebar(&self) -> Result<Vec<SidebarItem>> {
         let mut items = Vec::new();
         // Tables and Views

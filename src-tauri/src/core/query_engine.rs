@@ -1,6 +1,7 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
 use crate::core::drivers::Page;
+use crate::core::structure_edit::{self, CreateTable, Plan, StructureChangeSet};
 use crate::core::tab_session::{self, Emit, QueryEvent, QueryRun};
 use crate::core::{
     connection_manager::ConnectionManager, AiSchemaTable, FilterConfig, QueryPlanResult,
@@ -8,7 +9,7 @@ use crate::core::{
     TableStructure,
 };
 use crate::exporter::table_export::{export_table, Format, Selection};
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use sqlx::postgres::types::Oid;
 use std::time::Instant;
@@ -18,6 +19,18 @@ use uuid::Uuid;
 pub(crate) const MAX_QUERY_RESULT_ROWS: u64 = 10_000;
 
 pub struct QueryEngine;
+
+/// Explains a lock timeout, which is what a structure change meets when another session, often
+/// a query tab with an open transaction, is using the table.
+fn in_use(error: anyhow::Error) -> anyhow::Error {
+    let text = error.to_string();
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("lock timeout") || lower.contains("lock wait timeout") || lower.contains("database is locked") {
+        anyhow!("The table is in use by another session, possibly an open transaction in a query tab. Finish it and try again. ({text})")
+    } else {
+        error
+    }
+}
 
 impl QueryEngine {
     pub async fn explain_query(
@@ -172,6 +185,53 @@ impl QueryEngine {
         table_name: &str,
     ) -> Result<TableStructure> {
         manager.driver(connection_id).await?.structure(table_name).await
+    }
+
+    /// The SQL a set of structure changes would run, read from the table as it is now.
+    pub async fn plan_structure_changes(
+        manager: &ConnectionManager,
+        connection_id: &Uuid,
+        set: &StructureChangeSet,
+    ) -> Result<Plan> {
+        let dialect = Dialect::of(manager, connection_id).await?;
+        let live = manager.driver(connection_id).await?.structure(&set.table).await?;
+        structure_edit::plan(dialect, &live, set)
+    }
+
+    /// Reads the table again and refuses if it changed since the edits started, then plans and
+    /// runs the changes, all or nothing where the engine can.
+    pub async fn apply_structure_changes(
+        manager: &ConnectionManager,
+        connection_id: &Uuid,
+        set: &StructureChangeSet,
+    ) -> Result<()> {
+        let dialect = Dialect::of(manager, connection_id).await?;
+        let driver = manager.driver(connection_id).await?;
+        let live = driver.structure(&set.table).await?;
+        if structure_edit::fingerprint(&live) != set.base {
+            bail!("The table changed since you started editing. Reload it and make your changes again.");
+        }
+        let plan = structure_edit::plan(dialect, &live, set)?;
+        driver.apply_ddl(&plan.statements).await.map_err(in_use)
+    }
+
+    pub async fn plan_create_table(
+        manager: &ConnectionManager,
+        connection_id: &Uuid,
+        spec: &CreateTable,
+    ) -> Result<Plan> {
+        structure_edit::plan_create(Dialect::of(manager, connection_id).await?, spec)
+    }
+
+    /// Creates a table and returns its name as the sidebar names tables.
+    pub async fn create_table(
+        manager: &ConnectionManager,
+        connection_id: &Uuid,
+        spec: &CreateTable,
+    ) -> Result<String> {
+        let plan = Self::plan_create_table(manager, connection_id, spec).await?;
+        manager.driver(connection_id).await?.apply_ddl(&plan.statements).await.map_err(in_use)?;
+        Ok(plan.table)
     }
 
     #[allow(clippy::too_many_arguments)]

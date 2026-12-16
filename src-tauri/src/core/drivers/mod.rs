@@ -112,6 +112,11 @@ pub trait Driver: Send + Sync {
     async fn explain(&self, _sql: &str) -> Result<Value> {
         bail!("Query plans are not available for this engine")
     }
+
+    /// Runs structure changes planned by `structure_edit`, all or nothing where the engine can.
+    async fn apply_ddl(&self, _statements: &[String]) -> Result<()> {
+        bail!("Structure changes are not available for this engine")
+    }
 }
 
 impl ConnectionManager {

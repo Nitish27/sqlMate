@@ -311,6 +311,17 @@ impl Driver for Postgres {
         })
     }
 
+    async fn apply_ddl(&self, statements: &[String]) -> Result<()> {
+        // PostgreSQL changes structure inside a transaction, so a failure undoes every statement.
+        let mut transaction = self.pool.begin().await?;
+        transaction.execute(sqlx::raw_sql("SET LOCAL lock_timeout = '5s'")).await?;
+        for sql in statements {
+            transaction.execute(sqlx::raw_sql(AssertSqlSafe(sql.as_str()))).await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
     async fn sidebar(&self) -> Result<Vec<SidebarItem>> {
         let mut items = Vec::new();
         // Discovery uses schema visibility; PostgreSQL still checks permissions when using an object.

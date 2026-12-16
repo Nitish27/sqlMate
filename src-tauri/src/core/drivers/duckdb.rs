@@ -323,6 +323,23 @@ impl Driver for DuckDb {
         Ok(vec![self.path.clone()])
     }
 
+    async fn apply_ddl(&self, statements: &[String]) -> Result<()> {
+        let statements = statements.to_vec();
+        self.database
+            .run(move |connection| {
+                connection.execute_batch("BEGIN TRANSACTION")?;
+                for sql in &statements {
+                    if let Err(error) = connection.execute_batch(sql) {
+                        connection.execute_batch("ROLLBACK").ok();
+                        return Err(error.into());
+                    }
+                }
+                connection.execute_batch("COMMIT")?;
+                Ok(())
+            })
+            .await
+    }
+
     async fn sidebar(&self) -> Result<Vec<SidebarItem>> {
         self.database
             .run(|connection| {

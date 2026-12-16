@@ -238,6 +238,15 @@ impl Driver for Sqlite {
         })
     }
 
+    async fn apply_ddl(&self, statements: &[String]) -> Result<()> {
+        let mut transaction = self.pool.begin().await?;
+        for sql in statements {
+            transaction.execute(sqlx::raw_sql(AssertSqlSafe(sql.as_str()))).await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
     async fn sidebar(&self) -> Result<Vec<SidebarItem>> {
         let mut items = Vec::new();
         let sql = "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name;";
