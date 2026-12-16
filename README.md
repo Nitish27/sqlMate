@@ -34,6 +34,7 @@
 - **ClickHouse (read-only preview)**: Use verified HTTPS to browse tables and views, inspect columns, page through rows, and run bounded SELECT queries. Chart and export loaded query results using the existing result tools.
 - **SQL Server (read-only preview)**: Connect to one database per profile using a SQL login with read-only permissions. Browse schema-qualified tables and views, inspect columns, page through rows, and run one bounded T-SQL `SELECT` at a time.
 - **DuckDB**: Open an existing `.duckdb` file to run any SQL, filter and edit rows, inspect query plans, import CSV and SQL files, and export tables as CSV, JSON, SQL, or Parquet. See [DuckDB Files](#duckdb-files).
+- **Table Structure Editor**: Create tables and change their columns, primary key, indexes, and foreign keys from the **Structure** view, on PostgreSQL, MySQL, MariaDB, SQLite, and DuckDB. Changes wait in a footer that shows the exact SQL; nothing runs until you apply it. See [Editing Table Structure](#editing-table-structure).
 - **Transactions per Tab**: Each query tab keeps its own database session on PostgreSQL, MySQL, MariaDB, SQLite, and DuckDB. `BEGIN`, `COMMIT`, `ROLLBACK`, temporary tables, and session settings work as they do in the database's own client. An open transaction is marked on the tab, with **Commit** and **Roll back** in the editor.
 - **AI Assistant**: Generate, explain, and fix SQL with your own Gemini, Groq, Claude, or OpenAI API key. Review the outbound request and proposed SQL before use.
 - **Modern Sidebar Experience**:
@@ -98,6 +99,17 @@ In the connection editor, enable SSH, enter the host and port, and choose **Chec
 Existing SSH connections need this one-time review. SqlMate stores the trusted fingerprint per connection and does not import your OpenSSH `known_hosts` file. If a key changes, confirm the reason and new fingerprint with your administrator before replacing it. If you cannot confirm it, do not connect.
 
 To sign in, use a password, a private key file (with a passphrase if it has one), or the keys in your running SSH agent.
+
+### Editing Table Structure
+
+Open a table's **Structure** view to rename, add, drop, or change columns, set the primary key, and add or drop indexes and foreign keys. To create a table, select **+** next to the object search in the sidebar. Changes wait in the footer at the bottom, which shows the SQL that will run. Nothing changes until you select **Apply** (or **Create table**).
+
+- Applying follows the connection's safety setting. With **Confirm queries & writes**, you review the SQL first. Dropping a column, index, foreign key, or primary key always asks again, because dropped data cannot be recovered. **Read-only** connections show the structure without editing.
+- Before applying, SqlMate reads the table again. If someone else changed it since you started editing, nothing is applied; reload the structure and make your changes again.
+- PostgreSQL, SQLite, and DuckDB apply all changes in one transaction: if one fails, none are kept. MySQL and MariaDB apply them in a single `ALTER TABLE` statement, which cannot be undone once it has run. On PostgreSQL, MySQL, and MariaDB, if another session is holding the table, SqlMate stops after five seconds instead of waiting for it.
+- **SQLite** can create tables, add, rename, and drop columns, and add and drop indexes. Other changes require SQLite to rebuild the table, which SqlMate does not do yet; those fields are shown as unavailable, with the reason.
+- **DuckDB** cannot add or drop foreign keys on an existing table or drop a primary key. It cannot rename, drop, or change the type of a column while the table has an index; drop the indexes in the same change, and add them again afterwards. New DuckDB tables cannot have automatically numbered columns yet.
+- Changing a column type can rewrite the whole table, which locks a large table for a long time. The footer warns about this before you apply.
 
 ### DuckDB Files
 
