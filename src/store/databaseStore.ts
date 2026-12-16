@@ -35,7 +35,7 @@ import { parseRowDraftContext, waitForRowDraftWrites } from '../utils/rowDrafts'
 const sidebarRequests = new Map<string, Promise<void>>();
 const queuedSidebarRefreshes = new Set<string>();
 
-export type TabType = 'table' | 'query' | 'structure';
+export type TabType = 'table' | 'query' | 'structure' | 'new_table';
 
 export interface FilterConfig {
   id: string;
@@ -423,6 +423,8 @@ export const hasPendingSavedQueryWrites = () => pendingSavedQueryWrites > 0;
 export const waitForSavedQueryWrites = () => savedQueryWriteQueue;
 
 let closingTabs = false;
+
+const closesOnDatabaseSwitch = (tab: Tab) => tab.type === 'table' || tab.type === 'new_table';
 
 async function reviewTabClose(ids: string[]) {
   await waitForSavedQueryWrites();
@@ -920,6 +922,16 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     if (activeConnectionId && db) {
       const tabs = get().tabs.filter(tab => tab.connectionId === activeConnectionId);
       if (!await resolveOpenTransactions(tabs, 'Switching the database')) return;
+      // Table and New table tabs belong to the old database and close on switch: unapplied structure edits would go with them.
+      const closing = tabs.filter(closesOnDatabaseSwitch);
+      const structureChanges = closing.reduce((count, tab) => count + structureDraftChangeCount(tab.id), 0);
+      if (structureChanges > 0) {
+        const action = await requestReview({ title: `Switch to ${db}?`,
+          description: `Open tabs have ${structureChanges} structure change${structureChanges === 1 ? '' : 's'} that ${structureChanges === 1 ? 'is' : 'are'} not applied. Switching closes those tabs.`,
+          actions: [{ id: 'discard', label: 'Switch and discard changes', destructive: true }],
+        });
+        if (action !== 'discard') return;
+      }
       await invoke('switch_database', { connectionId: activeConnectionId, dbName: db });
       useDatabaseStore.getState().fetchSidebarItems(activeConnectionId);
     }
@@ -929,7 +941,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
         return { activeDatabases: { ...state.activeDatabases, [activeConnectionId]: db } };
       }
       // Close tabs related to tables of the previous database for this connection
-      const newTabs = state.tabs.filter(t => t.type !== 'table' || t.connectionId !== state.activeConnectionId);
+      const newTabs = state.tabs.filter(t => !closesOnDatabaseSwitch(t) || t.connectionId !== state.activeConnectionId);
+      state.tabs.filter(t => !newTabs.includes(t)).forEach(t => setStructureDraft(t.id, null));
       
       let newActiveTabId = state.activeTabId;
       if (newActiveTabId && !newTabs.find(t => t.id === newActiveTabId)) {

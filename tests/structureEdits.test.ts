@@ -4,6 +4,7 @@ import type { TableStructure } from '../src/store/databaseStore.ts';
 import {
   addColumn, addForeignKey, addIndex, changesFromDraft, defaultColumnType, draftFromStructure, getStructureDraft,
   setStructureDraft, structureDraftChangeCount, structureEditSupport, typeSuggestions, unavailableReason,
+  createTableFromDraft, newTableDraft,
 } from '../src/utils/structureEdits.ts';
 
 const users = (): TableStructure => ({
@@ -135,4 +136,33 @@ test('unavailable changes explain why, and new columns start with a type the eng
   assert.equal(unavailableReason('Postgres', 'alter_column'), null);
   assert.equal(defaultColumnType('MySql'), 'varchar(255)');
   assert.ok(typeSuggestions('Postgres').includes('jsonb'));
+});
+
+test('a new table starts with a numbered id key and becomes a create request', () => {
+  const draft = newTableDraft('Postgres');
+  assert.deepEqual(draft.columns.map(column => [column.name, column.data_type, column.primaryKey, column.identity]), [['id', 'integer', true, true]]);
+  const title = addColumn(draft, 'text');
+  title.name = 'title';
+  title.nullable = false;
+  const removed = addColumn(draft, 'text');
+  removed.name = 'gone';
+  removed.dropped = true;
+  const index = addIndex(draft);
+  index.name = 'by_title';
+  index.columns = ['title'];
+  assert.deepEqual(createTableFromDraft(' crm ', 'tasks', draft), {
+    schema: 'crm',
+    name: 'tasks',
+    columns: [
+      { name: 'id', data_type: 'integer', nullable: false, default: { kind: 'none' }, comment: null, identity: true },
+      { name: 'title', data_type: 'text', nullable: false, default: { kind: 'none' }, comment: null, identity: false },
+    ],
+    primary_key: ['id'],
+    indexes: [{ name: 'by_title', columns: ['title'], unique: false }],
+    foreign_keys: [],
+  });
+  assert.equal(createTableFromDraft('', 'tasks', draft).schema, null);
+  assert.equal(newTableDraft('Sqlite').columns[0].data_type, 'INTEGER');
+  // DuckDB needs a sequence to number rows, which SqlMate does not create.
+  assert.equal(newTableDraft('DuckDb').columns[0].identity, false);
 });

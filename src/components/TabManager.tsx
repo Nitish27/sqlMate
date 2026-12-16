@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import * as ContextMenu from '@radix-ui/react-context-menu';
-import { LoaderCircle, X, Layout, Terminal, Settings } from 'lucide-react';
+import { LoaderCircle, X, Layout, Terminal, Settings, Plus } from 'lucide-react';
 import { useDatabaseStore, TabType } from '../store/databaseStore';
 import { getTabDragPreview, type TabDragBounds } from '../utils/tabReordering';
 import { useRecoveryStore } from '../store/recoveryStore';
@@ -40,6 +40,7 @@ const TabIcon = ({ type, size = 12 }: { type: TabType; size?: number }) => {
     case 'table': return <Layout size={size} />;
     case 'query': return <Terminal size={size} />;
     case 'structure': return <Settings size={size} />;
+    case 'new_table': return <Plus size={size} />;
     default: return <Layout size={size} />;
   }
 };

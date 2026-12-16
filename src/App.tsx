@@ -7,6 +7,7 @@ import { TabManager } from "./components/TabManager";
 import { RecoveryBar } from "./components/RecoveryBar";
 import { TabContentTable } from "./components/TabContentTable";
 import { TabContentQuery } from "./components/TabContentQuery";
+import { TabContentNewTable } from "./components/TabContentNewTable";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { ConnectionModal } from "./components/ConnectionModal";
 import { DatabaseSelectorModal } from "./components/DatabaseSelectorModal";
@@ -217,6 +218,9 @@ function App() {
                               tableName={activeTab.tableName || ''}
                               connectionId={activeTab.connectionId}
                             />
+                          )}
+                          {activeTab?.type === 'new_table' && (
+                            <TabContentNewTable key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />
                           )}
                           {/* A running query keeps its tab mounted, so switching tabs does not cancel it. */}
                           {tabs.filter(tab => tab.type === 'query' && (tab.id === activeTab?.id || runningTabs[tab.id])).map(tab => (

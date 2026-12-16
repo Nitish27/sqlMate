@@ -11,9 +11,10 @@ import { tableStructureCache } from '../utils/tableStructureCache';
 import { sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
 import type { ConnectionType } from '../utils/connectionTypes';
 import {
-  addColumn, addForeignKey, addIndex, changesFromDraft, defaultColumnType, draftFromStructure, getStructureDraft,
-  liveDefault, liveType, setStructureDraft, structureEditSupport, typeSuggestions, unavailableReason,
-  type DraftColumn, type DraftDefault, type StructureChangeSet, type StructureDraftEntry, type StructurePlan,
+  addColumn, addForeignKey, addIndex, changesFromDraft, createTableFromDraft, defaultColumnType, draftFromStructure,
+  emptyTable, getStructureDraft, liveDefault, liveType, newTableDraft, setStructureDraft, structureEditSupport,
+  typeSuggestions, unavailableReason,
+  type CreateTable, type DraftColumn, type DraftDefault, type StructureChangeSet, type StructureDraftEntry, type StructurePlan,
 } from '../utils/structureEdits';
 
 interface StructureEditorProps {
@@ -22,8 +23,10 @@ interface StructureEditorProps {
   tableName: string;
   database: string;
   engine: ConnectionType;
-  /** The structure as last read. */
-  structure: TableStructure;
+  /** The structure as last read. Left out when creating a table. */
+  structure?: TableStructure;
+  /** Create a new table instead of changing `tableName`. */
+  create?: boolean;
 }
 
 const ACTIONS = ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT'];
@@ -36,21 +39,28 @@ const addButton = 'flex items-center gap-1 rounded border border-border px-2 py-
 const reviewText = (statements: string[]) => statements.map(statement => `${statement};`).join('\n\n');
 const splitNames = (text: string) => text.split(',').map(name => name.trim()).filter(Boolean);
 
-export function StructureEditor({ tabId, connectionId, tableName, database, engine, structure }: StructureEditorProps) {
+export function StructureEditor({ tabId, connectionId, tableName, database, engine, structure, create = false }: StructureEditorProps) {
   const { triggerRefresh, updateTab } = useDatabaseStore();
   const sidebarItems = useDatabaseStore(state => state.sidebarItems[connectionId]);
   const [, rerender] = useReducer((count: number) => count + 1, 0);
+  // Bumped by Discard, so a fresh draft is made even when the structure did not change.
+  const [generation, setGeneration] = useState(0);
   const entry: StructureDraftEntry = useMemo(() => {
     // Keep edits made earlier in this session, even if the table was read again since.
     const existing = getStructureDraft(tabId);
     if (existing) return existing;
-    const fresh = { base: structure, draft: draftFromStructure(structure) };
+    const fresh: StructureDraftEntry = create
+      ? { base: emptyTable(), draft: newTableDraft(engine), create: { schema: engine === 'Postgres' ? 'public' : engine === 'DuckDb' ? 'main' : '', name: '' } }
+      : { base: structure ?? emptyTable(), draft: draftFromStructure(structure ?? emptyTable()) };
     setStructureDraft(tabId, fresh);
     return fresh;
-  }, [tabId, structure]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabId, structure, create, engine, generation]);
   const { base, draft } = entry;
   const changes = changesFromDraft(base, draft);
-  const changesKey = JSON.stringify(changes);
+  const spec: CreateTable | null = entry.create ? createTableFromDraft(entry.create.schema, entry.create.name, draft) : null;
+  const changesKey = JSON.stringify(spec ?? changes);
+  const pending = spec ? 1 : changes.length;
   // The preview, with the changes it was made from: a preview for older edits is never used.
   const [planned, setPlanned] = useState<{ key: string; plan: StructurePlan | null; error: string | null } | null>(null);
   const current = planned?.key === changesKey ? planned : null;
@@ -58,25 +68,27 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
   const planError = current?.error ?? null;
   const [applyError, setApplyError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
-  const can = (kind: Parameters<typeof structureEditSupport>[1]) => structureEditSupport(engine, kind);
+  // A new table can have anything the engine allows in CREATE TABLE.
+  const can = (kind: Parameters<typeof structureEditSupport>[1]) => structureEditSupport(engine, spec ? 'create_table' : kind);
   const update = (edit: () => void) => {
     edit();
     setApplyError(null);
     rerender();
   };
-  const outdated = JSON.stringify(base) !== JSON.stringify(structure);
+  const outdated = !spec && !!structure && JSON.stringify(base) !== JSON.stringify(structure);
   const rowContext = rowDraftContext(connectionId, database, tableName);
   const rowEditsPending = (getSessionChanges(rowContext)?.size ?? 0) > 0;
 
   useEffect(() => {
-    if (!changes.length) {
+    if (!pending) {
       setPlanned(null);
       return;
     }
     let cancelled = false;
     const timer = setTimeout(() => {
       const changeSet: StructureChangeSet = { table: tableName, base: '', changes };
-      invoke<StructurePlan>('plan_structure_changes', { connectionId, changeSet })
+      (spec ? invoke<StructurePlan>('plan_create_table', { connectionId, spec })
+        : invoke<StructurePlan>('plan_structure_changes', { connectionId, changeSet }))
         .then(result => { if (!cancelled) setPlanned({ key: changesKey, plan: result, error: null }); })
         .catch(error => { if (!cancelled) setPlanned({ key: changesKey, plan: null, error: String(error) }); });
     }, 300);
@@ -87,13 +99,31 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
 
   const reload = () => {
     setStructureDraft(tabId, null);
+    setApplyError(null);
+    setGeneration(count => count + 1);
+    if (spec) return;
     tableStructureCache.invalidate(connectionId);
     updateTab(tabId, { tableStructure: undefined });
-    setApplyError(null);
   };
 
   const apply = async () => {
     if (!plan) return;
+    if (spec) {
+      setApplying(true);
+      setApplyError(null);
+      try {
+        const created = await invokeWithExecutionPolicy<string>('create_table', connectionId, database,
+          { kind: 'create_table', payload: spec }, { spec }, reviewText(plan.statements));
+        setStructureDraft(tabId, null);
+        updateTab(tabId, { type: 'table', tableName: created, title: tableDisplayName(created, engine), viewMode: 'structure', tableStructure: undefined });
+        triggerRefresh(true);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message !== 'Execution cancelled') setApplyError(message);
+        setApplying(false);
+      }
+      return;
+    }
     if ((getSessionChanges(rowContext)?.size ?? 0) > 0) {
       setApplyError('Save or discard the row changes in this table first.');
       return;
@@ -137,7 +167,8 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
     const commentReason = engine === 'Sqlite' ? 'SQLite has no column comments.'
       : engine === 'MySql' && original?.locked ? original.locked : alterReason;
     const dropReason = original ? unavailableReason(engine, 'drop_column') : null;
-    const keyReason = unavailableReason(engine, 'set_primary_key');
+    const keyReason = spec ? null : unavailableReason(engine, 'set_primary_key');
+    const identityReason = engine === 'DuckDb' ? 'DuckDB numbers rows with a sequence, which SqlMate cannot create yet.' : null;
     const disabled = column.dropped || applying;
     const label = column.name || 'new column';
     const setDefault = (value: DraftDefault) => update(() => { column.default = value; });
@@ -183,6 +214,13 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
             )}
           </div>
         </td>
+        {spec && (
+          <td className="px-2 py-1.5 text-center">
+            <input type="checkbox" aria-label={`${label} is numbered by the database`} checked={column.identity}
+              disabled={disabled || !!identityReason} title={identityReason ?? 'Numbered by the database (identity or auto-increment)'}
+              onChange={event => update(() => { column.identity = event.target.checked; })} />
+          </td>
+        )}
         <td className="px-2 py-1.5">
           <input className={cn(field, original && column.comment !== (original.comment ?? '') && changed)} value={column.comment}
             aria-label={`Comment on ${label}`} disabled={disabled || !!commentReason} title={commentReason ?? undefined}
@@ -232,6 +270,22 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
       <datalist id={tableList}>{tables.map(table => <option key={table} value={table}>{tableDisplayName(table, engine)}</option>)}</datalist>
       <div className="min-h-0 flex-1 overflow-auto p-6">
         <div className="mx-auto max-w-6xl space-y-8">
+          {entry.create && (
+            <section className="flex flex-wrap items-end gap-3">
+              {(engine === 'Postgres' || engine === 'DuckDb') && (
+                <label className="flex w-48 flex-col gap-1 text-[11px] text-text-secondary">
+                  Schema
+                  <input className={cn(field, 'font-mono')} value={entry.create.schema}
+                    onChange={event => update(() => { entry.create!.schema = event.target.value; })} />
+                </label>
+              )}
+              <label className="flex w-80 flex-col gap-1 text-[11px] text-text-secondary">
+                Table name
+                <input className={cn(field, 'font-mono')} value={entry.create.name} placeholder="new_table" autoFocus
+                  onChange={event => update(() => { entry.create!.name = event.target.value; })} />
+              </label>
+            </section>
+          )}
           {outdated && (
             <div role="status" className="flex items-center justify-between gap-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-warning-text">
               <span>The table changed since you started editing. Discard your edits to load the current structure.</span>
@@ -260,6 +314,7 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
                     <th className="px-2 py-2 font-medium">Type</th>
                     <th className="w-12 px-2 py-2 text-center font-medium">Null</th>
                     <th className="px-2 py-2 font-medium">Default</th>
+                    {spec && <th className="w-14 px-2 py-2 text-center font-medium" title="Numbered by the database">Auto</th>}
                     <th className="px-2 py-2 font-medium">Comment</th>
                     <th className="w-10 px-2 py-2" aria-label="Actions" />
                   </tr>
@@ -373,7 +428,7 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
             </div>
           </section>
 
-          {base.constraints.length > 0 && (
+          {!spec && base.constraints.length > 0 && (
             <section>
               <div className="mb-3 flex items-center gap-2 text-text-primary">
                 <ShieldAlert size={18} className="text-accent" />
@@ -393,7 +448,7 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
         </div>
       </div>
 
-      {changes.length > 0 && (
+      {pending > 0 && (
         <div className="flex h-64 shrink-0 flex-col">
           {!!plan?.warnings.length && (
             <ul className="space-y-0.5 border-t border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] text-warning-text">
@@ -403,10 +458,10 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
           <div className="min-h-0 flex-1">
             <PendingChanges
               statements={plan?.statements ?? []}
-              changeCount={changes.length}
-              noun="structure change"
-              note="The SQL below is exactly what will run when you apply."
-              commitLabel="Apply"
+              changeCount={pending}
+              noun={spec ? 'new table' : 'structure change'}
+              note={spec ? 'The SQL below is exactly what will run when you create the table.' : 'The SQL below is exactly what will run when you apply.'}
+              commitLabel={spec ? 'Create table' : 'Apply'}
               onCommit={apply}
               onDiscard={reload}
               isCommitting={applying}

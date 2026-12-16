@@ -1,10 +1,11 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useDatabaseStore, SidebarItem, SidebarItemType } from '../store/databaseStore';
-import { Layout, Eye, Code, FileCode, ChevronDown, ChevronRight, Search, Pin, PinOff, Settings } from 'lucide-react';
+import { Layout, Eye, Code, FileCode, ChevronDown, ChevronRight, Search, Pin, PinOff, Settings, Plus } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
 import { RoutineDefinitionDialog, type RoutineDefinitionTarget } from './RoutineDefinitionDialog';
-import { engineCan } from '../utils/connectionTypes';
+import { engineCan, isReadOnlyPreview } from '../utils/connectionTypes';
+import { structureEditSupport } from '../utils/structureEdits';
 
 type TreeObject = SidebarItem & { label?: string };
 const pinKey = (item: SidebarItem) => item.routine
@@ -264,14 +265,17 @@ export const SidebarTree = () => {
     );
   }
 
+  const selectedConnection = savedConnections.find(connection => connection.id === selectedConnectionId);
+  const canCreateTable = !!selectedConnection && !isReadOnlyPreview(selectedConnection.type)
+    && selectedConnection.safetyMode !== 'Safe' && structureEditSupport(selectedConnection.type, 'create_table');
   const loadError = sidebarErrors[selectedConnectionId];
   const isInitialLoad = !sidebarItems[selectedConnectionId] && !loadError;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-background relative">
       {routineTarget && <RoutineDefinitionDialog target={routineTarget} onClose={() => setRoutineTarget(null)} />}
-      <div className="p-2">
-        <div className="relative">
+      <div className="flex items-center gap-1 p-2">
+        <div className="relative min-w-0 flex-1">
           <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-text-muted" />
           <input
             type="text"
@@ -287,6 +291,13 @@ export const SidebarTree = () => {
             style={inputStyle}
           />
         </div>
+        {canCreateTable && (
+          <button type="button" aria-label="New table" title="New table…"
+            onClick={() => openTab({ type: 'new_table', title: 'New table', connectionId: selectedConnectionId })}
+            className="shrink-0 rounded border border-border-strong bg-surface p-1.5 text-text-muted hover:text-text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-accent">
+            <Plus size={12} />
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto overflow-x-hidden py-2 custom-scrollbar">

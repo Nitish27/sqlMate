@@ -104,6 +104,8 @@ export interface DraftColumn {
   default: DraftDefault;
   comment: string;
   primaryKey: boolean;
+  /** Numbered by the database. Only when creating a table. */
+  identity: boolean;
   dropped: boolean;
 }
 
@@ -164,6 +166,7 @@ export function draftFromStructure(structure: TableStructure): StructureDraft {
       default: liveDefault(column),
       comment: column.comment ?? '',
       primaryKey: column.is_primary_key,
+      identity: false,
       dropped: false,
     })),
     indexes: structure.indexes.map(index => ({
@@ -192,7 +195,7 @@ export function draftFromStructure(structure: TableStructure): StructureDraft {
 export function addColumn(draft: StructureDraft, dataType: string): DraftColumn {
   const column: DraftColumn = {
     key: `new:${draft.nextKey++}`, original: null, name: '', data_type: dataType, nullable: true,
-    default: { kind: 'none', text: '' }, comment: '', primaryKey: false, dropped: false,
+    default: { kind: 'none', text: '' }, comment: '', primaryKey: false, identity: false, dropped: false,
   };
   draft.columns.push(column);
   return column;
@@ -305,9 +308,11 @@ export const defaultColumnType = (engine: string | undefined) =>
 // keeps unapplied edits for the rest of the session.
 
 export interface StructureDraftEntry {
-  /** The structure the edits started from. */
+  /** The structure the edits started from; empty for a new table. */
   base: TableStructure;
   draft: StructureDraft;
+  /** Set for a table being created. */
+  create?: { schema: string; name: string };
 }
 
 const drafts = new Map<string, StructureDraftEntry>();
@@ -321,5 +326,41 @@ export function setStructureDraft(tabId: string, entry: StructureDraftEntry | nu
 
 export function structureDraftChangeCount(tabId: string): number {
   const entry = drafts.get(tabId);
-  return entry ? changesFromDraft(entry.base, entry.draft).length : 0;
+  if (!entry) return 0;
+  // A table being created counts as one change once anything has been entered.
+  if (entry.create) return entry.create.name.trim() || entry.draft.columns.length > 1 ? 1 : 0;
+  return changesFromDraft(entry.base, entry.draft).length;
+}
+
+const EMPTY_TABLE: TableStructure = { columns: [], indexes: [], constraints: [], foreign_keys: [] };
+
+/** A new table starts with an `id` primary key, numbered by the database where SqlMate can ask for that. */
+export function newTableDraft(engine: string | undefined): StructureDraft {
+  const draft = draftFromStructure(EMPTY_TABLE);
+  const id = addColumn(draft, engine === 'Sqlite' || engine === 'DuckDb' ? 'INTEGER' : 'integer');
+  id.name = 'id';
+  id.nullable = false;
+  id.primaryKey = true;
+  id.identity = engine !== 'DuckDb';
+  return draft;
+}
+
+export const emptyTable = () => EMPTY_TABLE;
+
+export function createTableFromDraft(schema: string, name: string, draft: StructureDraft): CreateTable {
+  const columns = draft.columns.filter(column => !column.dropped);
+  return {
+    schema: schema.trim() || null,
+    name,
+    columns: columns.map(column => ({
+      name: column.name, data_type: column.data_type.trim(), nullable: column.nullable,
+      default: defaultValue(column.default), comment: column.comment || null, identity: column.identity,
+    })),
+    primary_key: columns.filter(column => column.primaryKey).map(column => column.name),
+    indexes: draft.indexes.filter(index => !index.dropped).map(index => ({ name: index.name, columns: index.columns, unique: index.unique })),
+    foreign_keys: draft.foreignKeys.filter(key => !key.dropped).map(key => ({
+      name: key.name, columns: key.columns, target_table: key.target_table, target_columns: key.target_columns,
+      on_update: key.on_update, on_delete: key.on_delete,
+    })),
+  };
 }
