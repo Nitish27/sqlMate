@@ -1,5 +1,7 @@
 // Structure edits sent to Rust, which turns them into SQL (`core/structure_edit.rs`).
 // The shapes here must match the serde types there.
+import support from '../shared/structure-edits.json' with { type: 'json' };
+import type { ForeignKeyStructure, TableColumnStructure, TableIndexStructure, TableStructure } from '../store/databaseStore';
 
 export type DefaultValue =
   | { kind: 'none' }
@@ -74,4 +76,206 @@ export interface StructurePlan {
   warnings: string[];
   /** What will be deleted, named for the confirmation that always precedes a drop. */
   drops: string[];
+}
+
+export type StructureEditKind = 'create_table' | StructureChange['kind'];
+
+/** Whether the engine can make this change in place. Read from the same file Rust reads. */
+export function structureEditSupport(engine: string | undefined, kind: StructureEditKind): boolean {
+  const kinds = (support as Record<string, string[]>)[engine ?? ''];
+  return !!kinds?.includes(kind);
+}
+
+// The editor works on a draft of the whole table; the change list is worked out from the
+// difference, so an edit that is undone simply disappears.
+
+export interface DraftDefault {
+  kind: DefaultValue['kind'];
+  /** The literal text or the SQL expression; unused for `none` and `null`. */
+  text: string;
+}
+
+export interface DraftColumn {
+  key: string;
+  original: TableColumnStructure | null;
+  name: string;
+  data_type: string;
+  nullable: boolean;
+  default: DraftDefault;
+  comment: string;
+  primaryKey: boolean;
+  dropped: boolean;
+}
+
+export interface DraftIndex {
+  key: string;
+  original: TableIndexStructure | null;
+  name: string;
+  /** Current column names. */
+  columns: string[];
+  unique: boolean;
+  dropped: boolean;
+}
+
+export interface DraftForeignKey {
+  key: string;
+  original: ForeignKeyStructure | null;
+  name: string;
+  columns: string[];
+  target_table: string;
+  target_columns: string[];
+  on_update: string | null;
+  on_delete: string | null;
+  dropped: boolean;
+}
+
+export interface StructureDraft {
+  columns: DraftColumn[];
+  indexes: DraftIndex[];
+  foreignKeys: DraftForeignKey[];
+  nextKey: number;
+}
+
+export function liveType(column: TableColumnStructure): string {
+  return column.full_type || column.data_type;
+}
+
+/** An existing default is shown and kept as the SQL the database reports. */
+export function liveDefault(column: TableColumnStructure): DraftDefault {
+  const sql = column.default_sql !== undefined ? column.default_sql : column.default_value;
+  if (sql == null) return { kind: 'none', text: '' };
+  if (sql.trim().toUpperCase() === 'NULL') return { kind: 'null', text: '' };
+  return { kind: 'expression', text: sql };
+}
+
+function livePrimaryKey(structure: TableStructure): string[] {
+  const index = structure.indexes.find(item => item.is_primary);
+  return index?.columns.length ? index.columns : structure.columns.filter(column => column.is_primary_key).map(column => column.name);
+}
+
+export function draftFromStructure(structure: TableStructure): StructureDraft {
+  return {
+    columns: structure.columns.map(column => ({
+      key: `column:${column.name}`,
+      original: column,
+      name: column.name,
+      data_type: liveType(column),
+      nullable: column.is_nullable,
+      default: liveDefault(column),
+      comment: column.comment ?? '',
+      primaryKey: column.is_primary_key,
+      dropped: false,
+    })),
+    indexes: structure.indexes.map(index => ({
+      key: `index:${index.name}`,
+      original: index,
+      name: index.name,
+      columns: [...index.columns],
+      unique: index.is_unique,
+      dropped: false,
+    })),
+    foreignKeys: structure.foreign_keys.map(key => ({
+      key: `key:${key.name}`,
+      original: key,
+      name: key.name,
+      columns: [...key.source_columns],
+      target_table: key.target_table,
+      target_columns: [...key.target_columns],
+      on_update: key.on_update ?? null,
+      on_delete: key.on_delete ?? null,
+      dropped: false,
+    })),
+    nextKey: 1,
+  };
+}
+
+export function addColumn(draft: StructureDraft, dataType: string): DraftColumn {
+  const column: DraftColumn = {
+    key: `new:${draft.nextKey++}`, original: null, name: '', data_type: dataType, nullable: true,
+    default: { kind: 'none', text: '' }, comment: '', primaryKey: false, dropped: false,
+  };
+  draft.columns.push(column);
+  return column;
+}
+
+export function addIndex(draft: StructureDraft): DraftIndex {
+  const index: DraftIndex = { key: `new:${draft.nextKey++}`, original: null, name: '', columns: [], unique: false, dropped: false };
+  draft.indexes.push(index);
+  return index;
+}
+
+export function addForeignKey(draft: StructureDraft): DraftForeignKey {
+  const key: DraftForeignKey = {
+    key: `new:${draft.nextKey++}`, original: null, name: '', columns: [], target_table: '', target_columns: [],
+    on_update: null, on_delete: null, dropped: false,
+  };
+  draft.foreignKeys.push(key);
+  return key;
+}
+
+export function defaultValue(value: DraftDefault): DefaultValue {
+  switch (value.kind) {
+    case 'literal': return { kind: 'literal', value: value.text };
+    case 'expression': return { kind: 'expression', sql: value.text };
+    default: return { kind: value.kind };
+  }
+}
+
+const sameDefault = (a: DraftDefault, b: DraftDefault) => a.kind === b.kind && (a.text === b.text || a.kind === 'none' || a.kind === 'null');
+
+/** The changes that turn `structure` into `draft`, in the order Rust plans them. */
+export function changesFromDraft(structure: TableStructure, draft: StructureDraft): StructureChange[] {
+  const changes: StructureChange[] = [];
+  for (const key of draft.foreignKeys) {
+    if (key.original && key.dropped) changes.push({ kind: 'drop_foreign_key', name: key.original.name });
+  }
+  for (const index of draft.indexes) {
+    if (index.original && index.dropped) changes.push({ kind: 'drop_index', name: index.original.name });
+  }
+
+  const currentName = new Map<string, string>();
+  for (const column of draft.columns) {
+    const original = column.original;
+    if (!original) continue;
+    if (column.dropped) {
+      changes.push({ kind: 'drop_column', name: original.name });
+      continue;
+    }
+    currentName.set(original.name, column.name);
+    if (column.name !== original.name) changes.push({ kind: 'rename_column', from: original.name, to: column.name });
+    const alter: ColumnChange = { name: column.name };
+    if (column.data_type.trim() !== liveType(original)) alter.data_type = column.data_type.trim();
+    if (column.nullable !== original.is_nullable) alter.nullable = column.nullable;
+    if (!sameDefault(column.default, liveDefault(original))) alter.default = defaultValue(column.default);
+    if (column.comment !== (original.comment ?? '')) alter.comment = column.comment;
+    if (Object.keys(alter).length > 1) changes.push({ kind: 'alter_column', ...alter });
+  }
+  for (const column of draft.columns) {
+    if (column.original || column.dropped) continue;
+    changes.push({ kind: 'add_column', column: {
+      name: column.name, data_type: column.data_type.trim(), nullable: column.nullable,
+      default: defaultValue(column.default), comment: column.comment || null,
+    } });
+  }
+
+  // Compare primary keys by current column names, ignoring columns that are dropped anyway.
+  const live = livePrimaryKey(structure).flatMap(name => currentName.has(name) ? [currentName.get(name)!] : []);
+  const wanted = draft.columns.filter(column => column.primaryKey && !column.dropped).map(column => column.name);
+  const ordered = [...live.filter(name => wanted.includes(name)), ...wanted.filter(name => !live.includes(name))];
+  if (ordered.join('\0') !== live.join('\0')) {
+    changes.push(ordered.length ? { kind: 'set_primary_key', columns: ordered } : { kind: 'drop_primary_key' });
+  }
+
+  for (const index of draft.indexes) {
+    if (index.original || index.dropped) continue;
+    changes.push({ kind: 'add_index', index: { name: index.name, columns: index.columns, unique: index.unique } });
+  }
+  for (const key of draft.foreignKeys) {
+    if (key.original || key.dropped) continue;
+    changes.push({ kind: 'add_foreign_key', key: {
+      name: key.name, columns: key.columns, target_table: key.target_table, target_columns: key.target_columns,
+      on_update: key.on_update, on_delete: key.on_delete,
+    } });
+  }
+  return changes;
 }
