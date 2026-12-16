@@ -250,6 +250,8 @@ fn structure(connection: &Connection, table: &str) -> Result<TableStructure> {
                 is_nullable: row.get(2)?,
                 default_value: row.get(3)?,
                 comment: row.get(4)?,
+                full_type: row.get(1)?,
+                default_sql: row.get(3)?,
                 ..Default::default()
             })
         })?
