@@ -18,6 +18,7 @@ pub mod relationships;
 pub mod row_commit;
 pub mod schema_snapshot;
 pub mod ssh_tunnel;
+pub mod structure_edit;
 pub mod tab_session;
 mod sql_server_policy;
 mod sql_server_adapter;
