@@ -1,7 +1,7 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
 use crate::core::drivers::Page;
-use crate::core::key_value::{KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::structure_edit::{self, CreateTable, Plan, StructureChangeSet};
 use crate::core::tab_session::{self, Emit, QueryEvent, QueryRun};
 use crate::core::{
@@ -279,6 +279,15 @@ impl QueryEngine {
     pub async fn read_key(manager: &ConnectionManager, connection_id: &Uuid, request: &ReadRequest) -> Result<KeyRead> {
         let read = async { manager.key_value_driver(connection_id).await?.read(request).await };
         manager.until_closed(connection_id, read).await
+    }
+
+    /// Not cut short by a disconnect, as other writes: `EXEC` may already be on its way.
+    pub async fn apply_key_changes(manager: &ConnectionManager, connection_id: &Uuid, set: &KeyChangeSet) -> Result<()> {
+        manager.key_value_driver(connection_id).await?.apply(set).await
+    }
+
+    pub async fn apply_key_action(manager: &ConnectionManager, connection_id: &Uuid, action: &KeyAction) -> Result<()> {
+        manager.key_value_driver(connection_id).await?.act(action).await
     }
 
     pub async fn get_postgres_routine_definition(

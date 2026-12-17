@@ -1,13 +1,15 @@
 //! Connections to one Redis or Valkey server.
 use crate::core::key_value::{Keyspace, KeyspaceDb};
+use crate::core::redis_changes::{Check, Expect, Planned};
 use crate::core::ConnectionConfig;
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use redis::aio::MultiplexedConnection;
 use redis::{
     AsyncConnectionConfig, Client, ClientTlsConfig, ConnectionAddr, ConnectionInfo, FromRedisValue,
     IntoConnectionInfo, RedisConnectionInfo, TlsCertificates,
 };
 use std::collections::HashMap;
+use std::future::Future;
 use std::time::Duration;
 use tokio::sync::Mutex;
 
@@ -22,6 +24,9 @@ pub struct Session {
     info: ConnectionInfo,
     tls: Option<TlsCertificates>,
     connections: Mutex<HashMap<u32, MultiplexedConnection>>,
+    /// Writes go through a connection of their own: `WATCH` belongs to a connection, so nothing
+    /// else may use it between the checks and `EXEC`. Held locked for the whole write.
+    writer: Mutex<Option<MultiplexedConnection>>,
     pub server_version: String,
     pub old_server: bool,
     pub database_count: u32,
@@ -49,6 +54,7 @@ pub async fn connect(config: &ConnectionConfig, password: Option<&str>, port: u1
         info: addr.into_connection_info()?.set_redis_settings(settings),
         tls: if config.ssl_enabled { Some(tls_certificates(config)?) } else { None },
         connections: Mutex::new(HashMap::new()),
+        writer: Mutex::new(None),
         server_version: String::new(),
         old_server: false,
         database_count: DEFAULT_DATABASE_COUNT,
@@ -100,11 +106,21 @@ impl Session {
         Ok(client.get_multiplexed_async_connection_with_config(&options).await?)
     }
 
-    /// The cached connection for this database index, opened when first needed.
-    pub async fn connection(&self, db: u32) -> Result<MultiplexedConnection> {
+    fn check_database(&self, db: u32) -> Result<()> {
         if db >= self.database_count {
             bail!("Redis database {db} does not exist. This server has databases 0 to {}.", self.database_count - 1);
         }
+        Ok(())
+    }
+
+    /// `UNLINK` frees memory in the background; servers before 4.0 only have `DEL`.
+    pub fn has_unlink(&self) -> bool {
+        self.server_version.split('.').next().and_then(|major| major.parse::<u32>().ok()).is_none_or(|major| major >= 4)
+    }
+
+    /// The cached connection for this database index, opened when first needed.
+    pub async fn connection(&self, db: u32) -> Result<MultiplexedConnection> {
+        self.check_database(db)?;
         if let Some(connection) = self.connections.lock().await.get(&db) {
             return Ok(connection.clone());
         }
@@ -140,6 +156,23 @@ impl Session {
         }
     }
 
+    /// Runs a plan on the writer: `WATCH` and the checks, then the writes in `MULTI`/`EXEC`.
+    /// `between` runs after the checks pass and before `EXEC`; tests use it to write meanwhile.
+    pub async fn apply(&self, db: u32, planned: &Planned, between: impl Future<Output = ()>) -> Result<Vec<redis::Value>> {
+        self.check_database(db)?;
+        let mut writer = self.writer.lock().await;
+        let connection = match writer.as_mut() {
+            Some(connection) => connection,
+            None => writer.insert(self.open(0).await?),
+        };
+        let result = apply_on(connection, db, planned, between).await;
+        let broken = result.as_ref().err().and_then(|error| error.downcast_ref::<redis::RedisError>());
+        if broken.is_some_and(|error| error.is_io_error() || error.is_unrecoverable_error()) {
+            *writer = None;
+        }
+        result
+    }
+
     pub async fn keyspace(&self) -> Result<Keyspace> {
         let info: String = self.query(0, redis::cmd("INFO").arg("keyspace")).await?;
         Ok(Keyspace {
@@ -147,6 +180,87 @@ impl Session {
             server_version: self.server_version.clone(),
             old_server: self.old_server,
         })
+    }
+}
+
+async fn apply_on(
+    connection: &mut MultiplexedConnection,
+    db: u32,
+    planned: &Planned,
+    between: impl Future<Output = ()>,
+) -> Result<Vec<redis::Value>> {
+    redis::cmd("SELECT").arg(db).query_async::<()>(connection).await?;
+    if !planned.watch.is_empty() || !planned.checks.is_empty() {
+        let mut pipe = redis::pipe();
+        // A check on a key that changed type answers WRONGTYPE: that is a failed check, not a failure.
+        pipe.ignore_errors();
+        if !planned.watch.is_empty() {
+            pipe.cmd("WATCH");
+            for key in &planned.watch {
+                pipe.arg(key);
+            }
+            pipe.ignore();
+        }
+        for check in &planned.checks {
+            pipe.add_command(command(&check.command));
+        }
+        let replies: Vec<redis::RedisResult<redis::Value>> = match pipe.query_async(connection).await {
+            Ok(replies) => replies,
+            Err(error) => {
+                unwatch(connection).await;
+                return Err(error.into());
+            }
+        };
+        if let Some((check, _)) = planned.checks.iter().zip(&replies).find(|(check, reply)| !satisfied(check, reply)) {
+            unwatch(connection).await;
+            bail!(check.conflict.clone());
+        }
+    }
+    between.await;
+
+    let mut pipe = redis::pipe();
+    pipe.atomic();
+    for write in &planned.writes {
+        pipe.add_command(command(write));
+    }
+    // `EXEC` answers nil when a watched key changed after `WATCH`; nothing was written then.
+    let replies: Option<Vec<redis::Value>> = pipe
+        .query_async(connection)
+        .await
+        .map_err(|error| anyhow!("Redis refused part of the change, so some of it may be saved. Reload to see the current value. {error}"))?;
+    replies.ok_or_else(|| anyhow!(planned.conflict.clone()))
+}
+
+async fn unwatch(connection: &mut MultiplexedConnection) {
+    let _ = redis::cmd("UNWATCH").query_async::<()>(connection).await;
+}
+
+fn command(parts: &[Vec<u8>]) -> redis::Cmd {
+    let mut command = redis::Cmd::new();
+    for part in parts {
+        command.arg(part.as_slice());
+    }
+    command
+}
+
+fn satisfied(check: &Check, reply: &redis::RedisResult<redis::Value>) -> bool {
+    use redis::Value;
+    let Ok(reply) = reply else { return false };
+    let empty = matches!(reply, Value::Nil | Value::Int(0));
+    match &check.expect {
+        Expect::Absent => empty,
+        Expect::Present => !empty,
+        Expect::Equals(expected) => {
+            let actual = match reply {
+                Value::Nil => None,
+                Value::BulkString(bytes) => Some(bytes.clone()),
+                Value::SimpleString(text) => Some(text.as_bytes().to_vec()),
+                Value::Okay => Some(b"OK".to_vec()),
+                Value::Int(number) => Some(number.to_string().into_bytes()),
+                _ => return false,
+            };
+            actual == *expected
+        }
     }
 }
 

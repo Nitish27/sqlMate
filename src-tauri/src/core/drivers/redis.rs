@@ -1,9 +1,11 @@
 use super::{Driver, KeyValueDriver};
 use crate::core::key_value::{
-    Bytes, KeyContent, KeyPage, KeyRead, KeySummary, Keyspace, ReadRequest, ScanRequest, StreamEntry,
+    Bytes, KeyAction, KeyChangeSet, KeyContent, KeyPage, KeyRead, KeySummary, Keyspace, ReadRequest, ScanRequest,
+    StreamEntry,
 };
 use crate::core::redis_adapter::Session;
-use anyhow::{anyhow, Context, Result};
+use crate::core::redis_changes::{plan_action, plan_changes, plan_delete};
+use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
 use redis::cmd;
 use std::collections::HashSet;
@@ -168,6 +170,26 @@ impl KeyValueDriver for Redis {
             other => (KeyContent::Other { type_name: other.to_string() }, None),
         };
         Ok(KeyRead { ttl_ms, content, next })
+    }
+
+    async fn apply(&self, set: &KeyChangeSet) -> Result<()> {
+        self.session.apply(set.db, &plan_changes(set)?, async {}).await?;
+        Ok(())
+    }
+
+    async fn act(&self, action: &KeyAction) -> Result<()> {
+        let (db, planned) = match action {
+            KeyAction::Delete { db, keys } if !self.session.has_unlink() => (*db, plan_delete(keys, "DEL")?),
+            KeyAction::Create { db, .. } | KeyAction::Rename { db, .. } | KeyAction::Delete { db, .. } => (*db, plan_action(action)?),
+        };
+        let replies = self.session.apply(db, &planned, async {}).await?;
+        // The checks and `WATCH` make this unlikely, but `RENAMENX` has the last word.
+        if let KeyAction::Rename { to, .. } = action {
+            if replies.first() == Some(&redis::Value::Int(0)) {
+                bail!("A key named {} already exists.", to.display());
+            }
+        }
+        Ok(())
     }
 }
 

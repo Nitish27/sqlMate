@@ -23,6 +23,10 @@ pub enum Operation {
     SqlImport(serde_json::Value),
     StructureChanges(serde_json::Value),
     CreateTable(serde_json::Value),
+    /// Edits to one Redis key, as the interface sent them.
+    KeyChanges(serde_json::Value),
+    /// Creating, renaming or deleting Redis keys.
+    KeyAction(serde_json::Value),
 }
 
 #[derive(Clone)]
@@ -134,6 +138,29 @@ mod tests {
         assert!(policy.authorize(SafetyMode::Alert, connection_id, "dev", "dev", &other, Some(token)).await.is_err());
         let token = policy.prepare(SafetyMode::Alert, connection_id, "dev", reviewed.clone()).await.unwrap();
         assert!(policy.authorize(SafetyMode::Alert, connection_id, "dev", "dev", &reviewed, Some(token)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn key_edits_are_refused_read_only_and_approved_only_as_reviewed() {
+        let policy = ExecutionPolicy::default();
+        let connection_id = Uuid::new_v4();
+        let change = |value: &str| json!({"db": 0, "key": {"text": "k"}, "kind": "string", "changes": [{"op": "set_string", "expected": {"text": "a"}, "value": {"text": value}}]});
+        let reviewed = Operation::KeyChanges(change("b"));
+        let other = Operation::KeyChanges(change("c"));
+        let delete = Operation::KeyAction(json!({"action": "delete", "db": 0, "keys": [{"text": "k"}]}));
+        for operation in [&reviewed, &delete] {
+            assert!(policy.authorize(SafetyMode::Safe, connection_id, "", "", operation, None).await.is_err());
+            assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", operation, None).await.is_err());
+        }
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &other, Some(token)).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", delete.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_ok());
+        assert!(policy.authorize(SafetyMode::Silent, connection_id, "", "", &delete, None).await.is_ok());
+        let from_interface: Operation = serde_json::from_value(json!({"kind": "key_action", "payload": {"action": "delete"}})).unwrap();
+        assert!(matches!(from_interface, Operation::KeyAction(_)));
     }
 
     #[tokio::test]

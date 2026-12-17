@@ -1,12 +1,20 @@
 //! Redis and Valkey against real servers. Needs the smoke Compose stack and SQLMATE_SMOKE=1.
 //!
-//! Databases 0 and 3 belong to `keyspace_counts_the_keys_of_each_database`, 5 to
-//! `scanning_pages_through_matching_keys`, 6 to `reading_pages_through_every_type` and 7 to
-//! `binary_key_names_survive_the_round_trip`. No test writes to database 15; other tests only read.
+//! Tests run at the same time, so each one that writes has databases of its own: 0 and 3
+//! `keyspace_counts_the_keys_of_each_database`, 5 `scanning_pages_through_matching_keys`, 6
+//! `reading_pages_through_every_type`, 7 `binary_key_names_survive_the_round_trip`, 8
+//! `every_change_applies_and_reads_back`, 9 `a_change_made_by_someone_else_is_refused_and_nothing_is_written`,
+//! 10 `editing_a_string_keeps_its_time_to_live`, 11 `a_rename_never_overwrites_a_key`, 12
+//! `deleting_three_keys`, 13 `creating_each_type_with_a_time_to_live`, 14
+//! `deleting_a_list_item_removes_exactly_that_index`. No test writes to database 15; database 2 is
+//! left for checks by hand.
 use serde_json::{json, Value};
 use sqlmate_db_lib::core::connection_manager::{inspect_ssh_host_key, ConnectionManager};
 use sqlmate_db_lib::core::query_engine::QueryEngine;
-use sqlmate_db_lib::core::key_value::{Bytes, KeyContent, KeyRead, ReadRequest, ScanRequest, StreamEntry};
+use sqlmate_db_lib::core::key_value::{
+    Bytes, KeyAction, KeyChange, KeyChangeSet, KeyContent, KeyRead, NewValue, ReadRequest, ScanRequest, StreamEntry,
+};
+use sqlmate_db_lib::core::{redis_adapter, redis_changes};
 use sqlmate_db_lib::core::ConnectionConfig;
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -370,3 +378,263 @@ async fn reading_pages_through_every_type() {
     }
 }
 
+
+fn b(text: &str) -> Bytes {
+    Bytes::Text(text.into())
+}
+
+async fn change(manager: &ConnectionManager, id: &Uuid, db: u32, key: &str, kind: &str, changes: Vec<KeyChange>) -> anyhow::Result<()> {
+    QueryEngine::apply_key_changes(manager, id, &KeyChangeSet { db, key: b(key), kind: kind.into(), changes, length: None }).await
+}
+
+/// The reply of one command, from a client of the test's own.
+async fn ask<T: redis::FromRedisValue>(connection: &mut redis::aio::MultiplexedConnection, parts: &[&str]) -> T {
+    let mut command = redis::cmd(parts[0]);
+    for part in &parts[1..] {
+        command.arg(*part);
+    }
+    command.query_async(connection).await.unwrap()
+}
+
+async fn sorted(connection: &mut redis::aio::MultiplexedConnection, parts: &[&str]) -> Vec<String> {
+    let mut items: Vec<String> = ask(connection, parts).await;
+    items.sort();
+    items
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn every_change_applies_and_reads_back() {
+    use KeyChange::*;
+    for (server, port) in SERVERS {
+        let mut db = flushed(port, 8).await;
+        for setup in [
+            &["SET", "s", "old"][..],
+            &["HSET", "h", "plan", "free", "a", "va", "gone", "x"],
+            &["RPUSH", "l", "a", "b", "c", "d"],
+            &["SADD", "st", "b", "c"],
+            &["ZADD", "z", "2", "b", "5", "c", "9", "e"],
+        ] {
+            let _: () = ask(&mut db, setup).await;
+        }
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let apply = |key: &'static str, kind: &'static str, changes: Vec<KeyChange>| {
+            let (manager, id) = (&manager, &id);
+            async move { change(manager, id, 8, key, kind, changes).await.unwrap_or_else(|error| panic!("{server} {key}: {error}")) }
+        };
+
+        apply("s", "string", vec![SetString { expected: b("old"), value: b("new") }]).await;
+        assert_eq!(ask::<String>(&mut db, &["GET", "s"]).await, "new", "{server}");
+
+        apply("h", "hash", vec![
+            HashSet { field: b("plan"), expected: Some(b("free")), value: b("pro") },
+            HashSet { field: b("new"), expected: None, value: b("1") },
+            HashRename { from: b("a"), to: b("b"), expected: b("va") },
+            HashDelete { field: b("gone"), expected: b("x") },
+        ]).await;
+        assert_eq!(sorted(&mut db, &["HGETALL", "h"]).await, ["1", "b", "new", "plan", "pro", "va"], "{server}");
+        assert_eq!(ask::<String>(&mut db, &["HGET", "h", "b"]).await, "va", "{server}");
+
+        apply("l", "list", vec![
+            ListPush { head: true, value: b("first") },
+            ListSet { index: 0, expected: b("a"), value: b("A") },
+            ListDelete { index: 3, expected: b("d") },
+            ListPush { head: false, value: b("last") },
+        ]).await;
+        assert_eq!(ask::<Vec<String>>(&mut db, &["LRANGE", "l", "0", "-1"]).await, ["first", "A", "b", "c", "last"], "{server}");
+
+        apply("st", "set", vec![SetAdd { member: b("a") }, SetRemove { member: b("b") }, SetReplace { from: b("c"), to: b("d") }]).await;
+        assert_eq!(sorted(&mut db, &["SMEMBERS", "st"]).await, ["a", "d"], "{server}");
+
+        apply("z", "zset", vec![
+            ZsetAdd { member: b("a"), score: "1".into() },
+            ZsetScore { member: b("b"), expected: "2".into(), score: "-inf".into() },
+            ZsetReplace { from: b("c"), to: b("d"), score: "3.5".into() },
+            ZsetRemove { member: b("e") },
+        ]).await;
+        assert_eq!(ask::<Vec<String>>(&mut db, &["ZRANGE", "z", "0", "-1", "WITHSCORES"]).await, ["b", "-inf", "a", "1", "d", "3.5"], "{server}");
+
+        apply("h", "hash", vec![Expire { ttl_ms: Some(60_000) }]).await;
+        assert!((1..=60_000).contains(&ask::<i64>(&mut db, &["PTTL", "h"]).await), "{server}");
+        apply("h", "hash", vec![Expire { ttl_ms: None }]).await;
+        assert_eq!(ask::<i64>(&mut db, &["PTTL", "h"]).await, -1, "{server}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+/// What the interface loaded, what someone else did next, and the changes made from the old view.
+struct Stale {
+    case: &'static str,
+    kind: &'static str,
+    loaded: Vec<&'static [&'static str]>,
+    meanwhile: Vec<&'static [&'static str]>,
+    changes: Vec<KeyChange>,
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn a_change_made_by_someone_else_is_refused_and_nothing_is_written() {
+    use KeyChange::*;
+    for (server, port) in SERVERS {
+        let mut db = flushed(port, 9).await;
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let cases = vec![
+            Stale { case: "string value", kind: "string", loaded: vec![&["SET", "s", "v1"]], meanwhile: vec![&["SET", "s", "v2"]],
+                changes: vec![Expire { ttl_ms: Some(5000) }, SetString { expected: b("v1"), value: b("mine") }] },
+            Stale { case: "hash field", kind: "hash", loaded: vec![&["HSET", "h", "f", "v1", "g", "g1"]], meanwhile: vec![&["HSET", "h", "f", "v2"]],
+                changes: vec![HashSet { field: b("g"), expected: Some(b("g1")), value: b("G") }, HashSet { field: b("f"), expected: Some(b("v1")), value: b("mine") }] },
+            Stale { case: "list index", kind: "list", loaded: vec![&["RPUSH", "l", "a", "b"]], meanwhile: vec![&["LSET", "l", "1", "B"]],
+                changes: vec![ListSet { index: 0, expected: b("a"), value: b("A") }, ListSet { index: 1, expected: b("b"), value: b("mine") }] },
+            Stale { case: "set member", kind: "set", loaded: vec![&["SADD", "st", "m", "n"]], meanwhile: vec![&["SREM", "st", "m"]],
+                changes: vec![SetAdd { member: b("o") }, SetReplace { from: b("m"), to: b("mine") }] },
+            Stale { case: "zset score", kind: "zset", loaded: vec![&["ZADD", "z", "1", "m"]], meanwhile: vec![&["ZADD", "z", "2", "m"]],
+                changes: vec![ZsetAdd { member: b("n"), score: "5".into() }, ZsetScore { member: b("m"), expected: "1".into(), score: "3".into() }] },
+            Stale { case: "key type", kind: "string", loaded: vec![&["SET", "t", "x"]], meanwhile: vec![&["DEL", "t"], &["RPUSH", "t", "a"]],
+                changes: vec![SetString { expected: b("x"), value: b("mine") }] },
+        ];
+        for Stale { case, kind, loaded, meanwhile, changes } in cases {
+            for command in loaded.iter().chain(&meanwhile) {
+                let _: () = ask(&mut db, command).await;
+            }
+            let key = loaded[0][1];
+            let snapshot = dump(&mut db, key).await;
+            let error = change(&manager, &id, 9, key, kind, changes).await.unwrap_err().to_string();
+            assert!(error.contains("changed since you loaded it"), "{server} {case}: {error}");
+            assert_eq!(dump(&mut db, key).await, snapshot, "{server} {case}: something was written");
+            assert_eq!(ask::<i64>(&mut db, &["PTTL", key]).await, -1, "{server} {case}");
+        }
+        manager.disconnect(&id).await.unwrap();
+
+        // A write that lands after the checks passed is caught by `WATCH` when `EXEC` runs.
+        let _: () = ask(&mut db, &["SET", "w", "v1"]).await;
+        let session = redis_adapter::connect(&config(port, json!({})), Some(PASSWORD), port).await.unwrap();
+        let set = KeyChangeSet { db: 9, key: b("w"), kind: "string".into(), changes: vec![SetString { expected: b("v1"), value: b("mine") }], length: None };
+        let planned = redis_changes::plan_changes(&set).unwrap();
+        let mut intruder = direct(port, 9).await;
+        let error = session
+            .apply(9, &planned, async move {
+                let _: () = ask(&mut intruder, &["SET", "w", "theirs"]).await;
+            })
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("changed since you loaded it"), "{server}: {error}");
+        assert_eq!(ask::<String>(&mut db, &["GET", "w"]).await, "theirs", "{server}");
+        // The writer is usable again after an aborted transaction.
+        let planned = redis_changes::plan_changes(&KeyChangeSet { changes: vec![SetString { expected: b("theirs"), value: b("mine") }], ..set }).unwrap();
+        session.apply(9, &planned, async {}).await.unwrap();
+        assert_eq!(ask::<String>(&mut db, &["GET", "w"]).await, "mine", "{server}");
+    }
+}
+
+/// A key's whole value, to tell whether anything changed.
+async fn dump(connection: &mut redis::aio::MultiplexedConnection, key: &str) -> Option<Vec<u8>> {
+    redis::cmd("DUMP").arg(key).query_async(connection).await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn editing_a_string_keeps_its_time_to_live() {
+    for (server, port) in SERVERS {
+        let mut db = flushed(port, 10).await;
+        let _: () = ask(&mut db, &["SET", "k", "v", "PX", "60000"]).await;
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        change(&manager, &id, 10, "k", "string", vec![KeyChange::SetString { expected: b("v"), value: b("w") }]).await.unwrap();
+        assert_eq!(ask::<String>(&mut db, &["GET", "k"]).await, "w", "{server}");
+        assert!((1..=60_000).contains(&ask::<i64>(&mut db, &["PTTL", "k"]).await), "{server}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn a_rename_never_overwrites_a_key() {
+    for (server, port) in SERVERS {
+        let mut db = flushed(port, 11).await;
+        let _: () = ask(&mut db, &["MSET", "a", "1", "b", "2"]).await;
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let rename = |from: &str, to: &str| KeyAction::Rename { db: 11, from: b(from), to: b(to) };
+        let error = QueryEngine::apply_key_action(&manager, &id, &rename("a", "b")).await.unwrap_err().to_string();
+        assert!(error.contains("A key named b already exists"), "{server}: {error}");
+        assert_eq!(ask::<Vec<String>>(&mut db, &["MGET", "a", "b"]).await, ["1", "2"], "{server}");
+        QueryEngine::apply_key_action(&manager, &id, &rename("a", "c")).await.unwrap();
+        assert_eq!(ask::<Vec<Option<String>>>(&mut db, &["MGET", "a", "c"]).await, [None, Some("1".into())], "{server}");
+        let error = QueryEngine::apply_key_action(&manager, &id, &rename("a", "d")).await.unwrap_err().to_string();
+        assert!(error.contains("a no longer exists"), "{server}: {error}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn deleting_three_keys() {
+    for (server, port) in SERVERS {
+        let mut db = flushed(port, 12).await;
+        let _: () = ask(&mut db, &["MSET", "a", "1", "b", "2", "c", "3", "d", "4"]).await;
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let delete = KeyAction::Delete { db: 12, keys: vec![b("a"), b("b"), b("c")] };
+        QueryEngine::apply_key_action(&manager, &id, &delete).await.unwrap();
+        assert_eq!(ask::<Vec<String>>(&mut db, &["KEYS", "*"]).await, ["d"], "{server}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn creating_each_type_with_a_time_to_live() {
+    for (server, port) in SERVERS {
+        let mut db = flushed(port, 13).await;
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let values = [
+            ("s", NewValue::String { value: b("v") }),
+            ("h", NewValue::Hash { fields: vec![(b("f"), b("1")), (b("g"), b("2"))] }),
+            ("l", NewValue::List { items: vec![b("a"), b("b")] }),
+            ("st", NewValue::Set { members: vec![b("a"), b("b")] }),
+            ("z", NewValue::Zset { members: vec![(b("a"), "1".into()), (b("b"), "inf".into())] }),
+        ];
+        for (key, value) in values {
+            let ttl_ms = (key == "s").then_some(60_000);
+            QueryEngine::apply_key_action(&manager, &id, &KeyAction::Create { db: 13, key: b(key), value, ttl_ms })
+                .await
+                .unwrap_or_else(|error| panic!("{server} {key}: {error}"));
+        }
+        assert_eq!(ask::<String>(&mut db, &["GET", "s"]).await, "v", "{server}");
+        assert!((1..=60_000).contains(&ask::<i64>(&mut db, &["PTTL", "s"]).await), "{server}");
+        assert_eq!(ask::<i64>(&mut db, &["PTTL", "h"]).await, -1, "{server}");
+        assert_eq!(sorted(&mut db, &["HGETALL", "h"]).await, ["1", "2", "f", "g"], "{server}");
+        assert_eq!(ask::<Vec<String>>(&mut db, &["LRANGE", "l", "0", "-1"]).await, ["a", "b"], "{server}");
+        assert_eq!(sorted(&mut db, &["SMEMBERS", "st"]).await, ["a", "b"], "{server}");
+        assert_eq!(ask::<Vec<String>>(&mut db, &["ZRANGE", "z", "0", "-1", "WITHSCORES"]).await, ["a", "1", "b", "inf"], "{server}");
+
+        let again = KeyAction::Create { db: 13, key: b("h"), value: NewValue::String { value: b("x") }, ttl_ms: None };
+        let error = QueryEngine::apply_key_action(&manager, &id, &again).await.unwrap_err().to_string();
+        assert!(error.contains("A key named h already exists"), "{server}: {error}");
+        assert_eq!(ask::<String>(&mut db, &["TYPE", "h"]).await, "hash", "{server}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn deleting_a_list_item_removes_exactly_that_index() {
+    use KeyChange::*;
+    for (server, port) in SERVERS {
+        let mut db = flushed(port, 14).await;
+        let _: () = ask(&mut db, &["RPUSH", "l", "a", "b", "a", "c", "a"]).await;
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        change(&manager, &id, 14, "l", "list", vec![ListDelete { index: 2, expected: b("a") }]).await.unwrap();
+        assert_eq!(ask::<Vec<String>>(&mut db, &["LRANGE", "l", "0", "-1"]).await, ["a", "b", "c", "a"], "{server}");
+        change(&manager, &id, 14, "l", "list", vec![ListDelete { index: 0, expected: b("a") }, ListDelete { index: 3, expected: b("a") }])
+            .await
+            .unwrap();
+        assert_eq!(ask::<Vec<String>>(&mut db, &["LRANGE", "l", "0", "-1"]).await, ["b", "c"], "{server}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}

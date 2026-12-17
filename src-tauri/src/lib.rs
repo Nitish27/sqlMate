@@ -15,7 +15,8 @@ use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
 use crate::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
-use crate::core::key_value::{KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::redis_changes;
 use crate::core::query_engine::QueryEngine;
 use crate::core::structure_edit::{CreateTable, Plan, StructureChangeSet};
 use crate::core::dialect::Dialect;
@@ -816,6 +817,51 @@ async fn redis_read_key(
         .map_err(|e| e.to_string())
 }
 
+/// The commands a change set will send, for review. Planned here, never in the interface, and
+/// without asking the server.
+#[tauri::command]
+async fn redis_plan_changes(set: KeyChangeSet) -> Result<KeyPlan, String> {
+    redis_changes::plan_changes(&set).map(|planned| planned.display).map_err(|e| e.to_string())
+}
+
+/// Authorized on the change set exactly as sent, so an approval covers only what was reviewed.
+#[tauri::command]
+async fn redis_apply_changes(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    set: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<(), String> {
+    let (_guard, _) =
+        authorize_execution(&state, connection_id, &expected_database, &Operation::KeyChanges(set.clone()), approval_token).await?;
+    let set: KeyChangeSet = serde_json::from_value(set).map_err(|e| e.to_string())?;
+    QueryEngine::apply_key_changes(&state.connection_manager, &connection_id, &set)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn redis_plan_action(action: KeyAction) -> Result<KeyPlan, String> {
+    redis_changes::plan_action(&action).map(|planned| planned.display).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn redis_apply_action(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    action: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<(), String> {
+    let (_guard, _) =
+        authorize_execution(&state, connection_id, &expected_database, &Operation::KeyAction(action.clone()), approval_token).await?;
+    let action: KeyAction = serde_json::from_value(action).map_err(|e| e.to_string())?;
+    QueryEngine::apply_key_action(&state.connection_manager, &connection_id, &action)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn get_sidebar_items(
     state: State<'_, AppState>,
@@ -1600,6 +1646,10 @@ pub fn run() {
             get_redis_keyspace,
             redis_scan_keys,
             redis_read_key,
+            redis_plan_changes,
+            redis_apply_changes,
+            redis_plan_action,
+            redis_apply_action,
             get_tables,
             get_table_data,
             get_table_count,

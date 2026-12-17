@@ -12,7 +12,7 @@ mod sqlite;
 mod sqlx_rows;
 
 use crate::core::dialect::Browse;
-use crate::core::key_value::{KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::{
     connection_manager::ConnectionManager, read_only_sql::validate_read_only_sql, AiSchemaTable,
     DatabaseType, FilterConfig, ForeignKeyStructure, QueryResult, SidebarItem, SidebarItemType,
@@ -146,6 +146,12 @@ pub trait KeyValueDriver: Driver {
 
     /// One page of a key's value. Never reads a whole collection at once.
     async fn read(&self, request: &ReadRequest) -> Result<KeyRead>;
+
+    /// Saves changes to one key, all or none, and only if the key still holds what they expect.
+    async fn apply(&self, set: &KeyChangeSet) -> Result<()>;
+
+    /// Creates, renames or deletes keys.
+    async fn act(&self, action: &KeyAction) -> Result<()>;
 }
 
 const NOT_SQL: &str = "This connection does not use SQL.";

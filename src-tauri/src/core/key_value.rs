@@ -142,9 +142,93 @@ pub struct KeyRead {
     pub next: Option<String>,
 }
 
+/// One edit to a key's value. `expected` is the value the interface showed: the change is refused
+/// when the server no longer holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum KeyChange {
+    SetString { expected: Bytes, value: Bytes },
+    /// `expected` None: a new field.
+    HashSet { field: Bytes, expected: Option<Bytes>, value: Bytes },
+    HashRename { from: Bytes, to: Bytes, expected: Bytes },
+    HashDelete { field: Bytes, expected: Bytes },
+    ListSet { index: u64, expected: Bytes, value: Bytes },
+    ListPush { head: bool, value: Bytes },
+    ListDelete { index: u64, expected: Bytes },
+    SetAdd { member: Bytes },
+    SetRemove { member: Bytes },
+    SetReplace { from: Bytes, to: Bytes },
+    /// Scores are text, as Redis writes them (`inf` included).
+    ZsetAdd { member: Bytes, score: String },
+    ZsetScore { member: Bytes, expected: String, score: String },
+    ZsetReplace { from: Bytes, to: Bytes, score: String },
+    ZsetRemove { member: Bytes },
+    /// None removes the time to live.
+    Expire { ttl_ms: Option<i64> },
+}
+
+/// Changes to one key, saved together or not at all.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyChangeSet {
+    pub db: u32,
+    pub key: Bytes,
+    /// The `TYPE` the interface showed.
+    pub kind: String,
+    pub changes: Vec<KeyChange>,
+    /// How many items the interface last saw, to warn when the changes empty the key.
+    #[serde(default)]
+    pub length: Option<u64>,
+}
+
+/// The first value of a new key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NewValue {
+    String { value: Bytes },
+    Hash { fields: Vec<(Bytes, Bytes)> },
+    List { items: Vec<Bytes> },
+    Set { members: Vec<Bytes> },
+    Zset { members: Vec<(Bytes, String)> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum KeyAction {
+    Create { db: u32, key: Bytes, value: NewValue, ttl_ms: Option<i64> },
+    Rename { db: u32, from: Bytes, to: Bytes },
+    Delete { db: u32, keys: Vec<Bytes> },
+}
+
+/// What a change or action will send, for review: `redis-cli` style commands and warnings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyPlan {
+    pub commands: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_and_actions_have_the_interface_shape() {
+        let change: KeyChange = serde_json::from_value(serde_json::json!({
+            "op": "hash_set", "field": { "text": "plan" }, "expected": null, "value": { "text": "pro" }
+        }))
+        .unwrap();
+        assert_eq!(change, KeyChange::HashSet { field: Bytes::Text("plan".into()), expected: None, value: Bytes::Text("pro".into()) });
+        let set: KeyChangeSet = serde_json::from_value(serde_json::json!({
+            "db": 2, "key": { "text": "k" }, "kind": "string", "changes": [{ "op": "expire", "ttl_ms": null }]
+        }))
+        .unwrap();
+        assert_eq!(set.length, None);
+        let action: KeyAction = serde_json::from_value(serde_json::json!({
+            "action": "create", "db": 0, "key": { "text": "k" }, "ttl_ms": 1000,
+            "value": { "kind": "zset", "members": [[{ "text": "a" }, "1.5"]] }
+        }))
+        .unwrap();
+        assert!(matches!(action, KeyAction::Create { value: NewValue::Zset { .. }, ttl_ms: Some(1000), .. }));
+    }
 
     #[test]
     fn utf8_stays_text_and_other_bytes_become_base64() {
