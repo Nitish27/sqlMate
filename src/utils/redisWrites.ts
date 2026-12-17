@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { invokeWithExecutionPolicy } from './executionPolicy';
-import { draftChangeSet, type KeyAction, type KeyDraft, type KeyPlan } from './redisKeys';
+import { draftChangeSet, type KeyAction, type KeyChangeSet, type KeyDraft, type KeyPlan } from './redisKeys';
 
 /** Redis connections have no current database to bind an approval to; each change carries its own. */
 const NO_DATABASE = '';
@@ -12,17 +12,21 @@ export const planKeyChanges = (draft: KeyDraft) => invoke<KeyPlan>('redis_plan_c
 
 export const planKeyAction = (action: KeyAction) => invoke<KeyPlan>('redis_plan_action', { action });
 
-/** Saves a draft through the connection's safety mode. `plan` must be the plan of this same draft. */
-export async function saveKeyDraft(connectionId: string, draft: KeyDraft, plan: KeyPlan): Promise<void> {
-  const set = draftChangeSet(draft);
+/** Saves changes to one key through the connection's safety mode. A given `plan` must be the plan of this same set. */
+export async function applyKeyChanges(connectionId: string, set: KeyChangeSet, plan?: KeyPlan): Promise<void> {
+  const ready = plan ?? await invoke<KeyPlan>('redis_plan_changes', { set });
   await invokeWithExecutionPolicy<void>('redis_apply_changes', connectionId, NO_DATABASE,
-    { kind: 'key_changes', payload: set }, { set }, planReview(plan));
+    { kind: 'key_changes', payload: set }, { set }, planReview(ready));
 }
 
+export const saveKeyDraft = (connectionId: string, draft: KeyDraft, plan: KeyPlan) =>
+  applyKeyChanges(connectionId, draftChangeSet(draft), plan);
+
 /** Creates, renames or deletes keys through the connection's safety mode. */
-export async function runKeyAction(connectionId: string, action: KeyAction, plan: KeyPlan): Promise<void> {
+export async function runKeyAction(connectionId: string, action: KeyAction, plan?: KeyPlan): Promise<void> {
+  const ready = plan ?? await planKeyAction(action);
   await invokeWithExecutionPolicy<void>('redis_apply_action', connectionId, NO_DATABASE,
-    { kind: 'key_action', payload: action }, { action }, planReview(plan));
+    { kind: 'key_action', payload: action }, { action }, planReview(ready));
 }
 
 /** The review was declined: nothing to report. */

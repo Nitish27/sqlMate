@@ -327,7 +327,9 @@ interface DatabaseState {
   fetchSidebarItems: (id: string) => Promise<void>;
   /** Reloads the key counts: on open, on Refresh, and after every change to keys. */
   fetchRedisKeyspace: (id: string) => Promise<void>;
-  openKeysTab: (connectionId: string, db: number) => Promise<void>;
+  openKeysTab: (connectionId: string, db: number, options?: { newKey?: boolean }) => Promise<void>;
+  /** A keys tab that should open its New key dialog, asked for from the sidebar. */
+  newKeyRequest: string | null;
   toggleSidebarSetting: (connId: string, setting: keyof SidebarSettings) => void;
   togglePinnedItem: (connId: string, itemName: string) => void;
   setShowDbName: (show: boolean) => void;
@@ -505,6 +507,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   sidebarErrors: {},
   redisKeyspaces: {},
   redisKeyspaceErrors: {},
+  newKeyRequest: null,
   sidebarSettings: {},
   pinnedItems: {},
   databases: [],
@@ -928,12 +931,13 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   // One keys tab per connection and database. It carries its own database, so the switch that follows only moves the toolbar.
-  openKeysTab: async (connectionId, db) => {
+  openKeysTab: async (connectionId, db, options) => {
     const database = String(db);
     if (get().activeConnectionId !== connectionId) get().setActiveConnection(connectionId);
     const existing = get().tabs.find(tab => tab.type === 'keys' && tab.connectionId === connectionId && tab.database === database);
     if (existing) get().setActiveTabId(existing.id);
     else get().openTab({ type: 'keys', title: databaseLabel(db), connectionId, database, keyPattern: '*' });
+    if (options?.newKey) set({ newKeyRequest: get().activeTabId });
     await get().setActiveDatabase(database);
   },
 

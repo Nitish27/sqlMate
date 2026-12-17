@@ -568,3 +568,77 @@ export function keyDraftChangeCount(tabId: string): number {
   const draft = keyDrafts.get(tabId);
   return draft ? draftChanges(draft).length : 0;
 }
+
+const TTL_UNITS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/** `90s`, `15m`, `2h`, `1d`, or a number of seconds, as milliseconds. Never 0 or less. */
+export function parseTtlInput(input: string): { ms: number } | { error: string } {
+  const match = /^(\d+)\s*([smhd]?)$/i.exec(input.trim());
+  if (!match) return { error: 'Enter a time to live such as 90s, 15m, 2h or 1d.' };
+  const ms = Number(match[1]) * TTL_UNITS[match[2].toLowerCase() || 's'];
+  if (ms <= 0) return { error: 'A time to live must be more than 0.' };
+  if (!Number.isSafeInteger(ms)) return { error: 'That time to live is too long.' };
+  return { ms };
+}
+
+export type NewKeyKind = 'string' | 'hash' | 'list' | 'set' | 'zset';
+
+/** What the new key dialog holds. `text` is a string's value; `rows` the first items of a collection. */
+export interface NewKeyForm {
+  db: number;
+  name: string;
+  kind: NewKeyKind | string;
+  ttl: string;
+  text: string;
+  rows: { name: string; value: string; score: string }[];
+}
+
+export function newKeyAction(form: NewKeyForm): { action: KeyAction } | { error: string } {
+  if (form.name === '') return { error: 'Enter a key name.' };
+  let ttl_ms: number | null = null;
+  if (form.ttl.trim() !== '') {
+    const ttl = parseTtlInput(form.ttl);
+    if ('error' in ttl) return ttl;
+    ttl_ms = ttl.ms;
+  }
+  const rows = form.rows.filter(row => row.name !== '' || row.value !== '' || row.score !== '');
+  let value: NewValue;
+  switch (form.kind) {
+    case 'string':
+      value = { kind: 'string', value: bytes(form.text) };
+      break;
+    case 'hash':
+      if (rows.length === 0) return { error: 'Add at least one field.' };
+      if (rows.some(row => row.name === '')) return { error: 'Enter a name for each field.' };
+      value = { kind: 'hash', fields: rows.map(row => [bytes(row.name), bytes(row.value)]) };
+      break;
+    case 'list':
+      if (rows.length === 0) return { error: 'Add at least one item.' };
+      value = { kind: 'list', items: rows.map(row => bytes(row.value)) };
+      break;
+    case 'set':
+    case 'zset':
+      if (rows.length === 0) return { error: 'Add at least one member.' };
+      if (rows.some(row => row.name === '')) return { error: 'Enter each member.' };
+      if (form.kind === 'set') {
+        value = { kind: 'set', members: rows.map(row => bytes(row.name)) };
+        break;
+      }
+      if (rows.some(row => row.score.trim() === '')) return { error: 'Enter a score for each member.' };
+      value = { kind: 'zset', members: rows.map(row => [bytes(row.name), row.score.trim()]) };
+      break;
+    default:
+      return { error: `New ${form.kind} keys are not supported.` };
+  }
+  return { action: { action: 'create', db: form.db, key: bytes(form.name), value, ttl_ms } };
+}
+
+/** The question asked before every delete, whatever the safety mode. */
+export function deleteReview(names: string[]): { title: string; description: string } {
+  if (names.length === 1) return { title: `Delete ${names[0]}?`, description: 'The key and its value are deleted from the server.' };
+  const more = names.length > 10 ? ` and ${names.length - 10} more` : '';
+  return {
+    title: `Delete ${names.length.toLocaleString()} keys?`,
+    description: `${names.slice(0, 10).join(', ')}${more}. The keys and their values are deleted from the server.`,
+  };
+}

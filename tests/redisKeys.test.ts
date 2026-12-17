@@ -4,6 +4,7 @@ import {
   bytesDisplay, bytesKey, contentRows, databaseLabel, formatSize, formatTtl, hexDump, keysFooter, mergeContent, mergeKeyPage,
   moveKeySelection, prettyJson, selectKey, stringViews, valueText,
   applyDraftEdit, draftChanges, draftProblem, keyDraftChangeCount, newKeyDraft, setKeyDraft,
+  deleteReview, newKeyAction, parseTtlInput,
   type DraftItem, type KeyDraft,
 } from '../src/utils/redisKeys.ts';
 
@@ -239,4 +240,51 @@ test('a saved draft counts its changes so closing the tab can ask', () => {
   assert.equal(keyDraftChangeCount('tab-1'), 1);
   setKeyDraft('tab-1', null);
   assert.equal(keyDraftChangeCount('tab-1'), 0);
+});
+
+test('a time to live is typed as seconds or with s, m, h or d', () => {
+  assert.deepEqual(parseTtlInput('90s'), { ms: 90_000 });
+  assert.deepEqual(parseTtlInput('15m'), { ms: 900_000 });
+  assert.deepEqual(parseTtlInput(' 2H '), { ms: 7_200_000 });
+  assert.deepEqual(parseTtlInput('1d'), { ms: 86_400_000 });
+  assert.deepEqual(parseTtlInput('3600'), { ms: 3_600_000 });
+  for (const input of ['0', '0s', '-5', 'abc', '', '1.5h', '5w']) {
+    assert.equal('error' in parseTtlInput(input), true, input);
+  }
+});
+
+test('the new key form becomes a create action', () => {
+  const form = (kind: string, rows: { name: string; value: string; score: string }[], extra: object = {}) =>
+    ({ db: 2, name: 'k', kind, ttl: '', text: '', rows, ...extra });
+  const row = (name: string, value = '', score = '') => ({ name, value, score });
+  assert.deepEqual(newKeyAction(form('string', [], { text: 'v', ttl: '1m' })), {
+    action: { action: 'create', db: 2, key: t('k'), value: { kind: 'string', value: t('v') }, ttl_ms: 60_000 },
+  });
+  // Rows left blank are skipped.
+  assert.deepEqual(newKeyAction(form('hash', [row('a', '1'), row('')])), {
+    action: { action: 'create', db: 2, key: t('k'), value: { kind: 'hash', fields: [[t('a'), t('1')]] }, ttl_ms: null },
+  });
+  const value = (kind: string, rows: ReturnType<typeof row>[]) => {
+    const result = newKeyAction(form(kind, rows));
+    return 'action' in result && result.action.action === 'create' ? result.action.value : result;
+  };
+  assert.deepEqual(value('list', [row('', 'a'), row('', 'b')]), { kind: 'list', items: [t('a'), t('b')] });
+  assert.deepEqual(value('set', [row('a'), row('b')]), { kind: 'set', members: [t('a'), t('b')] });
+  assert.deepEqual(value('zset', [row('a', '', '1.5')]), { kind: 'zset', members: [[t('a'), '1.5']] });
+
+  const error = (result: ReturnType<typeof newKeyAction>) => ('error' in result ? result.error : '');
+  assert.equal(error(newKeyAction(form('string', [], { name: '' }))), 'Enter a key name.');
+  assert.equal(error(newKeyAction(form('hash', [row('')]))), 'Add at least one field.');
+  assert.equal(error(newKeyAction(form('hash', [row('', '1')]))), 'Enter a name for each field.');
+  assert.equal(error(newKeyAction(form('zset', [row('a')]))), 'Enter a score for each member.');
+  assert.match(error(newKeyAction(form('string', [], { ttl: 'soon' }))), /time to live/);
+});
+
+test('deleting asks with the names, ten at most', () => {
+  assert.deepEqual(deleteReview(['user:1']), { title: 'Delete user:1?', description: 'The key and its value are deleted from the server.' });
+  const names = Array.from({ length: 12 }, (_, index) => `k${index}`);
+  assert.deepEqual(deleteReview(names), {
+    title: 'Delete 12 keys?',
+    description: 'k0, k1, k2, k3, k4, k5, k6, k7, k8, k9 and 2 more. The keys and their values are deleted from the server.',
+  });
 });

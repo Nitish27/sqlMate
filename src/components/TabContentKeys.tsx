@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { LoaderCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { LoaderCircle, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { useDatabaseStore } from '../store/databaseStore';
 import { RedisValuePanel } from './RedisValuePanel';
+import { RedisNewKeyDialog } from './RedisNewKeyDialog';
+import { runKeyAction, wasCancelled } from '../utils/redisWrites';
 import {
   KEY_LIMIT, KEY_TYPES, databaseLabel, formatSize, formatTtl, keyDraftChangeCount, keyTypeLabel, keysFooter, mergeKeyPage,
-  moveKeySelection, selectKey, setKeyDraft, type KeyPage, type KeyRead, type KeyRow, type KeySelection,
+  moveKeySelection, selectKey, setKeyDraft, bytesDisplay, bytesKey, deleteReview,
+  type Bytes, type KeyPage, type KeyRead, type KeyRow, type KeySelection, type KeySummary,
 } from '../utils/redisKeys';
 import { requestReview } from '../utils/actionReview';
 
 const HEADER_HEIGHT = 26;
 const ROW_HEIGHT = 24;
 const PATTERN_DELAY_MS = 400;
-const EDITING_LATER = 'Editing arrives in a later step';
 const COLUMNS = 'minmax(0,1fr) 96px 80px 96px';
 
 interface Loaded {
@@ -198,6 +200,74 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
     void load({ pattern, kind }, '0', true);
   };
 
+  const [newKeyOpen, setNewKeyOpen] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const newKeyRequest = useDatabaseStore(state => state.newKeyRequest);
+  useEffect(() => {
+    if (newKeyRequest !== tabId) return;
+    useDatabaseStore.setState({ newKeyRequest: null });
+    if (!readOnly) setNewKeyOpen(true);
+  }, [newKeyRequest, tabId, readOnly]);
+
+  /** A key placed by hand into the loaded list, sorted with the others. */
+  const rowFor = (summary: KeySummary): KeyRow => ({ ...summary, id: bytesKey(summary.key), name: bytesDisplay(summary.key) });
+
+  /** A new key joins the list when the filter would show it (only plain names are matched here), and opens in the panel. */
+  const created = (summary: KeySummary) => {
+    void fetchRedisKeyspace(connectionId);
+    const row = rowFor(summary);
+    const listed = (pattern === '*' || pattern === row.name) && (!kind || kind === row.kind);
+    const keepPanel = keyDraftChangeCount(tabId) > 0;
+    setLoaded(current => ({
+      ...current,
+      keys: listed ? mergeKeyPage(current.keys, { keys: [summary], cursor: '0', total: 0 }) : current.keys,
+      total: current.total + 1,
+      ...(keepPanel ? {} : { selection: { selected: [row.id], anchor: row.id, focus: row.id }, shown: row }),
+    }));
+  };
+
+  /** Always asks, whatever the safety mode; Alert then asks again with the commands. */
+  const deleteKeys = async (targets: KeyRow[]) => {
+    if (targets.length === 0 || readOnly) return;
+    const review = deleteReview(targets.map(row => row.name));
+    const label = targets.length === 1 ? 'Delete key' : `Delete ${targets.length.toLocaleString()} keys`;
+    if (await requestReview({ ...review, actions: [{ id: 'delete', label, destructive: true }] }) !== 'delete') return;
+    setActionError(null);
+    try {
+      await runKeyAction(connectionId, { action: 'delete', db, keys: targets.map(row => row.key) });
+    } catch (failure) {
+      if (!wasCancelled(failure)) setActionError(String(failure).replace(/^Error: /, ''));
+      return;
+    }
+    const gone = new Set(targets.map(row => row.id));
+    if (loaded.shown && gone.has(loaded.shown.id)) setKeyDraft(tabId, null);
+    setLoaded(current => {
+      const keys = current.keys.filter(row => !gone.has(row.id));
+      const selected = current.selection.selected.filter(id => !gone.has(id));
+      const selection = selected.length === current.selection.selected.length ? current.selection
+        : { selected, anchor: selected[0] ?? null, focus: selected[0] ?? null };
+      return { ...withSelection({ ...current, keys }, selection), total: Math.max(0, current.total - (current.keys.length - keys.length)) };
+    });
+    void fetchRedisKeyspace(connectionId);
+  };
+
+  const renameKey = async (row: KeyRow, to: string): Promise<{ done: boolean; error?: string }> => {
+    const key: Bytes = { text: to };
+    try {
+      await runKeyAction(connectionId, { action: 'rename', db, from: row.key, to: key });
+    } catch (failure) {
+      return wasCancelled(failure) ? { done: false } : { done: false, error: String(failure).replace(/^Error: /, '') };
+    }
+    const renamed = rowFor({ key, kind: row.kind, ttl_ms: row.ttl_ms, size: row.size });
+    setLoaded(current => {
+      const keys = mergeKeyPage(current.keys.filter(item => item.id !== row.id), { keys: [renamed], cursor: '0', total: 0 });
+      return { ...current, keys, selection: { selected: [renamed.id], anchor: renamed.id, focus: renamed.id }, shown: renamed };
+    });
+    return { done: true };
+  };
+
+  const selectedRows = useMemo(() => rows.filter(row => selected.has(row.id)), [rows, selected]);
+
   const complete = loaded.cursor === '0';
   const capped = rows.length >= KEY_LIMIT && !complete;
   const filtered = pattern !== '*' || kind !== '';
@@ -224,10 +294,23 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
           <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /><span>Refresh</span>
         </button>
         <div className="ml-auto flex items-center gap-2">
-          <span title={EDITING_LATER}><button type="button" className={toolButton} disabled><Plus size={12} /><span>New key</span></button></span>
-          <span title={EDITING_LATER}><button type="button" className={toolButton} disabled><Trash2 size={12} /><span>Delete</span></button></span>
+          <span title={readOnly ? 'Read-only mode' : undefined}>
+            <button type="button" className={toolButton} disabled={readOnly} onClick={() => setNewKeyOpen(true)}><Plus size={12} /><span>New key</span></button>
+          </span>
+          <span title={readOnly ? 'Read-only mode' : selectedRows.length === 0 ? 'Select keys to delete' : undefined}>
+            <button type="button" className={toolButton} disabled={readOnly || selectedRows.length === 0} onClick={() => void deleteKeys(selectedRows)}>
+              <Trash2 size={12} /><span>{selectedRows.length > 1 ? `Delete ${selectedRows.length.toLocaleString()}` : 'Delete'}</span>
+            </button>
+          </span>
         </div>
       </div>
+      {actionError && (
+        <div role="alert" className="flex items-center gap-2 border-b border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
+          <span className="min-w-0 flex-1 break-words">{actionError}</span>
+          <button type="button" aria-label="Dismiss" onClick={() => setActionError(null)} className="rounded p-0.5 hover:bg-surface"><X size={12} /></button>
+        </div>
+      )}
+      <RedisNewKeyDialog open={newKeyOpen} connectionId={connectionId} db={db} onOpenChange={setNewKeyOpen} onCreated={created} />
 
       <Group orientation="horizontal" className="min-h-0 flex-1">
         <Panel id="keys" defaultSize={58} minSize={25} className="flex min-h-0 flex-col">
@@ -299,6 +382,7 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
           {loaded.shown ? (
             <RedisValuePanel key={loaded.shown.id} tabId={tabId} connectionId={connectionId} db={db} row={loaded.shown} refresh={refreshes}
               readOnlyReason={readOnly ? 'Read-only mode' : null} onLoaded={onLoaded} onSaved={onSaved} saveRef={panelSave}
+              onRename={to => renameKey(loaded.shown!, to)} onDelete={() => void deleteKeys([loaded.shown!])}
               onClose={() => setLoaded(current => withSelection(current, noSelection))} />
           ) : (
             <p role="status" className="p-4 text-xs text-text-secondary">

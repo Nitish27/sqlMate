@@ -1,16 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { AlertTriangle, Check, Copy, Lock, Pencil, Plus, RefreshCw, RotateCcw, Timer, Trash2, X } from 'lucide-react';
 import { PendingChanges } from './PendingChanges';
 import {
   MAX_VALUE_ROWS, applyDraftEdit, bytesKey, contentRows, draftChanges, draftItemId, draftProblem, formatSize, formatTtl,
-  getKeyDraft, hexDump, keyTypeLabel, mergeContent, newKeyDraft, prettyJson, setKeyDraft, stringViews, valueText,
+  getKeyDraft, hexDump, keyTypeLabel, mergeContent, newKeyDraft, parseTtlInput, prettyJson, setKeyDraft, stringViews, valueText,
   type AddedItem, type Bytes, type DraftEdit, type DraftItem, type ItemEdit, type KeyContent, type KeyDraft, type KeyPlan,
   type KeyRead, type KeyRow, type StringView,
 } from '../utils/redisKeys';
-import { isConflict, planKeyChanges, saveKeyDraft, wasCancelled } from '../utils/redisWrites';
+import { applyKeyChanges, isConflict, planKeyChanges, saveKeyDraft, wasCancelled } from '../utils/redisWrites';
 
-const EDITING_LATER = 'Arrives in the next step';
 /** The backend reads at most this much of a string. */
 const STRING_LIMIT = 512 * 1024;
 const PLAN_DELAY_MS = 300;
@@ -224,7 +223,7 @@ const StringValue = ({ content, editable, edited, onEdit }: {
 };
 
 /** The value of one key, read a page at a time, and edited through a draft that saves all at once. */
-export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnlyReason, onClose, onLoaded, onSaved, saveRef }: {
+export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnlyReason, onClose, onLoaded, onSaved, saveRef, onRename, onDelete }: {
   tabId: string;
   connectionId: string;
   db: number;
@@ -240,6 +239,10 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
   onSaved: () => void;
   /** This panel's save, for the key table to call before showing another key. Resolves false when nothing was saved. */
   saveRef: MutableRefObject<(() => Promise<boolean>) | null>;
+  /** Renames the key; the key table then shows it under its new name. */
+  onRename: (to: string) => Promise<{ done: boolean; error?: string }>;
+  /** Asks, then deletes the key. */
+  onDelete: () => void;
 }) => {
   const [read, setRead] = useState<KeyRead | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -253,6 +256,10 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
   const [planError, setPlanError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<{ message: string; conflict: boolean } | null>(null);
+  const [headerMode, setHeaderMode] = useState<'view' | 'rename' | 'ttl'>('view');
+  const [headerInput, setHeaderInput] = useState('');
+  const [headerError, setHeaderError] = useState<string | null>(null);
+  const [headerBusy, setHeaderBusy] = useState(false);
   const requests = useRef(0);
   // The same id is the same bytes, so a rebuilt row (another scan page listed the key again) does not read again.
   const key = useRef(row.key);
@@ -377,6 +384,53 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
   }, [save, saveRef]);
 
   const copy = () => void navigator.clipboard.writeText(row.name).then(() => setCopied(true), () => undefined);
+  const exists = !!content && content.kind !== 'missing';
+  const actionReason = readOnlyReason ?? (exists ? null : content ? 'This key no longer exists' : 'Loading');
+  const renameReason = actionReason ?? (draft ? 'Save or discard your changes first' : 'text' in row.key ? null : 'Binary names cannot be typed');
+  const ttlMs = read ? read.ttl_ms : row.ttl_ms;
+  const openHeader = (mode: 'rename' | 'ttl') => {
+    setHeaderMode(mode);
+    setHeaderInput(mode === 'rename' ? row.name : '');
+    setHeaderError(null);
+  };
+  const failed = (failure: unknown) => { if (!wasCancelled(failure)) setHeaderError(String(failure).replace(/^Error: /, '')); };
+
+  const rename = async () => {
+    if (headerInput === '') return setHeaderError('Enter a key name.');
+    if (headerInput === row.name) return setHeaderMode('view');
+    setHeaderBusy(true);
+    const result = await onRename(headerInput);
+    setHeaderBusy(false);
+    if (result.error) setHeaderError(result.error);
+    else if (result.done) setHeaderMode('view');
+  };
+
+  /** Sent as a change like any edit, so it is checked and reviewed the same way. */
+  const expire = async (ttl_ms: number | null) => {
+    if (!content || content.kind === 'missing') return;
+    setHeaderBusy(true);
+    setHeaderError(null);
+    try {
+      const type = content.kind === 'other' ? content.type_name : content.kind;
+      await applyKeyChanges(connectionId, { db, key: key.current, kind: type, changes: [{ op: 'expire', ttl_ms }], length: null });
+      setHeaderMode('view');
+      onSaved();
+      void load(null);
+    } catch (failure) {
+      failed(failure);
+    } finally {
+      setHeaderBusy(false);
+    }
+  };
+  const submitTtl = () => {
+    const parsed = parseTtlInput(headerInput);
+    if ('error' in parsed) setHeaderError(parsed.error);
+    else void expire(parsed.ms);
+  };
+  const headerKeys = (submit: () => void) => (event: KeyboardEvent) => {
+    if (event.key === 'Enter') submit();
+    if (event.key === 'Escape') setHeaderMode('view');
+  };
   const rows = content ? contentRows(content) : 0;
   const capped = rows >= MAX_VALUE_ROWS;
   const changes = draft ? draftChanges(draft).length : 0;
@@ -440,7 +494,16 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
     <section aria-label="Key value" className="flex h-full min-h-0 flex-col bg-background">
       <div className="border-b border-border bg-sidebar px-3 py-2">
         <div className="flex items-center gap-1">
-          <h2 className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-text-primary" title={row.name}>{row.name}</h2>
+          {headerMode === 'rename' ? (
+            <>
+              <input aria-label="New key name" autoFocus value={headerInput} disabled={headerBusy} spellCheck={false}
+                onChange={event => setHeaderInput(event.target.value)} onKeyDown={headerKeys(() => void rename())} className={`${inputClass} min-w-0 flex-1`} />
+              <button type="button" className={smallButton} disabled={headerBusy} onClick={() => void rename()}>Rename</button>
+              <button type="button" className={smallButton} disabled={headerBusy} onClick={() => setHeaderMode('view')}>Cancel</button>
+            </>
+          ) : (
+            <h2 className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-text-primary" title={row.name}>{row.name}</h2>
+          )}
           <button type="button" onClick={copy} aria-label="Copy key name" title={copied ? 'Copied' : 'Copy key name'} className={iconButton}>
             {copied ? <Check size={12} /> : <Copy size={12} />}
           </button>
@@ -450,7 +513,7 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-text-secondary">
           <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">{keyTypeLabel(kind)}</span>
-          <span title="Time to live when read">TTL {formatTtl(read ? read.ttl_ms : row.ttl_ms)}</span>
+          <span title="Time to live when read">TTL {formatTtl(ttlMs)}</span>
           <span>{formatSize(kind, length ?? null)}</span>
           {reason && (
             <span tabIndex={0} title={reason} className="ml-auto inline-flex items-center gap-1 text-text-muted focus:outline-none focus-visible:ring-1 focus-visible:ring-accent">
@@ -458,11 +521,23 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
             </span>
           )}
         </div>
-        <div className="mt-2 flex flex-wrap gap-1.5" title={EDITING_LATER}>
-          <button type="button" disabled className={smallButton}><Timer size={11} />Set TTL</button>
-          <button type="button" disabled className={smallButton}><Pencil size={11} />Rename</button>
-          <button type="button" disabled className={smallButton}><Trash2 size={11} />Delete</button>
-        </div>
+        {headerMode === 'ttl' && (
+          <div className="mt-2 flex items-center gap-1.5">
+            <input aria-label="Time to live" autoFocus value={headerInput} disabled={headerBusy} placeholder="90s, 15m, 2h, 1d"
+              onChange={event => setHeaderInput(event.target.value)} onKeyDown={headerKeys(submitTtl)} className={`${inputClass} w-40`} />
+            <button type="button" className={smallButton} disabled={headerBusy} onClick={submitTtl}>Set</button>
+            {ttlMs !== null && <button type="button" className={smallButton} disabled={headerBusy} onClick={() => void expire(null)}>Remove TTL</button>}
+            <button type="button" className={smallButton} disabled={headerBusy} onClick={() => setHeaderMode('view')}>Cancel</button>
+          </div>
+        )}
+        {headerError && <p role="alert" className="mt-1.5 text-[11px] text-red-300">{headerError}</p>}
+        {headerMode === 'view' && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <span title={actionReason ?? undefined}><button type="button" disabled={!!actionReason} className={smallButton} onClick={() => openHeader('ttl')}><Timer size={11} />Set TTL</button></span>
+            <span title={renameReason ?? undefined}><button type="button" disabled={!!renameReason} className={smallButton} onClick={() => openHeader('rename')}><Pencil size={11} />Rename</button></span>
+            <span title={actionReason ?? undefined}><button type="button" disabled={!!actionReason} className={smallButton} onClick={onDelete}><Trash2 size={11} />Delete</button></span>
+          </div>
+        )}
       </div>
       {body}
       {draft && (

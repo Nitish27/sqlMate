@@ -22,7 +22,8 @@ export const RedisSidebar = () => {
   const keyspace = redisKeyspaces[selectedConnectionId];
   const error = redisKeyspaceErrors[selectedConnectionId];
   const refresh = () => void fetchRedisKeyspace(selectedConnectionId);
-  const open = (index: number) => void openKeysTab(selectedConnectionId, index).catch(() => undefined);
+  const open = (index: number, newKey = false) => void openKeysTab(selectedConnectionId, index, { newKey }).catch(() => undefined);
+  const readOnly = connection?.safetyMode === 'Safe';
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-background">
@@ -72,7 +73,7 @@ export const RedisSidebar = () => {
                   <ContextMenu.Item className={menuItemClass} onSelect={() => open(database.index)}>
                     <FolderOpen size={14} /><span>Open keys</span>
                   </ContextMenu.Item>
-                  <ContextMenu.Item className={menuItemClass} disabled>
+                  <ContextMenu.Item className={menuItemClass} disabled={readOnly} onSelect={() => open(database.index, true)}>
                     <Plus size={14} /><span>New key…</span>
                   </ContextMenu.Item>
                   <ContextMenu.Item className={menuItemClass} disabled>
