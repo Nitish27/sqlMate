@@ -72,7 +72,8 @@ export function buildQuickOpenItems(state: QuickOpenState): QuickOpenItem[] {
       ? state.activeDatabase : state.activeDatabases?.[tab.connectionId];
     if (tab.type === 'table' && currentDatabase && tab.database && tab.database !== currentDatabase) continue;
     items.push({ id: `tab:${tab.id}`, kind: 'tab', title: tab.title,
-      detail: `Open tab | ${connection.name} / ${tab.database || currentDatabase || connection.database || ''}`,
+      // A keys tab's database is a Redis index; its title is the label (`db3`).
+      detail: `Open tab | ${connection.name} / ${tab.type === 'keys' ? tab.title : tab.database || currentDatabase || connection.database || ''}`,
       searchText: `${tab.title} ${connection.name}`, connectionId: tab.connectionId,
       targetId: tab.id, database: tab.database });
   }

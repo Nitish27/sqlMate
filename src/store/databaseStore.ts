@@ -17,7 +17,7 @@ import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
 import { sanitizeConnections, sshSecretToSend } from '../utils/connectionCredentials';
 import { connectionUsesSql, isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
-import type { Keyspace } from '../utils/redisKeys';
+import { databaseLabel, type Keyspace } from '../utils/redisKeys';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
@@ -36,7 +36,7 @@ import { parseRowDraftContext, waitForRowDraftWrites } from '../utils/rowDrafts'
 const sidebarRequests = new Map<string, Promise<void>>();
 const queuedSidebarRefreshes = new Set<string>();
 
-export type TabType = 'table' | 'query' | 'structure' | 'new_table';
+export type TabType = 'table' | 'query' | 'structure' | 'new_table' | 'keys';
 
 export interface FilterConfig {
   id: string;
@@ -143,6 +143,9 @@ export interface Tab {
   viewMode?: 'data' | 'structure' | 'message' | 'plan' | 'chart';
   tableStructure?: TableStructure;
   originTabId?: string;
+  /** Keys tabs: the `SCAN` pattern and `TYPE` filter. The tab's `database` is the Redis database index. */
+  keyPattern?: string;
+  keyType?: string;
   messages?: string[];
   elapsedTime?: number;
   stats?: {
@@ -915,10 +918,14 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     }
   },
 
-  // For now this only picks the database; the keys tab comes in a later step.
+  // One keys tab per connection and database. It carries its own database, so the switch that follows only moves the toolbar.
   openKeysTab: async (connectionId, db) => {
+    const database = String(db);
     if (get().activeConnectionId !== connectionId) get().setActiveConnection(connectionId);
-    await get().setActiveDatabase(String(db));
+    const existing = get().tabs.find(tab => tab.type === 'keys' && tab.connectionId === connectionId && tab.database === database);
+    if (existing) get().setActiveTabId(existing.id);
+    else get().openTab({ type: 'keys', title: databaseLabel(db), connectionId, database, keyPattern: '*' });
+    await get().setActiveDatabase(database);
   },
 
   toggleSidebarSetting: (connId, setting) => set((state) => ({

@@ -6,6 +6,7 @@ import { Toolbar } from "./components/Toolbar";
 import { TabManager } from "./components/TabManager";
 import { RecoveryBar } from "./components/RecoveryBar";
 import { TabContentTable } from "./components/TabContentTable";
+import { TabContentKeys } from "./components/TabContentKeys";
 import { TabContentQuery } from "./components/TabContentQuery";
 import { TabContentNewTable } from "./components/TabContentNewTable";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -218,6 +219,9 @@ function App() {
                               tableName={activeTab.tableName || ''}
                               connectionId={activeTab.connectionId}
                             />
+                          )}
+                          {activeTab?.type === 'keys' && (
+                            <TabContentKeys key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />
                           )}
                           {activeTab?.type === 'new_table' && (
                             <TabContentNewTable key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />

@@ -66,3 +66,31 @@ test('related tabs recover their scoped filter and back destination without stor
   assert.equal(restored.tabs[1].isFilterVisible, true);
   assert.equal(JSON.stringify(restored).includes('secret'), false);
 });
+
+test('a keys tab keeps its pattern and type filter', () => {
+  const snapshot = captureWorkspace({
+    tabs: [{ id: 'keys-1', type: 'keys', title: 'db3', connectionId: 'conn', database: '3', keyPattern: 'user:*', keyType: 'hash', rows: [['secret']] }],
+    activeDatabases: { conn: '0' },
+  });
+  const [tab] = restoreWorkspace(snapshot, ['conn']).tabs;
+  assert.equal(tab.type, 'keys');
+  assert.equal(tab.database, '3');
+  assert.equal(tab.keyPattern, 'user:*');
+  assert.equal(tab.keyType, 'hash');
+  assert.equal(JSON.stringify(snapshot).includes('secret'), false);
+});
+
+test('a keys tab with a malformed pattern, type or database is dropped', () => {
+  const restored = restoreWorkspace({
+    version: 1,
+    tabs: [
+      { id: 'pattern', type: 'keys', title: 'db0', connectionId: 'conn', database: '0', keyPattern: 42 },
+      { id: 'type', type: 'keys', title: 'db0', connectionId: 'conn', database: '0', keyType: ['hash'] },
+      { id: 'database', type: 'keys', title: 'db0', connectionId: 'conn', database: 'app' },
+      { id: 'plain', type: 'keys', title: 'db1', connectionId: 'conn', database: '1' },
+    ],
+    activeDatabases: {},
+  }, ['conn']);
+  assert.deepEqual(restored.tabs.map(tab => tab.id), ['plain']);
+  assert.equal(restored.tabs[0].keyPattern, undefined);
+});
