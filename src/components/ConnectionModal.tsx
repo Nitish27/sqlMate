@@ -25,7 +25,10 @@ const driverColor: Record<ConnectionType, string> = {
   DuckDb: 'bg-amber-500/15 text-amber-400',
   SqlServer: 'bg-red-500/15 text-red-400',
   ClickHouse: 'bg-yellow-500/15 text-yellow-400',
+  Redis: 'bg-rose-500/15 text-rose-400',
 };
+/** The same text as the backend's refusal, shown before the user tries. */
+const REDIS_TLS_OVER_SSH = 'TLS over SSH is not supported for Redis yet: the tunnel ends at localhost, so the server certificate cannot be checked. Use one or the other.';
 
 export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenChange: (open: boolean) => void }) => {
   const [selectedType, setSelectedType] = useState<ConnectionType>('Postgres');
@@ -36,7 +39,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const isLocalFile = isFileConnection(selectedType);
   const isSqlServer = selectedType === 'SqlServer';
   const isClickHouse = selectedType === 'ClickHouse';
+  const isRedis = selectedType === 'Redis';
   const readOnlyPreview = isReadOnlyPreview(selectedType);
+  const aiAvailable = engineCan(selectedType).ai;
   const requiresVerifiedTls = readOnlyPreview;
   const supportsSsh = engineCan(selectedType).ssh;
   const [name, setName] = useState('');
@@ -66,6 +71,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const [sslCA, setSslCA] = useState('');
   const [sslCert, setSslCert] = useState('');
   const [sslKey, setSslKey] = useState('');
+  /** Redis always checks the server certificate; there is no mode to pick. */
+  const effectiveSslMode = requiresVerifiedTls || isRedis ? 'verify-full' : sslMode;
+  const redisTlsOverSsh = isRedis && sslEnabled && sshEnabled;
 
   const [loading, setLoading] = useState<'test' | 'connect' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +99,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const activeChoice = visibleTypes.find(type => type.id === selectedType) || visibleTypes[0];
 
   const chooseType = (type: ConnectionType) => {
-    if (selectedType !== type && (isLocalFile || isFileConnection(type))) setDatabase('');
+    if (selectedType !== type && (isLocalFile || isFileConnection(type) || isRedis || type === 'Redis')) setDatabase(type === 'Redis' ? '0' : '');
     setSelectedType(type);
     if (!isFileConnection(type)) setPort(String(defaultConnectionPort(type)));
     setError(null);
@@ -200,10 +208,10 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     db_type: selectedType,
     host: isLocalFile ? null : host,
     port: isLocalFile ? null : parseInt(port),
-    username: isLocalFile ? null : user,
-    database: database,
+    username: isLocalFile ? null : isRedis ? user.trim() || null : user,
+    database: isRedis ? database.trim() || '0' : database,
     ssl_enabled: requiresVerifiedTls || (!isLocalFile && sslEnabled),
-    ssl_mode: requiresVerifiedTls ? 'verify-full' : sslMode,
+    ssl_mode: effectiveSslMode,
     ssl_ca_path: sslCA || null,
     ssl_cert_path: !requiresVerifiedTls ? sslCert || null : null,
     ssl_key_path: !requiresVerifiedTls ? sslKey || null : null,
@@ -218,15 +226,19 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     environment: tag,
     color_tag: color,
     safety_mode: readOnlyPreview ? 'Safe' : safetyMode,
-    ai_enabled: readOnlyPreview ? false : aiEnabled,
+    ai_enabled: readOnlyPreview || !aiAvailable ? false : aiEnabled,
   });
 
   const validateForm = (): string | null => {
-    if (!database.trim()) return isLocalFile ? 'Choose a database file.' : 'Enter a database name.';
+    if (isRedis) {
+      if (!/^\d+$/.test(database.trim())) return 'Enter a database index, such as 0.';
+      if (redisTlsOverSsh) return REDIS_TLS_OVER_SSH;
+    } else if (!database.trim()) return isLocalFile ? 'Choose a database file.' : 'Enter a database name.';
     if (!isLocalFile) {
       if (!host.trim()) return 'Enter a database host.';
       if (!Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535) return 'Enter a valid database port (1-65535).';
-      if (!user.trim()) return 'Enter a database user.';
+      // Redis signs in as `default` without a user.
+      if (!isRedis && !user.trim()) return 'Enter a database user.';
       if (supportsSsh && sshEnabled) {
         if (!sshHost.trim() || !sshUser.trim()) return 'Enter an SSH host and user.';
         if (!Number.isInteger(Number(sshPort)) || Number(sshPort) < 1 || Number(sshPort) > 65535) return 'Enter a valid SSH port (1-65535).';
@@ -253,7 +265,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     if (requiresVerifiedTls) return Boolean(previous.ssl_enabled) && previous.ssl_mode === 'verify-full' && (previous.ssl_ca_path || '') === sslCA;
     if (Boolean(previous.ssl_enabled) !== (!isLocalFile && sslEnabled)) return false;
     if (!sslEnabled || isLocalFile) return true;
-    return (previous.ssl_mode || 'prefer') === sslMode
+    return (previous.ssl_mode || 'prefer') === effectiveSslMode
       && (previous.ssl_ca_path || '') === sslCA
       && (previous.ssl_cert_path || '') === sslCert
       && (previous.ssl_key_path || '') === sslKey;
@@ -570,7 +582,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   <div className="space-y-2">
                     <h2 className="text-lg font-semibold text-white">Import from URL</h2>
                     <p className="text-xs text-text-muted leading-relaxed">
-                      Paste a standard database connection string (e.g., <code className="text-accent/80">postgres://user:pass@host:port/db</code>). 
+                      Paste a standard database connection string (e.g., <code className="text-accent/80">postgres://user:pass@host:port/db</code> or <code className="text-accent/80">redis://user:pass@host:6379/0</code>). 
                       The form will be automatically populated based on the URL provided.
                     </p>
                   </div>
@@ -703,7 +715,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                       <select value={readOnlyPreview ? 'Safe' : safetyMode} disabled={readOnlyPreview} onChange={async (e) => {
                         const next = e.target.value as typeof safetyMode;
                         if (requiresProtectionDowngradeConfirmation(safetyMode, next) && await requestReview({
-                          title: 'Lower write protection?', description: `${identity.description}\n${safetyModeDescription(next)}`,
+                          title: 'Lower write protection?', description: `${identity.description}\n${safetyModeDescription(next, selectedType)}`,
                           actions: [{ id: 'lower', label: 'Lower protection', destructive: true }],
                         }) !== 'lower') return;
                         setSafetyMode(next);
@@ -712,7 +724,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         <option value="Alert">{safetyModeLabel.Alert}</option>
                         <option value="Silent">{safetyModeLabel.Silent}</option>
                       </select>
-                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{isClickHouse ? 'Use a login with readonly = 1 and SELECT access.' : isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' && safetyMode === 'Safe' ? 'The file is opened read-only, and queries cannot read other files.' : safetyModeDescription(safetyMode)}</span>
+                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{isClickHouse ? 'Use a login with readonly = 1 and SELECT access.' : isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' && safetyMode === 'Safe' ? 'The file is opened read-only, and queries cannot read other files.' : safetyModeDescription(safetyMode, selectedType)}</span>
                     </label>
                     {!isLocalFile && (
                       <label className="flex items-center gap-2 self-end min-h-[34px] text-xs text-gray-300 normal-case">
@@ -724,15 +736,15 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   <label className="flex items-start gap-2 rounded border border-[#333] bg-[#252525] px-3 py-2 text-xs text-gray-300">
                     <input
                       type="checkbox"
-                      checked={!readOnlyPreview && aiEnabled}
-                      disabled={pendingProductionTransition || readOnlyPreview}
+                      checked={!readOnlyPreview && aiAvailable && aiEnabled}
+                      disabled={pendingProductionTransition || readOnlyPreview || !aiAvailable}
                       onChange={(event) => setAiEnabled(event.target.checked)}
                       className="mt-0.5"
                     />
                     <span>
                       Allow AI assistance for this connection
                       <span className="block mt-1 text-[11px] text-gray-500">
-                        {readOnlyPreview ? 'AI is disabled for this preview.' : pendingProductionTransition
+                        {readOnlyPreview ? 'AI is disabled for this preview.' : !aiAvailable ? 'AI assistance is not available for this database.' : pendingProductionTransition
                           ? 'Save the production tag first, then reopen this connection to explicitly enable AI.'
                           : 'AI may send schema details and prompts when you use it. Production connections require explicit opt-in.'}
                       </span>
@@ -755,19 +767,27 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
 
                       <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
-                          <label htmlFor="connection-user" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">User</label>
-                          <input id="connection-user" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" value={user} onChange={(e) => setUser(e.target.value)} />
+                          <label htmlFor="connection-user" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isRedis ? 'Username (optional)' : 'User'}</label>
+                          <input id="connection-user" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isRedis ? 'default' : undefined} value={user} onChange={(e) => setUser(e.target.value)} />
                         </div>
                         <div className="space-y-1.5">
-                          <label htmlFor="connection-password" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Password</label>
+                          <label htmlFor="connection-password" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isRedis ? 'Password (optional)' : 'Password'}</label>
                           <input id="connection-password" type="password" autoComplete="new-password" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" value={password} onChange={(e) => setPassword(e.target.value)} />
                         </div>
                       </div>
 
-                      <div className="space-y-1.5">
-                        <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database</label>
-                        <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isClickHouse ? 'default' : isSqlServer ? 'Database name' : 'postgres'} value={database} onChange={(e) => setDatabase(e.target.value)} />
-                      </div>
+                      {isRedis ? (
+                        <div className="space-y-1.5">
+                          <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database index</label>
+                          <input id="connection-database" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="0" value={database} onChange={(e) => setDatabase(e.target.value.replace(/\D/g, ''))} />
+                          <p className="text-[11px] text-gray-500">The database new tabs open in. Every database stays available in the sidebar.</p>
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database</label>
+                          <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isClickHouse ? 'default' : isSqlServer ? 'Database name' : 'postgres'} value={database} onChange={(e) => setDatabase(e.target.value)} />
+                        </div>
+                      )}
                     </>
                   ) : (
                     <div className="space-y-1.5">
@@ -874,11 +894,18 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           sslEnabled ? "bg-purple-500/10 border-purple-500/50 text-purple-400" : "bg-transparent border-[#333] text-gray-500 hover:text-gray-300"
                         )}
                       >
-                        {sslEnabled ? "SSL Enabled" : "Settings (SSL)"}
+                        {isRedis ? (sslEnabled ? 'TLS on' : 'Use TLS') : sslEnabled ? "SSL Enabled" : "Settings (SSL)"}
                       </button>
+
+                      {redisTlsOverSsh && (
+                        <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{REDIS_TLS_OVER_SSH}</p>
+                      )}
 
                       {sslEnabled && (
                         <div className="p-4 bg-[#1a1a1a] border border-[#333] rounded-md space-y-4 animate-in slide-in-from-top-2">
+                          {isRedis ? (
+                            <p className="text-[11px] text-gray-400">The server certificate is always checked. Without a CA file, the certificates your system trusts are used.</p>
+                          ) : (
                           <div className="space-y-1.5">
                             <label htmlFor="ssl-mode" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSL Mode</label>
                             <select id="ssl-mode" value={sslMode} onChange={(e) => setSslMode(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-[11px] text-white outline-none">
@@ -889,6 +916,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                               <option value="verify-full">Verify-Full</option>
                             </select>
                           </div>
+                          )}
                           <div className="grid grid-cols-1 gap-3">
                             <div className="space-y-1.5">
                               <label htmlFor="ssl-ca" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">CA Cert</label>
@@ -948,7 +976,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
               <button
                 onClick={handleTestConnection}
                 className="px-4 py-1.5 text-xs text-gray-400 hover:text-white transition-colors flex items-center gap-2"
-                disabled={Boolean(loading) || showImportUrl}
+                disabled={Boolean(loading) || showImportUrl || redisTlsOverSsh}
               >
                 {loading === 'test' ? <Loader2 size={12} className="animate-spin" /> : null}
                 {loading === 'test' ? 'Testing...' : 'Test Connection'}
@@ -959,7 +987,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                <Dialog.Close className="px-4 py-1.5 text-xs text-gray-400 hover:bg-[#2a2a2a] rounded transition-colors" disabled={Boolean(loading)}>Cancel</Dialog.Close>
                <button 
                 onClick={handleConnect}
-                disabled={Boolean(loading) || showImportUrl}
+                disabled={Boolean(loading) || showImportUrl || redisTlsOverSsh}
                 className="px-6 py-1.5 text-xs bg-accent text-white font-bold rounded hover:bg-accent/90 transition-all shadow-lg flex items-center gap-2"
                >
                  {loading === 'connect' && <Loader2 size={12} className="animate-spin" />}

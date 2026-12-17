@@ -1007,7 +1007,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     const saved = get().savedConnections;
     const additions = newBulkConnectionProfiles(profiles, saved).map(({ type, host, port, username, database, ssl_mode }): SavedConnection => ({
       id: uuidv4(),
-      name: database ? `${database} @ ${host}` : `${username} @ ${host}`,
+      name: type === 'Redis' ? `Redis @ ${host}` : database ? `${database} @ ${host}` : `${username} @ ${host}`,
       type, host, port, username, database, ssl_mode,
       ssl_enabled: ssl_mode !== 'disable',
       color: 'blue',

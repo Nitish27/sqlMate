@@ -23,7 +23,7 @@ function ImportRow({ row, checked, onToggle }: { row: BulkConnectionRow; checked
       {profile ? <>
         <p className="text-xs font-medium">{profile.type === 'Postgres' ? 'PostgreSQL' : 'MySQL / MariaDB'} <span className="font-mono">{host}:{profile.port}</span></p>
         <p className="mt-1 text-[11px] text-text-secondary">
-          User: {profile.username} · {profile.database ? `Database: ${profile.database}` : 'No default database'} · TLS: {BULK_TLS_LABELS[profile.ssl_mode]}
+          User: {profile.username || 'default'} · {profile.database ? `Database: ${profile.database}` : 'No default database'} · TLS: {BULK_TLS_LABELS[profile.ssl_mode]}
         </p>
       </> : <p className="text-xs text-text-secondary">{'reason' in row && row.reason}</p>}
       <p className={`mt-1 text-[11px] ${status === 'ready' ? 'text-accent' : 'text-text-secondary'}`}>{statusLabels[status]}</p>

@@ -44,3 +44,15 @@ test('reducing protection requires confirmation, increasing it does not', () => 
   assert.equal(requiresProtectionDowngradeConfirmation('Alert', 'Silent'), true);
   assert.equal(requiresProtectionDowngradeConfirmation('Silent', 'Safe'), false);
 });
+
+test('a Redis target names its numbered database', () => {
+  assert.equal(connectionIdentity({ type: 'Redis', host: 'cache.example.com', port: 6379, database: '3' }).target, 'db3 @ cache.example.com:6379');
+  assert.equal(connectionIdentity({ type: 'Redis', host: 'cache.example.com', port: 6379 }).target, 'db0 @ cache.example.com:6379');
+});
+
+test('Redis safety modes describe commands, and Alert asks only before changes', () => {
+  assert.match(safetyModeDescription('Alert', 'Redis'), /reads run at once/i);
+  assert.match(safetyModeDescription('Safe', 'Redis'), /changes are blocked/i);
+  assert.doesNotMatch(safetyModeDescription('Safe', 'Redis'), /SELECT|SQL/);
+  assert.match(safetyModeDescription('Alert', 'Postgres'), /every SQL query/i);
+});

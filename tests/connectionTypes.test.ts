@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CONNECTION_TYPES, engineModel, isSqlConnection } from '../src/utils/connectionTypes.ts';
 
-test('every engine available today holds tables and runs SQL', () => {
+test('every engine but Redis holds tables and runs SQL', () => {
   for (const type of CONNECTION_TYPES) {
-    assert.equal(engineModel(type.id), 'sql', type.id);
+    assert.equal(engineModel(type.id), type.id === 'Redis' ? 'keyValue' : 'sql', type.id);
   }
+});
+
+test('a Redis connection holds keys and values', () => {
+  assert.equal(isSqlConnection('Redis'), false);
 });
 
 test('a PostgreSQL connection is a SQL connection', () => {

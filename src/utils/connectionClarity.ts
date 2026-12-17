@@ -1,4 +1,4 @@
-import { isFileConnection, type ConnectionType } from './connectionTypes';
+import { isFileConnection, isSqlConnection, type ConnectionType } from './connectionTypes';
 
 export type SafetyMode = 'Silent' | 'Alert' | 'Safe';
 
@@ -19,7 +19,9 @@ type ConnectionIdentityInput = {
 
 export function connectionIdentity(connection: ConnectionIdentityInput) {
   const environment = connection.environment?.trim().toUpperCase() || 'UNTAGGED';
-  const database = connection.database?.trim() || 'No database selected';
+  const database = connection.type === 'Redis'
+    ? `db${connection.database?.trim() || '0'}`
+    : connection.database?.trim() || 'No database selected';
   const host = connection.host?.trim() || 'No host';
   const target = isFileConnection(connection.type)
     ? database
@@ -28,7 +30,14 @@ export function connectionIdentity(connection: ConnectionIdentityInput) {
   return { environment, target, description };
 }
 
-export function safetyModeDescription(mode: SafetyMode): string {
+export function safetyModeDescription(mode: SafetyMode, type?: ConnectionType): string {
+  if (!isSqlConnection(type)) {
+    switch (mode) {
+      case 'Safe': return 'Only commands that read run. Changes are blocked.';
+      case 'Alert': return 'Reads run at once. Confirm every change before it runs.';
+      case 'Silent': return 'Commands and changes run without confirmation.';
+    }
+  }
   switch (mode) {
     case 'Safe': return 'Only read-only SELECT queries run. Data changes are blocked.';
     case 'Alert': return 'Confirm every SQL query and data change before it runs.';

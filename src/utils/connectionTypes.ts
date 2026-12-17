@@ -1,6 +1,6 @@
 import engines from '../shared/engines.json' with { type: 'json' };
 
-export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer' | 'ClickHouse';
+export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer' | 'ClickHouse' | 'Redis';
 
 /** What each engine can do. The backend reads the same file. */
 export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ?? engines.Postgres;
@@ -14,7 +14,7 @@ export type EngineModel = 'sql' | 'keyValue';
 export const engineModel = (type?: ConnectionType): EngineModel => engineCan(type).model as EngineModel;
 export const isSqlConnection = (type?: ConnectionType) => engineModel(type) === 'sql';
 
-export const defaultConnectionPort = (type?: ConnectionType) => type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
+export const defaultConnectionPort = (type?: ConnectionType) => type === 'Redis' ? 6379 : type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 
 export const CONNECTION_TYPES: ReadonlyArray<{
   id: ConnectionType;
@@ -29,6 +29,7 @@ export const CONNECTION_TYPES: ReadonlyArray<{
   { id: 'DuckDb', name: 'DuckDB', description: 'Open a local DuckDB database file', kind: 'file', keywords: 'duckdb file local analytics parquet' },
   { id: 'SqlServer', name: 'Microsoft SQL Server', description: 'Connect with SQL authentication and verified TLS, read-only preview', kind: 'server', keywords: 'mssql sql server tsql t-sql' },
   { id: 'ClickHouse', name: 'ClickHouse', description: 'Connect over HTTPS with a read-only account, preview', kind: 'server', keywords: 'clickhouse cloud analytics' },
+  { id: 'Redis', name: 'Redis', description: 'Connect to a Redis or Valkey server', kind: 'server', keywords: 'redis valkey cache key value' },
 ];
 
 export const filterConnectionTypes = (query: string) => {
@@ -41,7 +42,7 @@ export const filterConnectionTypes = (query: string) => {
 export const OTHER_DATABASES = [
   'Amazon Redshift', 'Cassandra',
   'BigQuery', 'DynamoDB', 'Elasticsearch', 'libSQL', 'Cloudflare D1',
-  'MongoDB', 'Snowflake', 'Redis', 'Oracle', 'CockroachDB',
+  'MongoDB', 'Snowflake', 'Oracle', 'CockroachDB',
   'Greenplum', 'Vertica', 'SingleStore',
 ] as const;
 

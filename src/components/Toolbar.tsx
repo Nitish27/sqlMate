@@ -232,7 +232,7 @@ export const Toolbar = ({
           onChange={async (event) => {
             const next = event.target.value as SafetyMode;
             if (requiresProtectionDowngradeConfirmation(safeMode, next) && await requestReview({
-              title: 'Lower write protection?', description: `${connectionDetails?.description || 'Current connection'}\n${safetyModeDescription(next)}`,
+              title: 'Lower write protection?', description: `${connectionDetails?.description || 'Current connection'}\n${safetyModeDescription(next, connection?.type)}`,
               actions: [{ id: 'lower', label: 'Lower protection', destructive: true }],
             }) !== 'lower') return;
             if (useDatabaseStore.getState().activeConnectionId !== activeConnectionId || useDatabaseStore.getState().safeMode !== safeMode) return;
@@ -250,7 +250,7 @@ export const Toolbar = ({
             safeMode === 'Alert' ? 'border-yellow-600/50 text-yellow-500 bg-yellow-500/5' :
             'border-red-600/50 text-red-500 bg-red-500/5'
           }`}
-          title={safetyModeDescription(safeMode)}
+          title={safetyModeDescription(safeMode, connection?.type)}
         >
           <option value="Safe">{safetyModeLabel.Safe}</option>
           <option value="Alert">{safetyModeLabel.Alert}</option>
