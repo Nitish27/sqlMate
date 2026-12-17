@@ -54,10 +54,10 @@ jobs:
       - name: Start disposable databases and SSH server
         run: docker compose -f smoke/compose.yml up -d --build --wait
 
-      - name: Run PostgreSQL, MySQL, MariaDB and SSH tunnel smoke tests
+      - name: Run PostgreSQL, MySQL, MariaDB, Redis and SSH tunnel smoke tests
         env:
           SQLMATE_SMOKE: "1"
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import --test sessions --test ssh_tunnel --test structure_edit -- --ignored --skip benchmark
+        run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import --test sessions --test ssh_tunnel --test structure_edit --test redis -- --ignored --skip benchmark
 
       - name: Stop disposable databases
         if: always()

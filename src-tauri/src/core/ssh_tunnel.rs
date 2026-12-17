@@ -267,6 +267,7 @@ impl Forwarder {
         let host = self.config.host.as_deref().unwrap_or("127.0.0.1");
         let port = self.config.port.unwrap_or(match self.config.db_type {
             DatabaseType::MySql => 3306,
+            DatabaseType::Redis => 6379,
             _ => 5432,
         });
         local.set_nodelay(true)?;

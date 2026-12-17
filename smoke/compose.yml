@@ -61,3 +61,94 @@ services:
       interval: 2s
       timeout: 2s
       retries: 30
+
+  redis:
+    image: redis:7.2-alpine
+    # ACL rules are separate arguments: redis-server would quote one argument with spaces.
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --requirepass
+      - sqlmate-smoke-only
+      - --user
+      - sqlmate_smoke
+      - "on"
+      - ">sqlmate-smoke-only"
+      - "~*"
+      - "&*"
+      - "+@all"
+      - --user
+      - limited
+      - "on"
+      - ">sqlmate-smoke-only"
+      - "~*"
+      - "-@all"
+      - "+@read"
+      - "+ping"
+      - "+info"
+      - "+command"
+      - "+select"
+      - "+hello"
+      - "+auth"
+      - "+client"
+    ports:
+      - "127.0.0.1:16379:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "sqlmate-smoke-only", "--no-auth-warning", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis6:
+    image: redis:6.2-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "sqlmate-smoke-only"]
+    ports:
+      - "127.0.0.1:16380:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "sqlmate-smoke-only", "--no-auth-warning", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--requirepass", "sqlmate-smoke-only"]
+    ports:
+      - "127.0.0.1:16381:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-a", "sqlmate-smoke-only", "--no-auth-warning", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis-tls:
+    image: redis:7.2-alpine
+    # The test reads smoke/redis-tls/ca.crt on the host to trust this server.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        apk add --no-cache openssl >/dev/null && sh /certs/make-certs.sh /certs &&
+        exec redis-server --port 0 --tls-port 6379 --tls-cert-file /certs/server.crt
+        --tls-key-file /certs/server.key --tls-ca-cert-file /certs/ca.crt --tls-auth-clients no
+        --save '' --appendonly no --requirepass sqlmate-smoke-only
+    volumes:
+      - ./redis-tls:/certs
+    ports:
+      - "127.0.0.1:16382:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "--tls", "--cacert", "/certs/ca.crt", "-a", "sqlmate-smoke-only", "--no-auth-warning", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 45

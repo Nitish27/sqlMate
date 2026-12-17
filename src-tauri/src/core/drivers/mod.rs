@@ -6,11 +6,13 @@ mod clickhouse;
 pub mod duckdb;
 mod mysql;
 mod postgres;
+mod redis;
 mod sql_server;
 mod sqlite;
 mod sqlx_rows;
 
 use crate::core::dialect::Browse;
+use crate::core::key_value::Keyspace;
 use crate::core::{
     connection_manager::ConnectionManager, read_only_sql::validate_read_only_sql, AiSchemaTable,
     DatabaseType, FilterConfig, ForeignKeyStructure, QueryResult, SidebarItem, SidebarItemType,
@@ -74,6 +76,7 @@ impl DatabaseType {
             Self::DuckDb => "DuckDb",
             Self::SqlServer => "SqlServer",
             Self::ClickHouse => "ClickHouse",
+            Self::Redis => "Redis",
         }
     }
 }
@@ -133,11 +136,31 @@ pub trait SqlDriver: Driver {
     }
 }
 
+/// Engines with keys and values instead of tables.
+#[async_trait]
+pub trait KeyValueDriver: Driver {
+    async fn keyspace(&self) -> Result<Keyspace>;
+}
+
+const NOT_SQL: &str = "This connection does not use SQL.";
+
 impl ConnectionManager {
     /// The driver for any connection, for what every engine can do.
     pub async fn driver(&self, id: &Uuid) -> Result<Box<dyn Driver + '_>> {
-        // Every engine is SQL so far; engines with keys and values get their own arm.
-        Ok(self.sql_driver(id).await?)
+        let config = self.get_config(id).await.map_err(|_| anyhow!("Connection not found"))?;
+        match config.db_type.capabilities().model {
+            EngineModel::Sql => Ok(self.sql_driver(id).await?),
+            EngineModel::KeyValue => Ok(self.key_value_driver(id).await?),
+        }
+    }
+
+    /// The driver for a connection with keys and values. Refuses every other kind.
+    pub async fn key_value_driver(&self, id: &Uuid) -> Result<Box<dyn KeyValueDriver + '_>> {
+        let config = self.get_config(id).await.map_err(|_| anyhow!("Connection not found"))?;
+        match config.db_type {
+            DatabaseType::Redis => Ok(Box::new(redis::Redis { session: self.redis_session(id).await? })),
+            _ => bail!("This connection does not hold keys and values."),
+        }
     }
 
     /// The driver for a connection with tables and SQL. Refuses every other kind.
@@ -145,7 +168,7 @@ impl ConnectionManager {
         let missing = || anyhow!("Connection not found");
         let config = self.get_config(id).await.map_err(|_| missing())?;
         if config.db_type.capabilities().model != EngineModel::Sql {
-            bail!("This connection does not use SQL.");
+            bail!(NOT_SQL);
         }
         Ok(match config.db_type {
             DatabaseType::Postgres => Box::new(postgres::Postgres {
@@ -171,6 +194,7 @@ impl ConnectionManager {
                 session: self.clickhouse_session(id).await?,
                 database: config.database,
             }),
+            DatabaseType::Redis => bail!(NOT_SQL),
         })
     }
 }
@@ -239,16 +263,17 @@ fn set_foreign_key_actions(
 mod tests {
     use super::*;
 
-    const ENGINES: [DatabaseType; 6] = [
+    const ENGINES: [DatabaseType; 7] = [
         DatabaseType::Postgres, DatabaseType::MySql, DatabaseType::Sqlite, DatabaseType::DuckDb,
-        DatabaseType::SqlServer, DatabaseType::ClickHouse,
+        DatabaseType::SqlServer, DatabaseType::ClickHouse, DatabaseType::Redis,
     ];
 
     #[test]
     fn every_engine_declares_every_capability() {
         for engine in &ENGINES {
             let can = engine.capabilities();
-            assert_eq!(can.model, EngineModel::Sql, "{}", engine.name());
+            let model = if matches!(engine, DatabaseType::Redis) { EngineModel::KeyValue } else { EngineModel::Sql };
+            assert_eq!(can.model, model, "{}", engine.name());
             assert_eq!(engine.is_read_only_preview(), !can.writes, "{}", engine.name());
             assert!(!(can.ssh && can.file), "{}", engine.name());
         }

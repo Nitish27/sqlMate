@@ -1362,7 +1362,7 @@ async fn prepare_ai_request(
         DatabaseType::MySql => "MySQL",
         DatabaseType::Sqlite => "SQLite",
         DatabaseType::DuckDb => "DuckDB",
-        DatabaseType::SqlServer | DatabaseType::ClickHouse => {
+        DatabaseType::SqlServer | DatabaseType::ClickHouse | DatabaseType::Redis => {
             return Err("AI assistance is not available for this connection".to_string())
         }
     };
@@ -1487,7 +1487,19 @@ fn workspace_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tau
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Picks ring for TLS. The app also builds aws-lc (for the updater), and rustls refuses to choose
+/// between two providers on its own: without a default, building a client config panics.
+pub fn install_crypto_provider() {
+    // Deprecated in rustls 0.23.48 for its lack of post-quantum key exchange, but it is the provider
+    // sqlx and russh use, and the one the updater installs when none is set.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    // An error only means a provider is installed already.
+    let _ = provider.install_default();
+}
+
 pub fn run() {
+    install_crypto_provider();
     dotenvy::dotenv().ok();
 
     let connection_manager = Arc::new(ConnectionManager::new());
@@ -1598,4 +1610,15 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tls_clients_can_be_built_once_the_provider_is_installed() {
+        super::install_crypto_provider();
+        // The way the redis crate builds its TLS settings.
+        #[allow(deprecated)]
+        let _ = rustls::ClientConfig::builder();
+    }
 }

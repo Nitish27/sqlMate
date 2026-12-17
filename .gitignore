@@ -51,3 +51,10 @@ src-tauri/ignore/*
 .skills-by-amrit.json
 GEMINI.md
 Agents.md
+
+# Throwaway certificates made by smoke/redis-tls/make-certs.sh
+smoke/redis-tls/*.crt
+smoke/redis-tls/*.key
+smoke/redis-tls/*.srl
+smoke/redis-tls/*.csr
+smoke/redis-tls/*.cnf
