@@ -1,7 +1,7 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
 use crate::core::drivers::Page;
-use crate::core::key_value::Keyspace;
+use crate::core::key_value::{KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::structure_edit::{self, CreateTable, Plan, StructureChangeSet};
 use crate::core::tab_session::{self, Emit, QueryEvent, QueryRun};
 use crate::core::{
@@ -268,6 +268,16 @@ impl QueryEngine {
     /// The databases of a connection with keys and values, and how many keys each holds.
     pub async fn get_keyspace(manager: &ConnectionManager, connection_id: &Uuid) -> Result<Keyspace> {
         let read = async { manager.key_value_driver(connection_id).await?.keyspace().await };
+        manager.until_closed(connection_id, read).await
+    }
+
+    pub async fn scan_keys(manager: &ConnectionManager, connection_id: &Uuid, request: &ScanRequest) -> Result<KeyPage> {
+        let read = async { manager.key_value_driver(connection_id).await?.scan(request).await };
+        manager.until_closed(connection_id, read).await
+    }
+
+    pub async fn read_key(manager: &ConnectionManager, connection_id: &Uuid, request: &ReadRequest) -> Result<KeyRead> {
+        let read = async { manager.key_value_driver(connection_id).await?.read(request).await };
         manager.until_closed(connection_id, read).await
     }
 

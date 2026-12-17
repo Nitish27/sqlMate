@@ -116,10 +116,23 @@ impl Session {
     /// Runs one command, and drops a connection that broke so that the next call reconnects.
     pub async fn query<T: FromRedisValue>(&self, db: u32, command: &redis::Cmd) -> Result<T> {
         let mut connection = self.connection(db).await?;
-        match command.query_async(&mut connection).await {
+        let reply = command.query_async(&mut connection).await;
+        self.checked(db, reply).await
+    }
+
+    /// Runs several commands in one round trip, like `query`.
+    pub async fn query_pipe<T: FromRedisValue>(&self, db: u32, pipe: &redis::Pipeline) -> Result<T> {
+        let mut connection = self.connection(db).await?;
+        let reply = pipe.query_async(&mut connection).await;
+        self.checked(db, reply).await
+    }
+
+    async fn checked<T>(&self, db: u32, reply: redis::RedisResult<T>) -> Result<T> {
+        match reply {
             Ok(reply) => Ok(reply),
             Err(error) => {
                 if error.is_io_error() || error.is_unrecoverable_error() {
+                    // The next call opens a new connection.
                     self.connections.lock().await.remove(&db);
                 }
                 Err(error.into())

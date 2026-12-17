@@ -73,6 +73,75 @@ pub struct Keyspace {
     pub old_server: bool,
 }
 
+/// One page of key names, as `SCAN` finds them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanRequest {
+    pub db: u32,
+    /// `"0"` for the first page.
+    pub cursor: String,
+    /// A glob such as `user:*`, or an exact name.
+    pub pattern: String,
+    /// A `TYPE` reply such as `hash`, to list only keys of that type.
+    pub kind: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeySummary {
+    pub key: Bytes,
+    /// Redis's `TYPE` reply: `string`, `hash`, `list`, `set`, `zset`, `stream`, or a module type.
+    pub kind: String,
+    /// None when the key does not expire.
+    pub ttl_ms: Option<i64>,
+    /// Bytes for a string, items for a collection, None for other types.
+    pub size: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyPage {
+    pub keys: Vec<KeySummary>,
+    /// `"0"` when there is nothing more to scan.
+    pub cursor: String,
+    /// Keys in the whole database.
+    pub total: u64,
+}
+
+/// One page of a key's value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadRequest {
+    pub db: u32,
+    pub key: Bytes,
+    /// The `next` of the previous page; None for the first.
+    pub cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamEntry {
+    pub id: String,
+    pub fields: Vec<(Bytes, Bytes)>,
+}
+
+/// Scores stay Redis's own text (`inf` included): JSON has no infinity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KeyContent {
+    String { value: Bytes, length: u64, truncated: bool },
+    Hash { fields: Vec<(Bytes, Bytes)>, length: u64 },
+    List { start: u64, items: Vec<Bytes>, length: u64 },
+    Set { members: Vec<Bytes>, length: u64 },
+    Zset { start: u64, members: Vec<(Bytes, String)>, length: u64 },
+    Stream { entries: Vec<StreamEntry>, length: u64 },
+    Other { type_name: String },
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyRead {
+    pub ttl_ms: Option<i64>,
+    pub content: KeyContent,
+    /// The cursor of the next page; None on the last one.
+    pub next: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +165,14 @@ mod tests {
             assert_eq!(Bytes::from_vec(bytes.clone()).to_vec().unwrap(), bytes);
         }
         assert!(Bytes::Base64("not base64!".into()).to_vec().is_err());
+    }
+
+    #[test]
+    fn content_is_tagged_by_kind() {
+        let missing = serde_json::to_value(KeyContent::Missing).unwrap();
+        assert_eq!(missing, serde_json::json!({ "kind": "missing" }));
+        let zset = KeyContent::Zset { start: 0, members: vec![(Bytes::Text("a".into()), "inf".into())], length: 1 };
+        assert_eq!(serde_json::to_value(zset).unwrap()["members"][0][1], "inf");
     }
 
     #[test]
