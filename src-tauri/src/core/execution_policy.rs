@@ -21,6 +21,8 @@ pub enum Operation {
     CreateDatabase(String),
     CsvImport(serde_json::Value),
     SqlImport(serde_json::Value),
+    StructureChanges(serde_json::Value),
+    CreateTable(serde_json::Value),
 }
 
 #[derive(Clone)]
@@ -117,6 +119,22 @@ mod tests {
     use super::{ExecutionPolicy, Operation, SafetyMode};
     use serde_json::json;
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn structure_changes_are_refused_read_only_and_approved_only_as_reviewed() {
+        let policy = ExecutionPolicy::default();
+        let connection_id = Uuid::new_v4();
+        let reviewed = Operation::StructureChanges(json!({"table": "users", "base": "1", "changes": [{"kind": "drop_column", "name": "email"}]}));
+        let other = Operation::StructureChanges(json!({"table": "users", "base": "1", "changes": [{"kind": "drop_column", "name": "name"}]}));
+        let create = Operation::CreateTable(json!({"name": "t", "columns": []}));
+        for operation in [&reviewed, &create] {
+            assert!(policy.authorize(SafetyMode::Safe, connection_id, "dev", "dev", operation, None).await.is_err());
+        }
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "dev", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "dev", "dev", &other, Some(token)).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "dev", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "dev", "dev", &reviewed, Some(token)).await.is_ok());
+    }
 
     #[tokio::test]
     async fn approval_is_bound_to_connection_database_and_exact_sql_and_used_once() {

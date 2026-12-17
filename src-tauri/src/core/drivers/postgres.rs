@@ -1,5 +1,5 @@
 use super::sqlx_rows::{self, browse_table, run_read_only, run_sql};
-use super::{explain_statement, group_foreign_keys, table_or_view, Driver, Page};
+use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page};
 use crate::core::dialect::{count_sql, create_database_sql, Browse, Dialect};
 use crate::core::{cell_values, postgres_table, AiSchemaTable, FilterConfig, QueryResult, SidebarItem, SidebarItemType, SidebarRoutine, TableColumnStructure, TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure};
 use anyhow::{anyhow, Result};
@@ -134,6 +134,7 @@ impl Driver for Postgres {
                 default_value: row.get(6),
                 is_primary_key: row.get(7),
                 comment: None,
+                ..Default::default()
             });
         }
 
@@ -142,13 +143,14 @@ impl Driver for Postgres {
 
     async fn structure(&self, table: &str) -> Result<TableStructure> {
         let (schema, table_name) = postgres_table::parts(table);
-        // Fetch columns
+        // Fetch columns. The information_schema fields keep their older meaning; the catalog
+        // fields give the exact type, default and attributes the structure editor needs.
         let col_sql = r#"
-            SELECT 
-                column_name, 
-                data_type, 
-                is_nullable, 
-                column_default,
+            SELECT
+                c.column_name,
+                c.data_type,
+                c.is_nullable,
+                c.column_default,
                 EXISTS (
                     SELECT 1 FROM information_schema.key_column_usage kcu
                     JOIN information_schema.table_constraints tc
@@ -159,10 +161,19 @@ impl Driver for Postgres {
                       AND kcu.table_name = c.table_name
                       AND kcu.column_name = c.column_name
                       AND tc.constraint_type = 'PRIMARY KEY'
-                ) as is_primary
+                ) as is_primary,
+                format_type(a.atttypid, a.atttypmod),
+                pg_get_expr(d.adbin, d.adrelid),
+                col_description(a.attrelid, a.attnum),
+                a.attidentity::text,
+                a.attgenerated::text
             FROM information_schema.columns c
-            WHERE table_name = $1 AND table_schema = $2
-            ORDER BY ordinal_position;
+            JOIN pg_namespace n ON n.nspname = c.table_schema
+            JOIN pg_class t ON t.relnamespace = n.oid AND t.relname = c.table_name
+            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = c.column_name
+            LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE c.table_name = $1 AND c.table_schema = $2
+            ORDER BY c.ordinal_position;
         "#;
         let col_rows = sqlx::query(col_sql)
             .bind(&table_name)
@@ -172,19 +183,53 @@ impl Driver for Postgres {
         let columns = col_rows
             .into_iter()
             .map(|row| {
+                let identity: String = row.get(8);
+                let generated = !row.get::<String, _>(9).is_empty();
+                let extra = match (identity.as_str(), generated) {
+                    (_, true) => Some("generated".to_string()),
+                    ("a", _) => Some("identity always".to_string()),
+                    ("d", _) => Some("identity by default".to_string()),
+                    _ => None,
+                };
                 TableColumnStructure {
                     name: row.get(0),
                     data_type: row.get(1),
                     is_nullable: row.get::<String, _>(2) == "YES",
                     default_value: row.get(3),
                     is_primary_key: row.get(4),
-                    comment: None, // We could fetch this too if needed
+                    comment: row.get(7),
+                    full_type: row.get(5),
+                    // A generated column keeps its expression in pg_attrdef; it is not a default.
+                    default_sql: if generated { None } else { row.get(6) },
+                    locked: generated.then(|| "Generated columns cannot be changed here.".to_string()),
+                    extra,
+                    ..Default::default()
                 }
             })
             .collect();
 
-        // Fetch indexes
-        let idx_sql = "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = $1 AND schemaname = $2;";
+        // Fetch indexes, with their columns in index order. An expression is shown as its text.
+        let idx_sql = r#"
+            SELECT
+                i.relname,
+                ix.indisunique,
+                ix.indisprimary,
+                am.amname,
+                con.conname,
+                COALESCE(array_agg(pg_get_indexdef(ix.indexrelid, k.position::int, true) ORDER BY k.position)
+                    FILTER (WHERE k.position <= ix.indnkeyatts), ARRAY[]::text[])
+            FROM pg_index ix
+            JOIN pg_class t ON t.oid = ix.indrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_class i ON i.oid = ix.indexrelid
+            JOIN pg_am am ON am.oid = i.relam
+            LEFT JOIN pg_constraint con ON con.conindid = ix.indexrelid AND con.conrelid = t.oid
+                AND con.contype IN ('p', 'u', 'x')
+            CROSS JOIN LATERAL generate_series(1, ix.indnatts) AS k(position)
+            WHERE t.relname = $1 AND n.nspname = $2
+            GROUP BY i.relname, ix.indisunique, ix.indisprimary, am.amname, con.conname, ix.indnkeyatts
+            ORDER BY i.relname;
+        "#;
         let idx_rows = sqlx::query(idx_sql)
             .bind(&table_name)
             .bind(&schema)
@@ -192,14 +237,13 @@ impl Driver for Postgres {
             .await?;
         let indexes = idx_rows
             .into_iter()
-            .map(|row| {
-                let def: String = row.get(1);
-                TableIndexStructure {
-                    name: row.get(0),
-                    columns: vec![], // Logic to parse columns from def would be complex, leaving empty for now or could just show def
-                    is_unique: def.contains("UNIQUE"),
-                    index_type: "btree".to_string(), // Default in PG
-                }
+            .map(|row| TableIndexStructure {
+                name: row.get(0),
+                is_unique: row.get(1),
+                is_primary: row.get(2),
+                index_type: row.get(3),
+                constraint: row.get(4),
+                columns: row.get(5),
             })
             .collect();
 
@@ -241,11 +285,23 @@ impl Driver for Postgres {
             WHERE c.contype = 'f' AND source_schema.nspname = $2 AND source.relname = $1
             ORDER BY c.conname, columns.position
         "#).bind(&table_name).bind(&schema).fetch_all(&self.pool).await?;
-        let foreign_keys = group_foreign_keys(
+        let mut foreign_keys = group_foreign_keys(
             fk_rows
                 .into_iter()
                 .map(|row| (row.get(0), row.get(1), postgres_table::encode(row.get(4), row.get(2)), row.get(3))),
         );
+        let action_rows = sqlx::query(r#"
+            SELECT c.conname, c.confupdtype::text, c.confdeltype::text
+            FROM pg_constraint c
+            JOIN pg_class source ON source.oid = c.conrelid
+            JOIN pg_namespace source_schema ON source_schema.oid = source.relnamespace
+            WHERE c.contype = 'f' AND source_schema.nspname = $2 AND source.relname = $1
+        "#).bind(&table_name).bind(&schema).fetch_all(&self.pool).await?;
+        let actions = action_rows.into_iter().map(|row| {
+            let action = |code: String| postgres_action(&code).map(str::to_string);
+            (row.get::<String, _>(0), (action(row.get(1)), action(row.get(2))))
+        });
+        set_foreign_key_actions(&mut foreign_keys, actions);
 
         Ok(TableStructure {
             columns,
@@ -253,6 +309,17 @@ impl Driver for Postgres {
             constraints,
             foreign_keys,
         })
+    }
+
+    async fn apply_ddl(&self, statements: &[String]) -> Result<()> {
+        // PostgreSQL changes structure inside a transaction, so a failure undoes every statement.
+        let mut transaction = self.pool.begin().await?;
+        transaction.execute(sqlx::raw_sql("SET LOCAL lock_timeout = '5s'")).await?;
+        for sql in statements {
+            transaction.execute(sqlx::raw_sql(AssertSqlSafe(sql.as_str()))).await?;
+        }
+        transaction.commit().await?;
+        Ok(())
     }
 
     async fn sidebar(&self) -> Result<Vec<SidebarItem>> {
@@ -321,4 +388,16 @@ impl Driver for Postgres {
             .fetch_all(&self.pool)
             .await?)
     }
+}
+
+/// The SQL words for a foreign-key action code in `pg_constraint`.
+fn postgres_action(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "a" => "NO ACTION",
+        "r" => "RESTRICT",
+        "c" => "CASCADE",
+        "n" => "SET NULL",
+        "d" => "SET DEFAULT",
+        _ => return None,
+    })
 }

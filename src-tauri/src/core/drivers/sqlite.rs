@@ -1,5 +1,5 @@
 use super::sqlx_rows::{self, browse_table, run_read_only, run_sql};
-use super::{explain_statement, group_foreign_keys, table_or_view, Driver, Page};
+use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page};
 use crate::core::dialect::{count_sql, Browse, Dialect};
 use crate::core::{cell_values, AiSchemaTable, FilterConfig, QueryResult, SidebarItem, SidebarItemType, TableColumnStructure, TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure};
 use anyhow::{anyhow, Result};
@@ -103,6 +103,7 @@ impl Driver for Sqlite {
                     default_value: col_row.get("dflt_value"),
                     is_primary_key: col_row.get::<i64, _>("pk") > 0,
                     comment: None,
+                    ..Default::default()
                 })
                 .collect();
 
@@ -133,6 +134,9 @@ impl Driver for Sqlite {
                 default_value: row.get("dflt_value"),
                 is_primary_key: row.get::<i32, _>("pk") > 0,
                 comment: None,
+                full_type: row.get("type"),
+                default_sql: row.get("dflt_value"),
+                ..Default::default()
             })
             .collect();
 
@@ -146,6 +150,7 @@ impl Driver for Sqlite {
         for row in idx_list_rows {
             let name: String = row.get("name");
             let unique: i32 = row.get("unique");
+            let origin: String = row.get("origin");
 
             // Get columns for this index
             let idx_info_sql =
@@ -161,6 +166,8 @@ impl Driver for Sqlite {
                 columns: cols,
                 is_unique: unique > 0,
                 index_type: "btree".to_string(),
+                is_primary: origin == "pk",
+                constraint: None,
             });
         }
 
@@ -173,6 +180,7 @@ impl Driver for Sqlite {
         let mut constraints = Vec::new();
         let mut fk_columns = Vec::new();
         let mut target_primary_keys = BTreeMap::<String, Vec<String>>::new();
+        let mut actions = Vec::new();
         for row in fk_rows {
             let id: i64 = row.get("id");
             let position: i64 = row.get("seq");
@@ -214,9 +222,13 @@ impl Driver for Sqlite {
                     source_column, target_table, target_column
                 ),
             });
+            let on_update: String = row.get("on_update");
+            let on_delete: String = row.get("on_delete");
+            actions.push((name.clone(), (Some(on_update), Some(on_delete))));
             fk_columns.push((name, source_column, target_table, target_column));
         }
-        let foreign_keys = group_foreign_keys(fk_columns);
+        let mut foreign_keys = group_foreign_keys(fk_columns);
+        set_foreign_key_actions(&mut foreign_keys, actions);
 
         Ok(TableStructure {
             columns,
@@ -224,6 +236,15 @@ impl Driver for Sqlite {
             constraints,
             foreign_keys,
         })
+    }
+
+    async fn apply_ddl(&self, statements: &[String]) -> Result<()> {
+        let mut transaction = self.pool.begin().await?;
+        for sql in statements {
+            transaction.execute(sqlx::raw_sql(AssertSqlSafe(sql.as_str()))).await?;
+        }
+        transaction.commit().await?;
+        Ok(())
     }
 
     async fn sidebar(&self) -> Result<Vec<SidebarItem>> {

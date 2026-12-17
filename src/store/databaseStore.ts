@@ -28,13 +28,14 @@ import { clearHistory, isHistoryPaused, limitHistory, loadHistory, saveHistory, 
 import { resolveOpenTransactions } from '../utils/openTransactions';
 import { useTransactionStore } from './transactionStore';
 import { isUnsavedQuery } from '../utils/tabClose';
+import { setStructureDraft, structureDraftChangeCount } from '../utils/structureEdits';
 import { useRecoveryStore } from './recoveryStore';
 import { parseRowDraftContext, waitForRowDraftWrites } from '../utils/rowDrafts';
 
 const sidebarRequests = new Map<string, Promise<void>>();
 const queuedSidebarRefreshes = new Set<string>();
 
-export type TabType = 'table' | 'query' | 'structure';
+export type TabType = 'table' | 'query' | 'structure' | 'new_table';
 
 export interface FilterConfig {
   id: string;
@@ -56,6 +57,15 @@ export interface TableColumnStructure {
   default_value: string | null;
   is_primary_key: boolean;
   comment: string | null;
+  /** Exact declared type, such as `character varying(255)`. Empty when the engine does not report it. */
+  full_type?: string;
+  /** The default as SQL text that can be written back. */
+  default_sql?: string | null;
+  extra?: string | null;
+  charset?: string | null;
+  collation?: string | null;
+  /** Why the structure editor may not change this column's type, nullability or default. */
+  locked?: string | null;
 }
 
 export type SidebarItemType = 'Table' | 'View' | 'Function' | 'Procedure';
@@ -78,6 +88,9 @@ export interface TableIndexStructure {
   columns: string[];
   is_unique: boolean;
   index_type: string;
+  is_primary?: boolean;
+  /** The constraint that owns this index. */
+  constraint?: string | null;
 }
 
 export interface TableConstraintStructure {
@@ -91,6 +104,8 @@ export interface ForeignKeyStructure {
   source_columns: string[];
   target_table: string;
   target_columns: string[];
+  on_update?: string | null;
+  on_delete?: string | null;
 }
 
 export interface TableStructure {
@@ -409,11 +424,22 @@ export const waitForSavedQueryWrites = () => savedQueryWriteQueue;
 
 let closingTabs = false;
 
+const closesOnDatabaseSwitch = (tab: Tab) => tab.type === 'table' || tab.type === 'new_table';
+
 async function reviewTabClose(ids: string[]) {
   await waitForSavedQueryWrites();
   for (const id of ids) {
     const state = useDatabaseStore.getState();
     const tab = state.tabs.find(item => item.id === id);
+    const structureChanges = structureDraftChangeCount(id);
+    if (tab && structureChanges > 0) {
+      const action = await requestReview({ title: `Close ${tab.title}?`,
+        description: `This tab has ${structureChanges} structure change${structureChanges === 1 ? '' : 's'} that ${structureChanges === 1 ? 'is' : 'are'} not applied.`,
+        actions: [{ id: 'discard', label: 'Close and discard changes', destructive: true }],
+      });
+      if (action !== 'discard') return false;
+      setStructureDraft(id, null);
+    }
     if (!tab || !isUnsavedQuery(tab, state.savedQueryStatus === 'ready' ? state.savedQueries : [])) continue;
     const action = await requestReview({ title: `Close ${tab.title}?`,
       description: 'This tab contains SQL that is not saved in the query library.',
@@ -896,6 +922,16 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     if (activeConnectionId && db) {
       const tabs = get().tabs.filter(tab => tab.connectionId === activeConnectionId);
       if (!await resolveOpenTransactions(tabs, 'Switching the database')) return;
+      // Table and New table tabs belong to the old database and close on switch: unapplied structure edits would go with them.
+      const closing = tabs.filter(closesOnDatabaseSwitch);
+      const structureChanges = closing.reduce((count, tab) => count + structureDraftChangeCount(tab.id), 0);
+      if (structureChanges > 0) {
+        const action = await requestReview({ title: `Switch to ${db}?`,
+          description: `Open tabs have ${structureChanges} structure change${structureChanges === 1 ? '' : 's'} that ${structureChanges === 1 ? 'is' : 'are'} not applied. Switching closes those tabs.`,
+          actions: [{ id: 'discard', label: 'Switch and discard changes', destructive: true }],
+        });
+        if (action !== 'discard') return;
+      }
       await invoke('switch_database', { connectionId: activeConnectionId, dbName: db });
       useDatabaseStore.getState().fetchSidebarItems(activeConnectionId);
     }
@@ -905,7 +941,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
         return { activeDatabases: { ...state.activeDatabases, [activeConnectionId]: db } };
       }
       // Close tabs related to tables of the previous database for this connection
-      const newTabs = state.tabs.filter(t => t.type !== 'table' || t.connectionId !== state.activeConnectionId);
+      const newTabs = state.tabs.filter(t => !closesOnDatabaseSwitch(t) || t.connectionId !== state.activeConnectionId);
+      state.tabs.filter(t => !newTabs.includes(t)).forEach(t => setStructureDraft(t.id, null));
       
       let newActiveTabId = state.activeTabId;
       if (newActiveTabId && !newTabs.find(t => t.id === newActiveTabId)) {

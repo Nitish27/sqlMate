@@ -1,12 +1,12 @@
 use super::sqlx_rows::{self, browse_table, run_read_only, run_sql};
-use super::{explain_statement, group_foreign_keys, table_or_view, Driver, Page};
+use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page};
 use crate::core::dialect::{count_sql, create_database_sql, Browse, Dialect};
 use crate::core::{cell_values, AiSchemaTable, FilterConfig, QueryResult, SidebarItem, SidebarItemType, TableColumnStructure, TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Column, Connection as _, Executor, Row, SqlSafeStr, Statement};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 pub struct MySql {
     pub pool: sqlx::MySqlPool,
@@ -129,6 +129,7 @@ impl Driver for MySql {
                 default_value: row.get(6),
                 is_primary_key: row.get::<String, _>(7) == "PRI",
                 comment: None,
+                ..Default::default()
             });
         }
 
@@ -136,16 +137,24 @@ impl Driver for MySql {
     }
 
     async fn structure(&self, table: &str) -> Result<TableStructure> {
+        let mariadb = sqlx::query_scalar::<_, String>("SELECT VERSION()")
+            .fetch_one(&self.pool)
+            .await?
+            .contains("MariaDB");
         // Fetch columns
         let col_sql = r#"
-            SELECT 
-                COLUMN_NAME, 
-                COLUMN_TYPE, 
-                IS_NULLABLE, 
-                COLUMN_DEFAULT, 
+            SELECT
+                COLUMN_NAME,
+                COLUMN_TYPE,
+                IS_NULLABLE,
+                COLUMN_DEFAULT,
                 COLUMN_KEY,
-                COLUMN_COMMENT
-            FROM information_schema.COLUMNS 
+                COLUMN_COMMENT,
+                EXTRA,
+                CHARACTER_SET_NAME,
+                COLLATION_NAME,
+                DATA_TYPE
+            FROM information_schema.COLUMNS
             WHERE TABLE_NAME = ? AND TABLE_SCHEMA = DATABASE()
             ORDER BY ORDINAL_POSITION;
         "#;
@@ -155,40 +164,56 @@ impl Driver for MySql {
             .await?;
         let columns = col_rows
             .into_iter()
-            .map(|row| TableColumnStructure {
-                name: row.get(0),
-                data_type: row.get(1),
-                is_nullable: row.get::<String, _>(2) == "YES",
-                default_value: row.get(3),
-                is_primary_key: row.get::<String, _>(4) == "PRI",
-                comment: row.get(5),
+            .map(|row| {
+                let column_type: String = row.get(1);
+                let default_value: Option<String> = row.get(3);
+                let comment: Option<String> = row.get(5);
+                let extra: String = row.get(6);
+                let data_type: String = row.get(9);
+                TableColumnStructure {
+                    name: row.get(0),
+                    is_nullable: row.get::<String, _>(2) == "YES",
+                    is_primary_key: row.get::<String, _>(4) == "PRI",
+                    default_sql: mysql_default_sql(default_value.as_deref(), &extra, &data_type, mariadb),
+                    locked: mysql_locked(&extra, &data_type),
+                    charset: row.get(7),
+                    collation: row.get(8),
+                    full_type: column_type.clone(),
+                    data_type: column_type,
+                    default_value,
+                    comment: comment.filter(|comment| !comment.is_empty()),
+                    extra: (!extra.trim().is_empty()).then(|| extra.trim().to_string()),
+                }
             })
             .collect();
 
-        // Fetch indexes
+        // Fetch indexes, keeping each index's column order and a stable index order.
         let idx_sql = format!("SHOW INDEX FROM `{}`", table.replace("`", "``"));
         let idx_rows = sqlx::query(AssertSqlSafe(idx_sql.as_str())).fetch_all(&self.pool).await?;
-
-        // Group by index name
-        let mut indexes_map: HashMap<String, TableIndexStructure> =
-            HashMap::new();
+        let mut indexes: Vec<TableIndexStructure> = Vec::new();
         for row in idx_rows {
             let name: String = row.get("Key_name");
-            let column: String = row.get("Column_name");
-            let non_unique: i32 = row.get("Non_unique");
-
-            let entry = indexes_map
-                .entry(name.clone())
-                .or_insert(TableIndexStructure {
-                    name: name.clone(),
-                    columns: vec![],
-                    is_unique: non_unique == 0,
-                    index_type: row.get("Index_type"),
-                });
-            entry.columns.push(column);
+            let column: Option<String> = row.try_get("Column_name").ok().flatten();
+            let expression: Option<String> = row.try_get("Expression").ok().flatten();
+            let column = column.or(expression).unwrap_or_default();
+            let position = match indexes.iter().position(|index| index.name == name) {
+                Some(position) => position,
+                None => {
+                    let non_unique: i64 = row.try_get::<i64, _>("Non_unique")
+                        .or_else(|_| row.try_get::<i32, _>("Non_unique").map(i64::from))?;
+                    indexes.push(TableIndexStructure {
+                        is_primary: name == "PRIMARY",
+                        name: name.clone(),
+                        columns: vec![],
+                        is_unique: non_unique == 0,
+                        index_type: row.get("Index_type"),
+                        constraint: None,
+                    });
+                    indexes.len() - 1
+                }
+            };
+            indexes[position].columns.push(column);
         }
-        let indexes = indexes_map.into_values().collect();
-
         // Fetch constraints
         let cons_sql = "SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_NAME = ? AND TABLE_SCHEMA = DATABASE();";
         let cons_rows = sqlx::query(cons_sql)
@@ -212,10 +237,23 @@ impl Driver for MySql {
               AND REFERENCED_TABLE_NAME IS NOT NULL
             ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION
         "#).bind(table).fetch_all(&self.pool).await?;
-        let foreign_keys = group_foreign_keys(
+        let mut foreign_keys = group_foreign_keys(
             fk_rows
                 .into_iter()
                 .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3))),
+        );
+        let action_rows = sqlx::query(
+            "SELECT CONSTRAINT_NAME, UPDATE_RULE, DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS
+             WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+        )
+        .bind(table)
+        .fetch_all(&self.pool)
+        .await?;
+        set_foreign_key_actions(
+            &mut foreign_keys,
+            action_rows
+                .into_iter()
+                .map(|row| (row.get(0), (Some(row.get(1)), Some(row.get(2))))),
         );
 
         Ok(TableStructure {
@@ -224,6 +262,22 @@ impl Driver for MySql {
             constraints,
             foreign_keys,
         })
+    }
+
+    async fn apply_ddl(&self, statements: &[String]) -> Result<()> {
+        // MySQL cannot roll back structure changes; the planner sends one statement, which the
+        // server applies completely or not at all.
+        let mut connection = self.pool.acquire().await?;
+        connection.execute(sqlx::raw_sql("SET SESSION lock_wait_timeout = 5")).await?;
+        let mut result = Ok(());
+        for sql in statements {
+            if let Err(error) = connection.execute(sqlx::raw_sql(AssertSqlSafe(sql.as_str()))).await {
+                result = Err(error.into());
+                break;
+            }
+        }
+        connection.execute(sqlx::raw_sql("SET SESSION lock_wait_timeout = DEFAULT")).await?;
+        result
     }
 
     async fn sidebar(&self) -> Result<Vec<SidebarItem>> {
@@ -283,5 +337,115 @@ impl Driver for MySql {
     async fn completion_columns(&self, table: &str, _schema: Option<&str>) -> Result<Vec<String>> {
         let sql = "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
         Ok(sqlx::query_scalar(sql).bind(table).fetch_all(&self.pool).await?)
+    }
+}
+
+/// `CURRENT_TIMESTAMP`, with or without parentheses and precision, in either case.
+fn is_current_timestamp(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("current_timestamp") else {
+        return false;
+    };
+    rest.is_empty()
+        || rest
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|precision| precision.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+/// A column's default as SQL text that can be written back into `MODIFY COLUMN`.
+///
+/// MariaDB already reports SQL text (`'it''s'`, `NULL`, `uuid()`). MySQL reports literals
+/// unquoted and marks expressions with `DEFAULT_GENERATED`.
+fn mysql_default_sql(default: Option<&str>, extra: &str, data_type: &str, mariadb: bool) -> Option<String> {
+    let default = default?;
+    if mariadb {
+        return (!default.eq_ignore_ascii_case("NULL")).then(|| default.to_string());
+    }
+    if extra.split_whitespace().any(|token| token.eq_ignore_ascii_case("DEFAULT_GENERATED")) {
+        return Some(if is_current_timestamp(default) {
+            default.to_string()
+        } else {
+            format!("({default})")
+        });
+    }
+    let numeric = matches!(
+        data_type.to_ascii_lowercase().as_str(),
+        "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "decimal" | "numeric"
+            | "float" | "double" | "real"
+    );
+    if (numeric && default.parse::<f64>().is_ok())
+        || (data_type.eq_ignore_ascii_case("bit") && default.starts_with("b'"))
+        || (matches!(data_type.to_ascii_lowercase().as_str(), "timestamp" | "datetime") && is_current_timestamp(default))
+    {
+        return Some(default.to_string());
+    }
+    Some(format!("'{}'", default.replace('\\', "\\\\").replace('\'', "''")))
+}
+
+/// Why a column definition cannot be restated exactly, so its type, nullability and default
+/// must not be changed: `MODIFY COLUMN` would drop anything we did not read.
+fn mysql_locked(extra: &str, data_type: &str) -> Option<String> {
+    let spatial = [
+        "geometry", "point", "linestring", "polygon", "multipoint", "multilinestring",
+        "multipolygon", "geometrycollection", "geomcollection",
+    ];
+    if spatial.contains(&data_type.to_ascii_lowercase().as_str()) {
+        return Some("Spatial columns cannot be changed here.".to_string());
+    }
+    let lower = extra.to_ascii_lowercase();
+    let mut rest = lower.replace("auto_increment", " ").replace("default_generated", " ");
+    while let Some(start) = rest.find("on update ") {
+        let after = &rest[start + "on update ".len()..];
+        let end = after.find(char::is_whitespace).unwrap_or(after.len());
+        if !is_current_timestamp(&after[..end]) {
+            break;
+        }
+        rest = format!("{} {}", &rest[..start], &after[end..]);
+    }
+    let rest = rest.trim();
+    if rest.is_empty() {
+        None
+    } else if rest.contains("generated") || rest.contains("persistent") {
+        Some("Generated columns cannot be changed here.".to_string())
+    } else {
+        Some(format!("This column has attributes SqlMate cannot keep: {}.", extra.trim()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mysql_defaults_become_sql_text() {
+        assert_eq!(mysql_default_sql(Some("it's"), "", "varchar", false).as_deref(), Some("'it''s'"));
+        assert_eq!(mysql_default_sql(Some(r"C:\new"), "", "varchar", false).as_deref(), Some(r"'C:\\new'"));
+        assert_eq!(mysql_default_sql(Some("0"), "", "int", false).as_deref(), Some("0"));
+        assert_eq!(mysql_default_sql(Some("0"), "", "varchar", false).as_deref(), Some("'0'"));
+        assert_eq!(mysql_default_sql(Some("uuid()"), "DEFAULT_GENERATED", "varchar", false).as_deref(), Some("(uuid())"));
+        assert_eq!(
+            mysql_default_sql(Some("CURRENT_TIMESTAMP(3)"), "DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)", "timestamp", false).as_deref(),
+            Some("CURRENT_TIMESTAMP(3)")
+        );
+        assert_eq!(mysql_default_sql(None, "", "text", false), None);
+    }
+
+    #[test]
+    fn mariadb_defaults_are_already_sql_text() {
+        assert_eq!(mysql_default_sql(Some("'it''s'"), "", "varchar", true).as_deref(), Some("'it''s'"));
+        assert_eq!(mysql_default_sql(Some("NULL"), "", "text", true), None);
+        assert_eq!(mysql_default_sql(Some("current_timestamp(3)"), "", "timestamp", true).as_deref(), Some("current_timestamp(3)"));
+    }
+
+    #[test]
+    fn only_columns_that_can_be_restated_exactly_are_unlocked() {
+        assert_eq!(mysql_locked("auto_increment", "bigint"), None);
+        assert_eq!(mysql_locked("DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)", "timestamp"), None);
+        assert_eq!(mysql_locked("on update current_timestamp()", "timestamp"), None);
+        assert!(mysql_locked("VIRTUAL GENERATED", "bigint").unwrap().contains("Generated"));
+        assert!(mysql_locked("STORED GENERATED", "int").is_some());
+        assert!(mysql_locked("INVISIBLE", "int").unwrap().contains("INVISIBLE"));
+        assert!(mysql_locked("", "point").is_some());
     }
 }

@@ -155,6 +155,7 @@ pub async fn structure(client: &mut Session, reference: &str) -> Result<TableStr
                     default_value: row.try_get::<&str, _>(3)?.map(str::to_owned),
                     is_primary_key: row.try_get::<i32, _>(4)?.unwrap_or(0) > 0,
                     comment: None,
+                    ..Default::default()
                 })
             })
             .collect::<Result<_>>()?,

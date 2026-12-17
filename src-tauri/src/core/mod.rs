@@ -18,6 +18,7 @@ pub mod relationships;
 pub mod row_commit;
 pub mod schema_snapshot;
 pub mod ssh_tunnel;
+pub mod structure_edit;
 pub mod tab_session;
 mod sql_server_policy;
 mod sql_server_adapter;
@@ -132,7 +133,7 @@ pub struct TableMetadata {
     pub comment: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct TableColumnStructure {
     pub name: String,
     pub data_type: String,
@@ -140,14 +141,37 @@ pub struct TableColumnStructure {
     pub default_value: Option<String>,
     pub is_primary_key: bool,
     pub comment: Option<String>,
+    /// The type exactly as declared, such as `character varying(255)`. `data_type` keeps its
+    /// older, shorter meaning because row commits, compares and exports read it.
+    #[serde(default)]
+    pub full_type: String,
+    /// The default as SQL text that can be written back into a column definition.
+    #[serde(default)]
+    pub default_sql: Option<String>,
+    /// Engine-specific attributes, such as MySQL's `auto_increment` or `identity always`.
+    #[serde(default)]
+    pub extra: Option<String>,
+    #[serde(default)]
+    pub charset: Option<String>,
+    #[serde(default)]
+    pub collation: Option<String>,
+    /// Why the structure editor may not change this column's type, nullability or default.
+    #[serde(default)]
+    pub locked: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct TableIndexStructure {
     pub name: String,
+    /// In index order. An expression is given as its SQL text.
     pub columns: Vec<String>,
     pub is_unique: bool,
     pub index_type: String,
+    #[serde(default)]
+    pub is_primary: bool,
+    /// The constraint that owns this index, which is how the index must be dropped.
+    #[serde(default)]
+    pub constraint: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -157,12 +181,17 @@ pub struct TableConstraintStructure {
     pub definition: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ForeignKeyStructure {
     pub name: String,
     pub source_columns: Vec<String>,
     pub target_table: String,
     pub target_columns: Vec<String>,
+    /// `CASCADE`, `SET NULL`, `SET DEFAULT`, `RESTRICT` or `NO ACTION`.
+    #[serde(default)]
+    pub on_update: Option<String>,
+    #[serde(default)]
+    pub on_delete: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

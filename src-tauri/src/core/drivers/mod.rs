@@ -112,6 +112,11 @@ pub trait Driver: Send + Sync {
     async fn explain(&self, _sql: &str) -> Result<Value> {
         bail!("Query plans are not available for this engine")
     }
+
+    /// Runs structure changes planned by `structure_edit`, all or nothing where the engine can.
+    async fn apply_ddl(&self, _statements: &[String]) -> Result<()> {
+        bail!("Structure changes are not available for this engine")
+    }
 }
 
 impl ConnectionManager {
@@ -183,12 +188,27 @@ fn group_foreign_keys(
                 source_columns: Vec::new(),
                 target_table,
                 target_columns: Vec::new(),
+                ..Default::default()
             });
         key.source_columns.push(source_column);
         key.target_columns.push(target_column);
     }
     keys.retain(|name, _| !incomplete.contains(name));
     keys.into_values().collect()
+}
+
+/// Adds `ON UPDATE` and `ON DELETE` actions, by constraint name, to grouped foreign keys.
+fn set_foreign_key_actions(
+    keys: &mut [ForeignKeyStructure],
+    actions: impl IntoIterator<Item = (String, (Option<String>, Option<String>))>,
+) {
+    let actions: HashMap<String, (Option<String>, Option<String>)> = actions.into_iter().collect();
+    for key in keys {
+        if let Some((on_update, on_delete)) = actions.get(&key.name) {
+            key.on_update = on_update.clone();
+            key.on_delete = on_delete.clone();
+        }
+    }
 }
 
 #[cfg(test)]

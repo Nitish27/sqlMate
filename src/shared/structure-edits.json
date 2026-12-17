@@ -1,0 +1,6 @@
+{
+  "Postgres": ["create_table", "add_column", "rename_column", "alter_column", "drop_column", "set_primary_key", "drop_primary_key", "add_index", "drop_index", "add_foreign_key", "drop_foreign_key"],
+  "MySql": ["create_table", "add_column", "rename_column", "alter_column", "drop_column", "set_primary_key", "drop_primary_key", "add_index", "drop_index", "add_foreign_key", "drop_foreign_key"],
+  "Sqlite": ["create_table", "add_column", "rename_column", "drop_column", "add_index", "drop_index"],
+  "DuckDb": ["create_table", "add_column", "rename_column", "alter_column", "drop_column", "set_primary_key", "add_index", "drop_index"]
+}
