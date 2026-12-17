@@ -1,4 +1,4 @@
-use super::{require_no_filters, Driver, Page};
+use super::{require_no_filters, Driver, Page, SqlDriver};
 use crate::core::dialect::Browse;
 use crate::core::query_engine::MAX_QUERY_RESULT_ROWS;
 use crate::core::{
@@ -21,6 +21,10 @@ impl Driver for SqlServer<'_> {
     async fn databases(&self) -> Result<Vec<String>> {
         Ok(self.database.iter().cloned().collect())
     }
+}
+
+#[async_trait]
+impl SqlDriver for SqlServer<'_> {
 
     async fn sidebar(&self) -> Result<Vec<SidebarItem>> {
         adapter::sidebar(&mut self.manager.sql_server_session(&self.id).await?).await

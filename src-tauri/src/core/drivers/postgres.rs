@@ -1,5 +1,5 @@
 use super::sqlx_rows::{self, browse_table, run_read_only, run_sql};
-use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page};
+use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page, SqlDriver};
 use crate::core::dialect::{count_sql, create_database_sql, Browse, Dialect};
 use crate::core::{cell_values, postgres_table, AiSchemaTable, FilterConfig, QueryResult, SidebarItem, SidebarItemType, SidebarRoutine, TableColumnStructure, TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure};
 use anyhow::{anyhow, Result};
@@ -26,6 +26,10 @@ impl Driver for Postgres {
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(())
     }
+}
+
+#[async_trait]
+impl SqlDriver for Postgres {
 
     async fn tables(&self) -> Result<Vec<String>> {
         let sql = "SELECT table_schema::text, table_name::text FROM information_schema.tables WHERE table_schema NOT IN ('information_schema', 'pg_catalog') AND table_type = 'BASE TABLE' ORDER BY table_schema, table_name";

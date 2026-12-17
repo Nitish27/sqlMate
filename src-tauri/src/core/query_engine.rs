@@ -40,7 +40,7 @@ impl QueryEngine {
     ) -> Result<QueryPlanResult> {
         let database_type = manager.get_config(connection_id).await?.db_type.name().to_string();
         let start = Instant::now();
-        let plan = manager.driver(connection_id).await?.explain(sql).await?;
+        let plan = manager.sql_driver(connection_id).await?.explain(sql).await?;
         Ok(QueryPlanResult {
             database_type,
             plan,
@@ -63,7 +63,7 @@ impl QueryEngine {
         if run.parameters.is_some() {
             return Err(anyhow!("Query parameters are not supported for this connection"));
         }
-        let driver = manager.driver(&run.connection_id).await?;
+        let driver = manager.sql_driver(&run.connection_id).await?;
         let result = tokio::select! {
             biased;
             _ = token.cancelled() => return Ok(()),
@@ -93,7 +93,7 @@ impl QueryEngine {
         page_size: Option<u32>,
     ) -> Result<QueryResult> {
         let page = Page { number: page, size: page_size };
-        manager.driver(connection_id).await?.query(sql, page, true).await
+        manager.sql_driver(connection_id).await?.query(sql, page, true).await
     }
 
     pub async fn execute_query(
@@ -104,7 +104,7 @@ impl QueryEngine {
         page_size: Option<u32>,
     ) -> Result<QueryResult> {
         let page = Page { number: page, size: page_size };
-        manager.driver(connection_id).await?.query(sql, page, false).await
+        manager.sql_driver(connection_id).await?.query(sql, page, false).await
     }
 
     pub async fn create_database(
@@ -126,7 +126,7 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<String>> {
-        manager.driver(connection_id).await?.tables().await
+        manager.sql_driver(connection_id).await?.tables().await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -152,7 +152,7 @@ impl QueryEngine {
             primary_keys,
             seek_after,
         };
-        manager.driver(connection_id).await?.table_data(&browse).await
+        manager.sql_driver(connection_id).await?.table_data(&browse).await
     }
 
     pub async fn get_table_count(
@@ -161,7 +161,7 @@ impl QueryEngine {
         table_name: &str,
         filters: Vec<FilterConfig>,
     ) -> Result<u64> {
-        manager.driver(connection_id).await?.count(table_name, &filters).await
+        manager.sql_driver(connection_id).await?.count(table_name, &filters).await
     }
 
     pub async fn get_table_metadata(
@@ -169,14 +169,14 @@ impl QueryEngine {
         connection_id: &Uuid,
         table_name: &str,
     ) -> Result<TableMetadata> {
-        manager.driver(connection_id).await?.metadata(table_name).await
+        manager.sql_driver(connection_id).await?.metadata(table_name).await
     }
 
     pub async fn get_ai_schema_tables(
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<AiSchemaTable>> {
-        manager.driver(connection_id).await?.ai_tables().await
+        manager.sql_driver(connection_id).await?.ai_tables().await
     }
 
     pub async fn get_table_structure(
@@ -184,7 +184,7 @@ impl QueryEngine {
         connection_id: &Uuid,
         table_name: &str,
     ) -> Result<TableStructure> {
-        manager.driver(connection_id).await?.structure(table_name).await
+        manager.sql_driver(connection_id).await?.structure(table_name).await
     }
 
     /// The SQL a set of structure changes would run, read from the table as it is now.
@@ -194,7 +194,7 @@ impl QueryEngine {
         set: &StructureChangeSet,
     ) -> Result<Plan> {
         let dialect = Dialect::of(manager, connection_id).await?;
-        let live = manager.driver(connection_id).await?.structure(&set.table).await?;
+        let live = manager.sql_driver(connection_id).await?.structure(&set.table).await?;
         structure_edit::plan(dialect, &live, set)
     }
 
@@ -206,7 +206,7 @@ impl QueryEngine {
         set: &StructureChangeSet,
     ) -> Result<()> {
         let dialect = Dialect::of(manager, connection_id).await?;
-        let driver = manager.driver(connection_id).await?;
+        let driver = manager.sql_driver(connection_id).await?;
         let live = driver.structure(&set.table).await?;
         if structure_edit::fingerprint(&live) != set.base {
             bail!("The table changed since you started editing. Reload it and make your changes again.");
@@ -230,7 +230,7 @@ impl QueryEngine {
         spec: &CreateTable,
     ) -> Result<String> {
         let plan = Self::plan_create_table(manager, connection_id, spec).await?;
-        manager.driver(connection_id).await?.apply_ddl(&plan.statements).await.map_err(in_use)?;
+        manager.sql_driver(connection_id).await?.apply_ddl(&plan.statements).await.map_err(in_use)?;
         Ok(plan.table)
     }
 
@@ -261,7 +261,7 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<SidebarItem>> {
-        manager.driver(connection_id).await?.sidebar().await
+        manager.sql_driver(connection_id).await?.sidebar().await
     }
 
     pub async fn get_postgres_routine_definition(
@@ -307,7 +307,7 @@ impl QueryEngine {
         table_name: &str,
         schema: Option<&str>,
     ) -> Result<Vec<String>> {
-        manager.driver(connection_id).await?.completion_columns(table_name, schema).await
+        manager.sql_driver(connection_id).await?.completion_columns(table_name, schema).await
     }
 }
 

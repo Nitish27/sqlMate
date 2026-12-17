@@ -1,5 +1,5 @@
 use super::sqlx_rows::{self, browse_table, run_read_only, run_sql};
-use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page};
+use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page, SqlDriver};
 use crate::core::dialect::{count_sql, create_database_sql, Browse, Dialect};
 use crate::core::{cell_values, AiSchemaTable, FilterConfig, QueryResult, SidebarItem, SidebarItemType, TableColumnStructure, TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure};
 use anyhow::Result;
@@ -30,6 +30,10 @@ impl Driver for MySql {
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(())
     }
+}
+
+#[async_trait]
+impl SqlDriver for MySql {
 
     async fn tables(&self) -> Result<Vec<String>> {
         self.names("SHOW TABLES").await

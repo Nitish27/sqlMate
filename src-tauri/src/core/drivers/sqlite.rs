@@ -1,5 +1,5 @@
 use super::sqlx_rows::{self, browse_table, run_read_only, run_sql};
-use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page};
+use super::{explain_statement, group_foreign_keys, set_foreign_key_actions, table_or_view, Driver, Page, SqlDriver};
 use crate::core::dialect::{count_sql, Browse, Dialect};
 use crate::core::{cell_values, AiSchemaTable, FilterConfig, QueryResult, SidebarItem, SidebarItemType, TableColumnStructure, TableConstraintStructure, TableIndexStructure, TableMetadata, TableStructure};
 use anyhow::{anyhow, Result};
@@ -35,6 +35,10 @@ impl Driver for Sqlite {
     async fn create_database(&self, _name: &str) -> Result<()> {
         Err(anyhow!("Creation of new databases in SQLite is not supported via this command. Please create a new connection for a different SQLite file."))
     }
+}
+
+#[async_trait]
+impl SqlDriver for Sqlite {
 
     async fn tables(&self) -> Result<Vec<String>> {
         let sql = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'";

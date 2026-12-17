@@ -85,6 +85,7 @@ pub struct Page {
     pub size: Option<u32>,
 }
 
+/// What every engine does, whatever kind of data it holds.
 #[async_trait]
 pub trait Driver: Send + Sync {
     async fn databases(&self) -> Result<Vec<String>>;
@@ -92,7 +93,11 @@ pub trait Driver: Send + Sync {
     async fn create_database(&self, _name: &str) -> Result<()> {
         bail!("This engine cannot create a database from here")
     }
+}
 
+/// Engines with tables and SQL.
+#[async_trait]
+pub trait SqlDriver: Driver {
     async fn sidebar(&self) -> Result<Vec<SidebarItem>>;
 
     /// Tables only, named the way the other functions expect.
@@ -129,9 +134,19 @@ pub trait Driver: Send + Sync {
 }
 
 impl ConnectionManager {
+    /// The driver for any connection, for what every engine can do.
     pub async fn driver(&self, id: &Uuid) -> Result<Box<dyn Driver + '_>> {
+        // Every engine is SQL so far; engines with keys and values get their own arm.
+        Ok(self.sql_driver(id).await?)
+    }
+
+    /// The driver for a connection with tables and SQL. Refuses every other kind.
+    pub async fn sql_driver(&self, id: &Uuid) -> Result<Box<dyn SqlDriver + '_>> {
         let missing = || anyhow!("Connection not found");
         let config = self.get_config(id).await.map_err(|_| missing())?;
+        if config.db_type.capabilities().model != EngineModel::Sql {
+            bail!("This connection does not use SQL.");
+        }
         Ok(match config.db_type {
             DatabaseType::Postgres => Box::new(postgres::Postgres {
                 pool: self.get_postgres_pools().await.remove(id).ok_or_else(missing)?,
