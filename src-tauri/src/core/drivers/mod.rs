@@ -24,10 +24,19 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
+/// What kind of data an engine holds. The interface picks its screens from this.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum EngineModel {
+    Sql,
+    KeyValue,
+}
+
 /// What the interface may offer for an engine.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Capabilities {
+    pub model: EngineModel,
     /// False for a preview, which always runs in Safe mode.
     pub writes: bool,
     pub filters: bool,
@@ -224,6 +233,7 @@ mod tests {
     fn every_engine_declares_every_capability() {
         for engine in &ENGINES {
             let can = engine.capabilities();
+            assert_eq!(can.model, EngineModel::Sql, "{}", engine.name());
             assert_eq!(engine.is_read_only_preview(), !can.writes, "{}", engine.name());
             assert!(!(can.ssh && can.file), "{}", engine.name());
         }

@@ -9,6 +9,11 @@ export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ??
 export const isReadOnlyPreview = (type?: ConnectionType) => !engineCan(type).writes;
 export const isFileConnection = (type?: ConnectionType) => engineCan(type).file;
 
+export type EngineModel = 'sql' | 'keyValue';
+/** Tables and SQL, or keys and values. Decides which sidebar, tabs and editor a connection gets. */
+export const engineModel = (type?: ConnectionType): EngineModel => engineCan(type).model as EngineModel;
+export const isSqlConnection = (type?: ConnectionType) => engineModel(type) === 'sql';
+
 export const defaultConnectionPort = (type?: ConnectionType) => type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 
 export const CONNECTION_TYPES: ReadonlyArray<{
