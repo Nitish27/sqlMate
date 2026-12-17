@@ -7,6 +7,7 @@ import { buildQuickOpenItems, resolveQuickOpenTarget, searchQuickOpenItems, type
 import { connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseRowDraftContext } from '../utils/rowDrafts';
 import { cn } from '../utils/cn';
+import { connectionUsesSql } from '../utils/connectionTypes';
 
 interface QuickOpenModalProps {
   open: boolean;
@@ -54,7 +55,10 @@ export function QuickOpenModal({ open, onClose }: QuickOpenModalProps) {
     setLoading(true);
     Promise.allSettled([
       invoke<string[]>('get_databases', { connectionId: activeConnectionId }),
-      invoke<SidebarItem[]>('get_sidebar_items', { connectionId: activeConnectionId }),
+      // Connections without SQL have no tables, views or routines to list.
+      connectionUsesSql(state.savedConnections, activeConnectionId)
+        ? invoke<SidebarItem[]>('get_sidebar_items', { connectionId: activeConnectionId })
+        : Promise.resolve([]),
     ]).then(([databases, items]) => {
       if (!current) return;
       setMetadata({

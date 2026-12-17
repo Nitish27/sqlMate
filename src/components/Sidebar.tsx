@@ -2,6 +2,8 @@ import { SidebarHistory } from './SidebarHistory';
 import { useDatabaseStore } from '../store/databaseStore';
 import { ConnectionRail } from './ConnectionRail';
 import { SidebarTree } from './SidebarTree';
+import { RedisSidebar } from './RedisSidebar';
+import { isSqlConnection } from '../utils/connectionTypes';
 import { SidebarSavedQueries } from './SidebarSavedQueries';
 import { Database, Bookmark, History } from 'lucide-react';
 
@@ -10,7 +12,10 @@ export const Sidebar = () => {
     sidebarViewMode,
     activePanels,
     setSidebarViewMode,
+    selectedConnectionId,
+    savedConnections,
   } = useDatabaseStore();
+  const selectedType = savedConnections.find(connection => connection.id === selectedConnectionId)?.type;
 
   if (!activePanels.sidebar) return null;
 
@@ -45,8 +50,10 @@ export const Sidebar = () => {
             <SidebarHistory />
           ) : sidebarViewMode === 'queries' ? (
             <SidebarSavedQueries />
-          ) : (
+          ) : isSqlConnection(selectedType) ? (
             <SidebarTree />
+          ) : (
+            <RedisSidebar />
           )}
         </div>
       </div>

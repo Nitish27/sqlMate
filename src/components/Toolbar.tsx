@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useOutsideClick } from '../hooks/useOutsideClick';
 import { ThemeSettings } from './ThemeSettings';
 import { connectionErrorText, needsCredentialPrompt, needsKeyPassphrase, sshSecretLabel, type CredentialStatus } from '../utils/connectionCredentials';
+import { databaseLabel } from '../utils/redisKeys';
 import { connectionIdentity, requiresProtectionDowngradeConfirmation, safetyModeDescription, safetyModeLabel, type SafetyMode } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
@@ -334,7 +335,7 @@ export const Toolbar = ({
                 className="flex h-full min-w-0 items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Database size={12} className="shrink-0 opacity-70" />
-                <span className="max-w-[120px] truncate">{activeDatabase || 'Select database'}</span>
+                <span className="max-w-[120px] truncate">{activeDatabase && connection?.type === 'Redis' ? databaseLabel(Number(activeDatabase)) : activeDatabase || 'Select database'}</span>
               </button>
             </>
           )}

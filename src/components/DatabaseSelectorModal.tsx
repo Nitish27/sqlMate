@@ -8,6 +8,7 @@ import { filterDatabases, moveDatabaseSelection } from '../utils/databasePicker'
 import { parseRowDraftContext } from '../utils/rowDrafts';
 import { cn } from '../utils/cn';
 import { engineCan } from '../utils/connectionTypes';
+import { databaseLabel } from '../utils/redisKeys';
 
 export const DatabaseSelectorModal = () => {
   const showDatabaseSelector = useDatabaseStore(state => state.showDatabaseSelector);
@@ -30,7 +31,10 @@ export const DatabaseSelectorModal = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const filteredDatabases = filterDatabases(databases, search);
+  const isRedis = savedConnections.find(connection => connection.id === activeConnectionId)?.type === 'Redis';
+  /** Redis numbers its databases; they are shown as db0, db1 and so on. */
+  const label = (database: string) => isRedis ? databaseLabel(Number(database)) : database;
+  const filteredDatabases = filterDatabases(databases, search, label);
   const selectedDatabase = filteredDatabases[selectedIndex];
   const canCreateDatabase = engineCan(savedConnections.find(connection => connection.id === activeConnectionId)?.type).createDatabase;
 
@@ -96,7 +100,7 @@ export const DatabaseSelectorModal = () => {
       await setActiveDatabase(database);
       setShowDatabaseSelector(false);
     } catch (cause) {
-      setError(`Could not open ${database}: ${String(cause)}`);
+      setError(`Could not open ${label(database)}: ${String(cause)}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -216,7 +220,7 @@ export const DatabaseSelectorModal = () => {
                 className={cn('flex w-full items-center gap-3 px-4 py-2 text-left text-sm transition-colors disabled:opacity-50',
                   index === selectedIndex ? 'bg-accent text-white' : 'text-text-secondary hover:bg-hover hover:text-text-primary')}>
                 <Database size={16} className="shrink-0 opacity-70" />
-                <span className="min-w-0 flex-1 truncate">{database}</span>
+                <span className="min-w-0 flex-1 truncate">{label(database)}</span>
                 {database === activeDatabase && <Check size={16} aria-label="Current database" />}
               </button>
             )) : (

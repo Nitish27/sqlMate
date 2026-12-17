@@ -16,7 +16,8 @@ import { isThemePreference, resolveThemePreference, type ResolvedTheme, type The
 import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
 import { sanitizeConnections, sshSecretToSend } from '../utils/connectionCredentials';
-import { isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
+import { connectionUsesSql, isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
+import type { Keyspace } from '../utils/redisKeys';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
@@ -268,6 +269,9 @@ interface DatabaseState {
   savedConnections: SavedConnection[];
   sidebarItems: Record<string, SidebarItem[]>;
   sidebarErrors: Record<string, string | undefined>;
+  /** Databases and key counts of each connection with keys and values. */
+  redisKeyspaces: Record<string, Keyspace>;
+  redisKeyspaceErrors: Record<string, string | undefined>;
   sidebarSettings: Record<string, SidebarSettings>;
   pinnedItems: Record<string, string[]>;
   databases: string[];
@@ -318,6 +322,9 @@ interface DatabaseState {
   selectConnection: (id: string) => void;
   closeConnectionFromRail: (id: string, alreadyDisconnected?: boolean) => Promise<void>;
   fetchSidebarItems: (id: string) => Promise<void>;
+  /** Reloads the key counts: on open, on Refresh, and after every change to keys. */
+  fetchRedisKeyspace: (id: string) => Promise<void>;
+  openKeysTab: (connectionId: string, db: number) => Promise<void>;
   toggleSidebarSetting: (connId: string, setting: keyof SidebarSettings) => void;
   togglePinnedItem: (connId: string, itemName: string) => void;
   setShowDbName: (show: boolean) => void;
@@ -484,6 +491,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   savedConnections: loadConnectionsFromStorage(),
   sidebarItems: {},
   sidebarErrors: {},
+  redisKeyspaces: {},
+  redisKeyspaceErrors: {},
   sidebarSettings: {},
   pinnedItems: {},
   databases: [],
@@ -871,6 +880,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   fetchSidebarItems: async (id) => {
+    // Tables, views and routines exist only on connections with SQL.
+    if (!connectionUsesSql(get().savedConnections, id)) return;
     const existing = sidebarRequests.get(id);
     if (existing) return existing;
     const request = invoke<SidebarItem[]>('get_sidebar_items', { connectionId: id })
@@ -892,6 +903,22 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
       set((state) => ({ sidebarErrors: { ...state.sidebarErrors, [id]: undefined } }));
     }
     return request;
+  },
+
+  fetchRedisKeyspace: async (id) => {
+    set((state) => ({ redisKeyspaceErrors: { ...state.redisKeyspaceErrors, [id]: undefined } }));
+    try {
+      const keyspace = await invoke<Keyspace>('get_redis_keyspace', { connectionId: id });
+      set((state) => ({ redisKeyspaces: { ...state.redisKeyspaces, [id]: keyspace } }));
+    } catch (error) {
+      set((state) => ({ redisKeyspaceErrors: { ...state.redisKeyspaceErrors, [id]: String(error) || 'Unknown error' } }));
+    }
+  },
+
+  // For now this only picks the database; the keys tab comes in a later step.
+  openKeysTab: async (connectionId, db) => {
+    if (get().activeConnectionId !== connectionId) get().setActiveConnection(connectionId);
+    await get().setActiveDatabase(String(db));
   },
 
   toggleSidebarSetting: (connId, setting) => set((state) => ({

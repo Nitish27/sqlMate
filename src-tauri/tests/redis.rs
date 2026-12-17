@@ -84,7 +84,8 @@ async fn keyspace_counts_the_keys_of_each_database() {
 
         let manager = ConnectionManager::new();
         let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
-        let keyspace = manager.key_value_driver(&id).await.unwrap().keyspace().await.unwrap();
+        // The way the sidebar asks for it.
+        let keyspace = QueryEngine::get_keyspace(&manager, &id).await.unwrap();
         assert_eq!(keyspace.databases.len(), 16, "{server}");
         assert_eq!((keyspace.databases[0].keys, keyspace.databases[0].expires), (5, 0), "{server}");
         assert_eq!((keyspace.databases[3].keys, keyspace.databases[3].expires), (2, 1), "{server}");

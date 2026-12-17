@@ -13,6 +13,9 @@ export type EngineModel = 'sql' | 'keyValue';
 /** Tables and SQL, or keys and values. Decides which sidebar, tabs and editor a connection gets. */
 export const engineModel = (type?: ConnectionType): EngineModel => engineCan(type).model as EngineModel;
 export const isSqlConnection = (type?: ConnectionType) => engineModel(type) === 'sql';
+/** False for a saved connection without SQL, so SQL-only loaders skip it. Unknown ids count as SQL. */
+export const connectionUsesSql = (connections: ReadonlyArray<{ id: string; type?: ConnectionType }>, id: string) =>
+  isSqlConnection(connections.find(connection => connection.id === id)?.type);
 
 export const defaultConnectionPort = (type?: ConnectionType) => type === 'Redis' ? 6379 : type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 

@@ -15,6 +15,7 @@ use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
 use crate::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
+use crate::core::key_value::Keyspace;
 use crate::core::query_engine::QueryEngine;
 use crate::core::structure_edit::{CreateTable, Plan, StructureChangeSet};
 use crate::core::dialect::Dialect;
@@ -777,6 +778,16 @@ async fn get_tables(
     connection_id: Uuid,
 ) -> Result<Vec<String>, String> {
     QueryEngine::get_tables(&state.connection_manager, &connection_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_redis_keyspace(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+) -> Result<Keyspace, String> {
+    QueryEngine::get_keyspace(&state.connection_manager, &connection_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1562,6 +1573,7 @@ pub fn run() {
             create_database,
             switch_database,
             get_databases,
+            get_redis_keyspace,
             get_tables,
             get_table_data,
             get_table_count,
