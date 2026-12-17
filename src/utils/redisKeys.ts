@@ -338,3 +338,233 @@ export function contentRows(content: KeyContent): number {
     default: return 0;
   }
 }
+
+/** One edit to a key, as the backend plans and applies it. `expected` is what the panel showed. */
+export type KeyChange =
+  | { op: 'set_string'; expected: Bytes; value: Bytes }
+  | { op: 'hash_set'; field: Bytes; expected: Bytes | null; value: Bytes }
+  | { op: 'hash_rename'; from: Bytes; to: Bytes; expected: Bytes }
+  | { op: 'hash_delete'; field: Bytes; expected: Bytes }
+  | { op: 'list_set'; index: number; expected: Bytes; value: Bytes }
+  | { op: 'list_push'; head: boolean; value: Bytes }
+  | { op: 'list_delete'; index: number; expected: Bytes }
+  | { op: 'set_add'; member: Bytes }
+  | { op: 'set_remove'; member: Bytes }
+  | { op: 'set_replace'; from: Bytes; to: Bytes }
+  | { op: 'zset_add'; member: Bytes; score: string }
+  | { op: 'zset_score'; member: Bytes; expected: string; score: string }
+  | { op: 'zset_replace'; from: Bytes; to: Bytes; score: string }
+  | { op: 'zset_remove'; member: Bytes }
+  | { op: 'expire'; ttl_ms: number | null };
+
+export interface KeyChangeSet {
+  db: number;
+  key: Bytes;
+  kind: string;
+  changes: KeyChange[];
+  /** Items the panel last saw, so the plan can warn when the changes empty the key. */
+  length: number | null;
+}
+
+export type NewValue =
+  | { kind: 'string'; value: Bytes }
+  | { kind: 'hash'; fields: [Bytes, Bytes][] }
+  | { kind: 'list'; items: Bytes[] }
+  | { kind: 'set'; members: Bytes[] }
+  | { kind: 'zset'; members: [Bytes, string][] };
+
+export type KeyAction =
+  | { action: 'create'; db: number; key: Bytes; value: NewValue; ttl_ms: number | null }
+  | { action: 'rename'; db: number; from: Bytes; to: Bytes }
+  | { action: 'delete'; db: number; keys: Bytes[] };
+
+/** The backend's plan: the commands that will run, as `redis-cli` would show them, and warnings. */
+export interface KeyPlan {
+  commands: string[];
+  warnings: string[];
+}
+
+/** An item as the panel loaded it. */
+export type DraftItem =
+  | { kind: 'hash'; field: Bytes; value: Bytes }
+  | { kind: 'list'; index: number; value: Bytes }
+  | { kind: 'set'; member: Bytes }
+  | { kind: 'zset'; member: Bytes; score: string };
+
+/** Edits to a loaded item. `name` is the new field or member; unset fields are unchanged. */
+export interface ItemEdit {
+  item: DraftItem;
+  name?: string;
+  value?: string;
+  score?: string;
+  deleted?: boolean;
+}
+
+/** A new field, item or member. `head` puts a new list item first. */
+export interface AddedItem {
+  id: number;
+  name: string;
+  value: string;
+  score: string;
+  head: boolean;
+}
+
+/** Unsaved edits to one key. */
+export interface KeyDraft {
+  db: number;
+  key: Bytes;
+  kind: string;
+  length: number | null;
+  string: { expected: Bytes; value: string } | null;
+  edits: ItemEdit[];
+  added: AddedItem[];
+  nextId: number;
+}
+
+export type DraftEdit =
+  | { type: 'string'; expected: Bytes; value: string }
+  | { type: 'item'; item: DraftItem; name?: string; value?: string; score?: string }
+  | { type: 'delete'; item: DraftItem }
+  | { type: 'restore'; item: DraftItem }
+  | { type: 'add'; head?: boolean; name?: string; value?: string; score?: string }
+  | { type: 'added'; id: number; name?: string; value?: string; score?: string }
+  | { type: 'remove_added'; id: number };
+
+export const newKeyDraft = (db: number, key: Bytes, kind: string, length: number | null): KeyDraft =>
+  ({ db, key, kind, length, string: null, edits: [], added: [], nextId: 1 });
+
+const textOf = (value: Bytes): string | null => ('text' in value ? value.text : null);
+
+/** The name of an item: hash field, set or sorted set member. */
+const itemName = (item: DraftItem): Bytes | null => (item.kind === 'hash' ? item.field : item.kind === 'list' ? null : item.member);
+const itemValue = (item: DraftItem): Bytes | null => (item.kind === 'hash' || item.kind === 'list' ? item.value : null);
+
+/** Equal for the same loaded item: field and member by their bytes, list items by index. */
+export const draftItemId = (item: DraftItem): string =>
+  item.kind === 'list' ? `list:${item.index}` : `${item.kind}:${bytesKey(itemName(item)!)}`;
+
+/** An edit that changes nothing is dropped, so editing back to the loaded value leaves no change. */
+function changesSomething(edit: ItemEdit): boolean {
+  const { item } = edit;
+  const name = itemName(item);
+  const value = itemValue(item);
+  return !!edit.deleted
+    || (edit.name !== undefined && (name === null || edit.name !== textOf(name)))
+    || (edit.value !== undefined && (value === null || edit.value !== textOf(value)))
+    || (edit.score !== undefined && item.kind === 'zset' && edit.score !== item.score);
+}
+
+function withItemEdit(draft: KeyDraft, item: DraftItem, update: (edit: ItemEdit) => ItemEdit): KeyDraft {
+  const id = draftItemId(item);
+  const index = draft.edits.findIndex(edit => draftItemId(edit.item) === id);
+  const next = update(index >= 0 ? draft.edits[index] : { item });
+  const edits = draft.edits.filter((_, position) => position !== index);
+  if (changesSomething(next)) edits.splice(index >= 0 ? index : edits.length, 0, next);
+  return { ...draft, edits };
+}
+
+const defined = <T extends object>(values: T): Partial<T> =>
+  Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as Partial<T>;
+
+export function applyDraftEdit(draft: KeyDraft, edit: DraftEdit): KeyDraft {
+  switch (edit.type) {
+    case 'string':
+      return { ...draft, string: edit.value === textOf(edit.expected) ? null : { expected: edit.expected, value: edit.value } };
+    case 'item':
+      return withItemEdit(draft, edit.item, current => ({ ...current, ...defined({ name: edit.name, value: edit.value, score: edit.score }) }));
+    case 'delete':
+      return withItemEdit(draft, edit.item, current => ({ ...current, deleted: true }));
+    case 'restore':
+      return withItemEdit(draft, edit.item, current => ({ ...current, deleted: false }));
+    case 'add': {
+      const added = { id: draft.nextId, name: edit.name ?? '', value: edit.value ?? '', score: edit.score ?? '0', head: !!edit.head };
+      return { ...draft, added: [...draft.added, added], nextId: draft.nextId + 1 };
+    }
+    case 'added':
+      return { ...draft, added: draft.added.map(item => item.id === edit.id ? { ...item, ...defined({ name: edit.name, value: edit.value, score: edit.score }) } : item) };
+    case 'remove_added':
+      return { ...draft, added: draft.added.filter(item => item.id !== edit.id) };
+  }
+}
+
+const bytes = (text: string): Bytes => ({ text });
+
+function itemChanges(edit: ItemEdit): KeyChange[] {
+  const { item } = edit;
+  switch (item.kind) {
+    case 'hash': {
+      if (edit.deleted) return [{ op: 'hash_delete', field: item.field, expected: item.value }];
+      const renamed = edit.name !== undefined && edit.name !== textOf(item.field);
+      const revalued = edit.value !== undefined && edit.value !== textOf(item.value);
+      const changes: KeyChange[] = [];
+      if (renamed) changes.push({ op: 'hash_rename', from: item.field, to: bytes(edit.name!), expected: item.value });
+      if (revalued) {
+        changes.push(renamed
+          ? { op: 'hash_set', field: bytes(edit.name!), expected: null, value: bytes(edit.value!) }
+          : { op: 'hash_set', field: item.field, expected: item.value, value: bytes(edit.value!) });
+      }
+      return changes;
+    }
+    case 'list':
+      if (edit.deleted) return [{ op: 'list_delete', index: item.index, expected: item.value }];
+      return edit.value !== undefined ? [{ op: 'list_set', index: item.index, expected: item.value, value: bytes(edit.value) }] : [];
+    case 'set':
+      if (edit.deleted) return [{ op: 'set_remove', member: item.member }];
+      return edit.name !== undefined ? [{ op: 'set_replace', from: item.member, to: bytes(edit.name) }] : [];
+    case 'zset': {
+      if (edit.deleted) return [{ op: 'zset_remove', member: item.member }];
+      const score = edit.score ?? item.score;
+      if (edit.name !== undefined && edit.name !== textOf(item.member)) return [{ op: 'zset_replace', from: item.member, to: bytes(edit.name), score }];
+      return score !== item.score ? [{ op: 'zset_score', member: item.member, expected: item.score, score }] : [];
+    }
+  }
+}
+
+function addedChange(kind: string, item: AddedItem): KeyChange | null {
+  switch (kind) {
+    case 'hash': return { op: 'hash_set', field: bytes(item.name), expected: null, value: bytes(item.value) };
+    case 'list': return { op: 'list_push', head: item.head, value: bytes(item.value) };
+    case 'set': return { op: 'set_add', member: bytes(item.name) };
+    case 'zset': return { op: 'zset_add', member: bytes(item.name), score: item.score };
+    default: return null;
+  }
+}
+
+/** The changes to send, in the order they were first made; new items last. */
+export function draftChanges(draft: KeyDraft): KeyChange[] {
+  const changes: KeyChange[] = [];
+  if (draft.string) changes.push({ op: 'set_string', expected: draft.string.expected, value: bytes(draft.string.value) });
+  for (const edit of draft.edits) changes.push(...itemChanges(edit));
+  for (const item of draft.added) {
+    const change = addedChange(draft.kind, item);
+    if (change) changes.push(change);
+  }
+  return changes;
+}
+
+export const draftChangeSet = (draft: KeyDraft): KeyChangeSet =>
+  ({ db: draft.db, key: draft.key, kind: draft.kind, changes: draftChanges(draft), length: draft.length });
+
+/** Why the draft cannot be saved yet, or null. Scores are checked by the backend's plan. */
+export function draftProblem(draft: KeyDraft): string | null {
+  if (draft.kind === 'hash' && draft.added.some(item => item.name === '')) return 'Enter a name for each new field.';
+  if ((draft.kind === 'set' || draft.kind === 'zset') && draft.added.some(item => item.name === '')) return 'Enter each new member.';
+  if (draft.kind === 'zset' && draft.added.some(item => item.score.trim() === '')) return 'Enter a score for each new member.';
+  return null;
+}
+
+// Drafts live outside components, like structure drafts, so switching tabs keeps them and
+// closing a tab can ask first.
+const keyDrafts = new Map<string, KeyDraft>();
+
+export const getKeyDraft = (tabId: string) => keyDrafts.get(tabId);
+
+export function setKeyDraft(tabId: string, draft: KeyDraft | null) {
+  if (draft) keyDrafts.set(tabId, draft);
+  else keyDrafts.delete(tabId);
+}
+
+export function keyDraftChangeCount(tabId: string): number {
+  const draft = keyDrafts.get(tabId);
+  return draft ? draftChanges(draft).length : 0;
+}

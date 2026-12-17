@@ -6,9 +6,10 @@ import { Group, Panel, Separator } from 'react-resizable-panels';
 import { useDatabaseStore } from '../store/databaseStore';
 import { RedisValuePanel } from './RedisValuePanel';
 import {
-  KEY_LIMIT, KEY_TYPES, databaseLabel, formatSize, formatTtl, keyTypeLabel, keysFooter, mergeKeyPage, moveKeySelection, selectKey,
-  type KeyPage, type KeyRow, type KeySelection,
+  KEY_LIMIT, KEY_TYPES, databaseLabel, formatSize, formatTtl, keyDraftChangeCount, keyTypeLabel, keysFooter, mergeKeyPage,
+  moveKeySelection, selectKey, setKeyDraft, type KeyPage, type KeyRead, type KeyRow, type KeySelection,
 } from '../utils/redisKeys';
+import { requestReview } from '../utils/actionReview';
 
 const HEADER_HEIGHT = 26;
 const ROW_HEIGHT = 24;
@@ -53,6 +54,8 @@ const forgetClosedTabs = () => {
 export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connectionId: string }) => {
   const tab = useDatabaseStore(state => state.tabs.find(item => item.id === tabId));
   const updateTab = useDatabaseStore(state => state.updateTab);
+  const fetchRedisKeyspace = useDatabaseStore(state => state.fetchRedisKeyspace);
+  const readOnly = useDatabaseStore(state => state.savedConnections.find(connection => connection.id === connectionId)?.safetyMode === 'Safe');
   const db = Number(tab?.database ?? 0);
   const pattern = tab?.keyPattern || '*';
   const kind = tab?.keyType || '';
@@ -98,7 +101,8 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
   useEffect(() => {
     const cached = loadedByTab.get(tabId);
     if (cached && cached.pattern === pattern && cached.kind === kind && cached.cursor !== null) return;
-    setLoaded(empty(pattern, kind));
+    // A key with unsaved changes stays in the value panel when the list starts over.
+    setLoaded(current => ({ ...empty(pattern, kind), shown: keyDraftChangeCount(tabId) > 0 ? current.shown : null }));
     void load({ pattern, kind }, '0', true);
   }, [tabId, pattern, kind, load]);
 
@@ -129,18 +133,65 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
     scrollPaddingStart: HEADER_HEIGHT,
   });
 
+  const panelSave = useRef<(() => Promise<boolean>) | null>(null);
+  const asking = useRef(false);
+
+  /** Before the value panel shows another key (or none): save or discard unsaved changes, or stay. */
+  const mayLeaveKey = async (nextShown: string | null): Promise<boolean> => {
+    const shown = loaded.shown;
+    const changes = keyDraftChangeCount(tabId);
+    if (!shown || nextShown === shown.id || changes === 0) return true;
+    if (asking.current) return false;
+    asking.current = true;
+    try {
+      const choice = await requestReview({
+        title: `Save changes to ${shown.name}?`,
+        description: `${changes} change${changes === 1 ? ' is' : 's are'} not saved yet.`,
+        actions: [{ id: 'save', label: 'Save' }, { id: 'discard', label: 'Discard changes', destructive: true }],
+      });
+      if (choice === 'discard') {
+        setKeyDraft(tabId, null);
+        return true;
+      }
+      return choice === 'save' && !!panelSave.current && await panelSave.current();
+    } finally {
+      asking.current = false;
+    }
+  };
+
+  const select = async (selection: KeySelection, scroll = false) => {
+    if (!await mayLeaveKey(selection.selected.length === 1 ? selection.selected[0] : null)) return;
+    setLoaded(current => withSelection(current, selection));
+    if (scroll && selection.focus !== null) virtualizer.scrollToIndex(ids.indexOf(selection.focus));
+  };
+
   const click = (event: MouseEvent, id: string) => {
     const mode = event.shiftKey ? 'range' : event.metaKey || event.ctrlKey ? 'toggle' : 'only';
-    setLoaded(current => withSelection(current, selectKey(current.selection, ids, id, mode)));
+    void select(selectKey(loaded.selection, ids, id, mode));
   };
 
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const selection = moveKeySelection(loaded.selection, ids, event.key === 'ArrowDown' ? 1 : -1, event.shiftKey);
-    setLoaded(current => withSelection(current, selection));
-    if (selection.focus !== null) virtualizer.scrollToIndex(ids.indexOf(selection.focus));
+    void select(moveKeySelection(loaded.selection, ids, event.key === 'ArrowDown' ? 1 : -1, event.shiftKey), true);
   };
+
+  /** The panel read the key: show its fresh size and time to live in the table. */
+  const keyLoaded = useCallback((id: string, read: KeyRead) => {
+    const { content } = read;
+    if (content.kind === 'missing' || content.kind === 'other') return;
+    setLoaded(current => {
+      const index = current.keys.findIndex(row => row.id === id);
+      const row = current.keys[index];
+      if (!row || (row.ttl_ms === read.ttl_ms && row.size === content.length && row.kind === content.kind)) return current;
+      const keys = current.keys.slice();
+      keys[index] = { ...row, kind: content.kind, ttl_ms: read.ttl_ms, size: content.length };
+      return { ...current, keys };
+    });
+  }, []);
+  const shownId = loaded.shown?.id;
+  const onLoaded = useCallback((read: KeyRead) => { if (shownId) keyLoaded(shownId, read); }, [keyLoaded, shownId]);
+  const onSaved = useCallback(() => void fetchRedisKeyspace(connectionId), [fetchRedisKeyspace, connectionId]);
 
   const refresh = () => {
     setRefreshes(count => count + 1);
@@ -246,7 +297,8 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
         </Separator>
         <Panel id="value" defaultSize={42} minSize={20} className="flex min-h-0 flex-col">
           {loaded.shown ? (
-            <RedisValuePanel key={loaded.shown.id} connectionId={connectionId} db={db} row={loaded.shown} refresh={refreshes}
+            <RedisValuePanel key={loaded.shown.id} tabId={tabId} connectionId={connectionId} db={db} row={loaded.shown} refresh={refreshes}
+              readOnlyReason={readOnly ? 'Read-only mode' : null} onLoaded={onLoaded} onSaved={onSaved} saveRef={panelSave}
               onClose={() => setLoaded(current => withSelection(current, noSelection))} />
           ) : (
             <p role="status" className="p-4 text-xs text-text-secondary">

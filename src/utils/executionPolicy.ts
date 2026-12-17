@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { RowMutationBatch } from './rowMutations';
 import type { CreateTable, StructureChangeSet } from './structureEdits';
+import { bytesDisplay, type KeyAction, type KeyChangeSet } from './redisKeys';
 import { useDatabaseStore } from '../store/databaseStore';
 import { connectionIdentity } from './connectionClarity';
 import { requestReview } from './actionReview';
@@ -12,7 +13,15 @@ export type ExecutionOperation =
   | { kind: 'create_database'; payload: string }
   | { kind: 'csv_import' | 'sql_import'; payload: Record<string, unknown> }
   | { kind: 'structure_changes'; payload: StructureChangeSet }
-  | { kind: 'create_table'; payload: CreateTable };
+  | { kind: 'create_table'; payload: CreateTable }
+  | { kind: 'key_changes'; payload: KeyChangeSet }
+  | { kind: 'key_action'; payload: KeyAction };
+
+function keyActionSummary(action: KeyAction): string {
+  if (action.action === 'create') return `Create key: ${bytesDisplay(action.key)}`;
+  if (action.action === 'rename') return `Rename key: ${bytesDisplay(action.from)} to ${bytesDisplay(action.to)}`;
+  return `Delete ${action.keys.length === 1 ? 'key' : `${action.keys.length} keys`}: ${action.keys.slice(0, 10).map(bytesDisplay).join(', ')}`;
+}
 
 export async function requestExecutionApproval(
   connectionId: string,
@@ -41,6 +50,8 @@ export async function requestExecutionApproval(
       : operation.kind === 'create_table' ? `Create table: ${operation.payload.name}`
       : operation.kind === 'row_changes' ? `Table: ${operation.payload.table_name}\n${operation.payload.changes.map(change => change.kind).join(', ')}`
       : operation.kind === 'create_database' ? `Create database: ${operation.payload}`
+      : operation.kind === 'key_changes' ? `Change key: ${bytesDisplay(operation.payload.key)}`
+      : operation.kind === 'key_action' ? keyActionSummary(operation.payload)
       : `${operation.kind === 'csv_import' ? 'Import CSV' : 'Import SQL'}: ${String(operation.payload.file_path || '')}`;
     if (await requestReview({ title: 'Review database operation', description: target, details,
       actions: [{ id: 'run', label: operation.kind === 'sql' ? action : 'Approve operation' }],

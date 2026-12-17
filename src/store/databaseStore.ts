@@ -17,7 +17,7 @@ import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
 import { sanitizeConnections, sshSecretToSend } from '../utils/connectionCredentials';
 import { connectionUsesSql, isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
-import { databaseLabel, type Keyspace } from '../utils/redisKeys';
+import { databaseLabel, keyDraftChangeCount, setKeyDraft, type Keyspace } from '../utils/redisKeys';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
@@ -449,6 +449,15 @@ async function reviewTabClose(ids: string[]) {
       });
       if (action !== 'discard') return false;
       setStructureDraft(id, null);
+    }
+    const keyChanges = keyDraftChangeCount(id);
+    if (tab && keyChanges > 0) {
+      const action = await requestReview({ title: `Close ${tab.title}?`,
+        description: `This tab has ${keyChanges} key change${keyChanges === 1 ? '' : 's'} that ${keyChanges === 1 ? 'is' : 'are'} not saved.`,
+        actions: [{ id: 'discard', label: 'Close and discard changes', destructive: true }],
+      });
+      if (action !== 'discard') return false;
+      setKeyDraft(id, null);
     }
     if (!tab || !isUnsavedQuery(tab, state.savedQueryStatus === 'ready' ? state.savedQueries : [])) continue;
     const action = await requestReview({ title: `Close ${tab.title}?`,

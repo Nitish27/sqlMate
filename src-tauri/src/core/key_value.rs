@@ -230,6 +230,43 @@ mod tests {
         assert!(matches!(action, KeyAction::Create { value: NewValue::Zset { .. }, ttl_ms: Some(1000), .. }));
     }
 
+    /// Every change as `src/utils/redisKeys.ts` writes it, so a renamed field fails here.
+    #[test]
+    fn every_change_the_interface_sends_parses() {
+        let t = serde_json::json!({ "text": "a" });
+        let changes: Vec<KeyChange> = serde_json::from_value(serde_json::json!([
+            { "op": "set_string", "expected": t, "value": t },
+            { "op": "hash_set", "field": t, "expected": null, "value": t },
+            { "op": "hash_rename", "from": t, "to": t, "expected": t },
+            { "op": "hash_delete", "field": t, "expected": t },
+            { "op": "list_set", "index": 1, "expected": t, "value": t },
+            { "op": "list_push", "head": true, "value": t },
+            { "op": "list_delete", "index": 1, "expected": t },
+            { "op": "set_add", "member": t },
+            { "op": "set_remove", "member": t },
+            { "op": "set_replace", "from": t, "to": t },
+            { "op": "zset_add", "member": t, "score": "1" },
+            { "op": "zset_score", "member": t, "expected": "1", "score": "2" },
+            { "op": "zset_replace", "from": t, "to": t, "score": "1" },
+            { "op": "zset_remove", "member": t },
+            { "op": "expire", "ttl_ms": null },
+        ]))
+        .unwrap();
+        assert_eq!(changes.len(), 15);
+        for action in [
+            serde_json::json!({ "action": "rename", "db": 0, "from": t, "to": t }),
+            serde_json::json!({ "action": "delete", "db": 0, "keys": [t] }),
+            serde_json::json!({ "action": "create", "db": 0, "key": t, "ttl_ms": null, "value": { "kind": "string", "value": t } }),
+            serde_json::json!({ "action": "create", "db": 0, "key": t, "ttl_ms": null, "value": { "kind": "hash", "fields": [[t, t]] } }),
+            serde_json::json!({ "action": "create", "db": 0, "key": t, "ttl_ms": null, "value": { "kind": "list", "items": [t] } }),
+            serde_json::json!({ "action": "create", "db": 0, "key": t, "ttl_ms": null, "value": { "kind": "set", "members": [t] } }),
+        ] {
+            serde_json::from_value::<KeyAction>(action.clone()).unwrap_or_else(|error| panic!("{action}: {error}"));
+        }
+        let set: KeyChangeSet = serde_json::from_value(serde_json::json!({ "db": 0, "key": t, "kind": "hash", "changes": [], "length": 3 })).unwrap();
+        assert_eq!(set.length, Some(3));
+    }
+
     #[test]
     fn utf8_stays_text_and_other_bytes_become_base64() {
         assert_eq!(Bytes::from_vec(b"user:1".to_vec()), Bytes::Text("user:1".into()));

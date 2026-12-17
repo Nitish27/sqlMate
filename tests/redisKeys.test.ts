@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   bytesDisplay, bytesKey, contentRows, databaseLabel, formatSize, formatTtl, hexDump, keysFooter, mergeContent, mergeKeyPage,
   moveKeySelection, prettyJson, selectKey, stringViews, valueText,
+  applyDraftEdit, draftChanges, draftProblem, keyDraftChangeCount, newKeyDraft, setKeyDraft,
+  type DraftItem, type KeyDraft,
 } from '../src/utils/redisKeys.ts';
 
 test('text bytes show as they are', () => {
@@ -150,4 +152,91 @@ test('another page of a collection appends, without repeating hash fields or set
   assert.equal(contentRows(stream), 2);
   // The key changed type between pages: start over with what is there now.
   assert.deepEqual(mergeContent(set, { kind: 'missing' }), { kind: 'missing' });
+});
+
+const t = (text: string) => ({ text });
+const draftFor = (kind: string) => newKeyDraft(0, t('k'), kind, 3);
+const edit = (draft: KeyDraft, ...edits: Parameters<typeof applyDraftEdit>[1][]) => edits.reduce(applyDraftEdit, draft);
+
+test('editing a value and back again leaves no change', () => {
+  const changed = edit(draftFor('string'), { type: 'string', expected: t('a'), value: 'b' });
+  assert.deepEqual(draftChanges(changed), [{ op: 'set_string', expected: t('a'), value: t('b') }]);
+  assert.deepEqual(draftChanges(edit(changed, { type: 'string', expected: t('a'), value: 'a' })), []);
+
+  const field: DraftItem = { kind: 'hash', field: t('f'), value: t('1') };
+  assert.deepEqual(draftChanges(edit(draftFor('hash'), { type: 'item', item: field, value: '2' }, { type: 'item', item: field, value: '1' })), []);
+  assert.deepEqual(draftChanges(edit(draftFor('hash'), { type: 'delete', item: field }, { type: 'restore', item: field })), []);
+  assert.equal(edit(draftFor('hash'), { type: 'item', item: field, name: 'f' }).edits.length, 0);
+});
+
+test('editing an added field changes the add, and deleting it removes the add', () => {
+  let draft = edit(draftFor('hash'), { type: 'add' });
+  const { id } = draft.added[0];
+  draft = edit(draft, { type: 'added', id, name: 'plan' }, { type: 'added', id, value: 'pro' });
+  assert.deepEqual(draftChanges(draft), [{ op: 'hash_set', field: t('plan'), expected: null, value: t('pro') }]);
+  assert.deepEqual(draftChanges(edit(draft, { type: 'remove_added', id })), []);
+});
+
+test('renaming a field and then editing it gives one rename and one set on the new name', () => {
+  const field: DraftItem = { kind: 'hash', field: t('a'), value: t('va') };
+  const draft = edit(draftFor('hash'), { type: 'item', item: field, name: 'b' }, { type: 'item', item: field, value: 'new' });
+  assert.deepEqual(draftChanges(draft), [
+    { op: 'hash_rename', from: t('a'), to: t('b'), expected: t('va') },
+    { op: 'hash_set', field: t('b'), expected: null, value: t('new') },
+  ]);
+  // Deleting the field drops its other edits.
+  assert.deepEqual(draftChanges(edit(draft, { type: 'delete', item: field })), [{ op: 'hash_delete', field: t('a'), expected: t('va') }]);
+});
+
+test('list, set and sorted set edits become their changes', () => {
+  const list = edit(draftFor('list'),
+    { type: 'item', item: { kind: 'list', index: 1, value: t('b') }, value: 'B' },
+    { type: 'delete', item: { kind: 'list', index: 2, value: t('c') } },
+    { type: 'add', head: true, value: 'first' },
+    { type: 'add', value: 'last' });
+  assert.deepEqual(draftChanges(list), [
+    { op: 'list_set', index: 1, expected: t('b'), value: t('B') },
+    { op: 'list_delete', index: 2, expected: t('c') },
+    { op: 'list_push', head: true, value: t('first') },
+    { op: 'list_push', head: false, value: t('last') },
+  ]);
+
+  const set = edit(draftFor('set'),
+    { type: 'item', item: { kind: 'set', member: t('m') }, name: 'n' },
+    { type: 'delete', item: { kind: 'set', member: t('x') } },
+    { type: 'add', name: 'y' });
+  assert.deepEqual(draftChanges(set), [
+    { op: 'set_replace', from: t('m'), to: t('n') },
+    { op: 'set_remove', member: t('x') },
+    { op: 'set_add', member: t('y') },
+  ]);
+
+  const member = (name: string, score: string): DraftItem => ({ kind: 'zset', member: t(name), score });
+  const zset = edit(draftFor('zset'),
+    { type: 'item', item: member('m', '1'), score: '2' },
+    { type: 'item', item: member('n', '4'), name: 'o' },
+    { type: 'item', item: member('p', '5'), name: 'q', score: '6' },
+    { type: 'delete', item: member('r', '7') },
+    { type: 'add', name: 's', score: '3' });
+  assert.deepEqual(draftChanges(zset), [
+    { op: 'zset_score', member: t('m'), expected: '1', score: '2' },
+    { op: 'zset_replace', from: t('n'), to: t('o'), score: '4' },
+    { op: 'zset_replace', from: t('p'), to: t('q'), score: '6' },
+    { op: 'zset_remove', member: t('r') },
+    { op: 'zset_add', member: t('s'), score: '3' },
+  ]);
+});
+
+test('new fields and members need a name before saving', () => {
+  assert.equal(draftProblem(edit(draftFor('hash'), { type: 'add', value: 'v' })), 'Enter a name for each new field.');
+  assert.equal(draftProblem(edit(draftFor('set'), { type: 'add' })), 'Enter each new member.');
+  assert.equal(draftProblem(edit(draftFor('zset'), { type: 'add', name: 'a', score: '' })), 'Enter a score for each new member.');
+  assert.equal(draftProblem(edit(draftFor('list'), { type: 'add' })), null);
+});
+
+test('a saved draft counts its changes so closing the tab can ask', () => {
+  setKeyDraft('tab-1', edit(draftFor('string'), { type: 'string', expected: t('a'), value: 'b' }));
+  assert.equal(keyDraftChangeCount('tab-1'), 1);
+  setKeyDraft('tab-1', null);
+  assert.equal(keyDraftChangeCount('tab-1'), 0);
 });
