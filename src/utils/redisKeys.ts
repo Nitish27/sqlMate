@@ -42,7 +42,14 @@ function decodeAt(bytes: Uint8Array, start: number): [number, number] | null {
 }
 
 /** The way `redis-cli` prints it, and the backend's `Bytes::display`: printable characters as they are, other bytes as `\xHH`. */
-export function bytesDisplay(value: Bytes): string {
+export const bytesDisplay = (value: Bytes): string => escapeBytes(value, () => false);
+
+const LINE_BREAKS_AND_TABS = new Set([0x09, 0x0a, 0x0d]);
+
+/** A value to read rather than a name to tell apart: like `bytesDisplay`, but line breaks and tabs stay as they are. */
+export const valueText = (value: Bytes): string => escapeBytes(value, codePoint => LINE_BREAKS_AND_TABS.has(codePoint));
+
+function escapeBytes(value: Bytes, keep: (codePoint: number) => boolean): string {
   const bytes = bytesOf(value);
   let out = '';
   for (let index = 0; index < bytes.length;) {
@@ -53,7 +60,7 @@ export function bytesDisplay(value: Bytes): string {
       continue;
     }
     const [codePoint, length] = decoded;
-    out += isControl(codePoint) ? Array.from(bytes.subarray(index, index + length), hex).join('') : String.fromCodePoint(codePoint);
+    out += isControl(codePoint) && !keep(codePoint) ? Array.from(bytes.subarray(index, index + length), hex).join('') : String.fromCodePoint(codePoint);
     index += length;
   }
   return out;
@@ -134,7 +141,7 @@ export function formatSize(kind: string, size: number | null): string {
     value /= 1024;
     unit += 1;
   }
-  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${UNITS[unit]}`;
+  return unit === 0 ? `${value} B` : `${value.toFixed(1).replace(/\.0$/, '')} ${UNITS[unit]}`;
 }
 
 const names = new Intl.Collator(undefined, { numeric: true });
@@ -187,4 +194,147 @@ export function keysFooter({ loaded, total, complete, filtered, database }: {
   if (!filtered) return complete ? count(loaded, 'key') : `Loaded ${loaded.toLocaleString()} of ${count(total, 'key')}`;
   const holds = `${databaseLabel(database)} holds ${count(total, 'key')}.`;
   return complete ? `${count(loaded, 'matching key')}. ${holds}` : `Loaded ${count(loaded, 'matching key')} so far. ${holds}`;
+}
+
+export interface StreamEntry {
+  id: string;
+  fields: [Bytes, Bytes][];
+}
+
+/** One page of a key's value. Collections hold at most one page; `KeyRead.next` fetches the next. */
+export type KeyContent =
+  | { kind: 'string'; value: Bytes; length: number; truncated: boolean }
+  | { kind: 'hash'; fields: [Bytes, Bytes][]; length: number }
+  | { kind: 'list'; start: number; items: Bytes[]; length: number }
+  | { kind: 'set'; members: Bytes[]; length: number }
+  /** Scores are Redis's own text, so `inf` and every digit survive. */
+  | { kind: 'zset'; start: number; members: [Bytes, string][]; length: number }
+  | { kind: 'stream'; entries: StreamEntry[]; length: number }
+  | { kind: 'other'; type_name: string }
+  | { kind: 'missing' };
+
+export interface KeyRead {
+  ttl_ms: number | null;
+  content: KeyContent;
+  /** The cursor, start index or stream id of the next page; `null` when there is none. */
+  next: string | null;
+}
+
+/** The value panel never holds more collection rows than this. */
+export const MAX_VALUE_ROWS = 10_000;
+
+export type StringView = 'text' | 'json' | 'hex';
+
+const isJsonSpace = (character: string) => character === ' ' || character === '\n' || character === '\r' || character === '\t';
+
+/**
+ * Indented JSON for an object or array, or null when the text is not one. The original tokens are kept rather than
+ * passed through `JSON.stringify`, which would round integers past 2^53 and rewrite numbers such as `1.10`.
+ */
+export function prettyJson(text: string): string | null {
+  const source = text.trim();
+  if (!source.startsWith('{') && !source.startsWith('[')) return null;
+  try {
+    JSON.parse(source);
+  } catch {
+    return null;
+  }
+  let out = '';
+  let depth = 0;
+  const newline = () => `\n${'  '.repeat(depth)}`;
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    if (character === '"') {
+      let end = index + 1;
+      while (source[end] !== '"') end += source[end] === '\\' ? 2 : 1;
+      out += source.slice(index, end + 1);
+      index = end;
+    } else if (character === '{' || character === '[') {
+      let next = index + 1;
+      while (isJsonSpace(source[next])) next++;
+      if (source[next] === (character === '{' ? '}' : ']')) {
+        out += character + source[next];
+        index = next;
+      } else {
+        depth++;
+        out += character + newline();
+      }
+    } else if (character === '}' || character === ']') {
+      depth--;
+      out += newline() + character;
+    } else if (character === ',') {
+      out += `,${newline()}`;
+    } else if (character === ':') {
+      out += ': ';
+    } else if (!isJsonSpace(character)) {
+      out += character;
+    }
+  }
+  return out;
+}
+
+/** The views a string value offers, the first being the default. A truncated value is not offered as JSON. */
+export function stringViews(value: Bytes, truncated: boolean): StringView[] {
+  if (!('text' in value)) return ['hex', 'text'];
+  return !truncated && prettyJson(value.text) !== null ? ['text', 'json', 'hex'] : ['text', 'hex'];
+}
+
+const HEX_LIMIT = 64 * 1024;
+
+/** Offset, 16 bytes in hex, and the printable ASCII of each line, for at most `limit` bytes. */
+export function hexDump(value: Bytes, limit = HEX_LIMIT): { text: string; truncated: boolean } {
+  const bytes = bytesOf(value);
+  const shown = bytes.subarray(0, limit);
+  const lines: string[] = [];
+  for (let offset = 0; offset < shown.length; offset += 16) {
+    const line = shown.subarray(offset, offset + 16);
+    const hexes = Array.from(line, byte => byte.toString(16).padStart(2, '0')).join(' ').padEnd(47);
+    const ascii = Array.from(line, byte => (byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : '.')).join('');
+    lines.push(`${offset.toString(16).padStart(8, '0')}  ${hexes}  ${ascii}`);
+  }
+  return { text: lines.join('\n'), truncated: bytes.length > limit };
+}
+
+/** Appends a page to what is shown. `HSCAN` and `SSCAN` can repeat items across pages, so those are dropped. */
+export function mergeContent(current: KeyContent, page: KeyContent): KeyContent {
+  if (current.kind !== page.kind) return page;
+  switch (page.kind) {
+    case 'hash': {
+      const fields = new Map((current as typeof page).fields.map(pair => [bytesKey(pair[0]), pair]));
+      for (const pair of page.fields) fields.set(bytesKey(pair[0]), pair);
+      return { ...page, fields: Array.from(fields.values()) };
+    }
+    case 'set': {
+      const members = new Map((current as typeof page).members.map(member => [bytesKey(member), member]));
+      for (const member of page.members) members.set(bytesKey(member), member);
+      return { ...page, members: Array.from(members.values()) };
+    }
+    case 'list': {
+      const previous = current as typeof page;
+      return { ...page, start: previous.start, items: [...previous.items, ...page.items] };
+    }
+    case 'zset': {
+      const previous = current as typeof page;
+      return { ...page, start: previous.start, members: [...previous.members, ...page.members] };
+    }
+    case 'stream': {
+      const entries = new Map((current as typeof page).entries.map(entry => [entry.id, entry]));
+      for (const entry of page.entries) entries.set(entry.id, entry);
+      return { ...page, entries: Array.from(entries.values()) };
+    }
+    default:
+      return page;
+  }
+}
+
+/** How many rows a collection shows; 0 for strings and keys that cannot be shown. */
+export function contentRows(content: KeyContent): number {
+  switch (content.kind) {
+    case 'hash': return content.fields.length;
+    case 'list': return content.items.length;
+    case 'set': return content.members.length;
+    case 'zset': return content.members.length;
+    case 'stream': return content.entries.length;
+    default: return 0;
+  }
 }

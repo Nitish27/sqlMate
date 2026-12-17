@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { invoke } from '@tauri-apps/api/core';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { LoaderCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Group, Panel, Separator } from 'react-resizable-panels';
 import { useDatabaseStore } from '../store/databaseStore';
+import { RedisValuePanel } from './RedisValuePanel';
 import {
   KEY_LIMIT, KEY_TYPES, databaseLabel, formatSize, formatTtl, keyTypeLabel, keysFooter, mergeKeyPage, moveKeySelection, selectKey,
   type KeyPage, type KeyRow, type KeySelection,
@@ -24,12 +26,20 @@ interface Loaded {
   total: number;
   error: string | null;
   selection: KeySelection;
+  /** The key in the value panel. Kept when a refresh no longer lists it, so the panel can say it is gone. */
+  shown: KeyRow | null;
 }
 
 const noSelection: KeySelection = { selected: [], anchor: null, focus: null };
 
 const empty = (pattern: string, kind: string): Loaded =>
-  ({ pattern, kind, keys: [], cursor: null, total: 0, error: null, selection: noSelection });
+  ({ pattern, kind, keys: [], cursor: null, total: 0, error: null, selection: noSelection, shown: null });
+
+const withSelection = (loaded: Loaded, selection: KeySelection): Loaded => {
+  const id = selection.selected.length === 1 ? selection.selected[0] : null;
+  const shown = id === null ? null : id === loaded.shown?.id ? loaded.shown : loaded.keys.find(row => row.id === id) ?? null;
+  return { ...loaded, selection, shown };
+};
 
 /** Keys a tab has loaded outlive its component, so going back to the tab does not scan again. */
 const loadedByTab = new Map<string, Loaded>();
@@ -52,6 +62,7 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
     return cached && cached.pattern === pattern && cached.kind === kind ? cached : empty(pattern, kind);
   });
   const [loading, setLoading] = useState(false);
+  const [refreshes, setRefreshes] = useState(0);
   const [draft, setDraft] = useState(pattern);
   const requests = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -120,15 +131,20 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
 
   const click = (event: MouseEvent, id: string) => {
     const mode = event.shiftKey ? 'range' : event.metaKey || event.ctrlKey ? 'toggle' : 'only';
-    setLoaded(current => ({ ...current, selection: selectKey(current.selection, ids, id, mode) }));
+    setLoaded(current => withSelection(current, selectKey(current.selection, ids, id, mode)));
   };
 
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     const selection = moveKeySelection(loaded.selection, ids, event.key === 'ArrowDown' ? 1 : -1, event.shiftKey);
-    setLoaded(current => ({ ...current, selection }));
+    setLoaded(current => withSelection(current, selection));
     if (selection.focus !== null) virtualizer.scrollToIndex(ids.indexOf(selection.focus));
+  };
+
+  const refresh = () => {
+    setRefreshes(count => count + 1);
+    void load({ pattern, kind }, '0', true);
   };
 
   const complete = loaded.cursor === '0';
@@ -153,7 +169,7 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
           className="h-7 rounded border border-border bg-background px-2 text-xs text-text-primary focus:border-accent focus:outline-none">
           {KEY_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}
         </select>
-        <button type="button" className={toolButton} onClick={() => void load({ pattern, kind }, '0', true)} disabled={loading} title="Scan again from the start">
+        <button type="button" className={toolButton} onClick={refresh} disabled={loading} title="Scan again from the start">
           <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /><span>Refresh</span>
         </button>
         <div className="ml-auto flex items-center gap-2">
@@ -162,65 +178,83 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
         </div>
       </div>
 
-      {loaded.error ? (
-        <div className="p-4 text-xs">
-          <div role="alert">
-            <div className="font-medium text-text-primary">Could not load keys</div>
-            <p className="mt-1 break-words text-text-secondary">{loaded.error}</p>
-          </div>
-          <button type="button" onClick={() => void load({ pattern, kind }, '0', true)}
-            className="mt-2 rounded border border-border-strong px-2 py-1 text-accent hover:bg-surface">Retry</button>
-        </div>
-      ) : loaded.cursor === null ? (
-        <p role="status" className="p-4 text-xs text-text-secondary">Loading keys...</p>
-      ) : (
-        <div ref={scrollRef} role="grid" tabIndex={0} onKeyDown={keyDown}
-          aria-label={`Keys in ${databaseLabel(db)}`} aria-multiselectable="true" aria-rowcount={rows.length + 1}
-          aria-activedescendant={focusIndex >= 0 ? rowId(focusIndex) : undefined}
-          className="min-h-0 flex-1 overflow-auto text-xs focus:outline-none">
-          <div role="row" aria-rowindex={1} className="workspace-grid-header sticky top-0 z-10 grid items-center border-b border-border font-semibold text-text-primary"
-            style={{ gridTemplateColumns: COLUMNS, height: HEADER_HEIGHT }}>
-            {['Key', 'Type', 'TTL', 'Size'].map(name => <div key={name} role="columnheader" className="truncate px-3">{name}</div>)}
-          </div>
-          {rows.length === 0 ? (
-            <p role="status" className="px-3 py-4 text-text-secondary">
-              {!complete ? 'No matching keys in the part scanned so far.' : filtered ? 'No keys match this filter.' : `${databaseLabel(db)} is empty.`}
-            </p>
+      <Group orientation="horizontal" className="min-h-0 flex-1">
+        <Panel id="keys" defaultSize={58} minSize={25} className="flex min-h-0 flex-col">
+          {loaded.error ? (
+            <div className="p-4 text-xs">
+              <div role="alert">
+                <div className="font-medium text-text-primary">Could not load keys</div>
+                <p className="mt-1 break-words text-text-secondary">{loaded.error}</p>
+              </div>
+              <button type="button" onClick={() => void load({ pattern, kind }, '0', true)}
+                className="mt-2 rounded border border-border-strong px-2 py-1 text-accent hover:bg-surface">Retry</button>
+            </div>
+          ) : loaded.cursor === null ? (
+            <p role="status" className="p-4 text-xs text-text-secondary">Loading keys...</p>
           ) : (
-            <div role="rowgroup" className="relative" style={{ height: virtualizer.getTotalSize() }}>
-              {virtualizer.getVirtualItems().map(item => {
-                const row = rows[item.index];
-                const isSelected = selected.has(row.id);
-                return (
-                  <div key={row.id} id={rowId(item.index)} role="row" aria-rowindex={item.index + 2} aria-selected={isSelected}
-                    onClick={event => click(event, row.id)}
-                    className={`absolute left-0 right-0 grid cursor-default select-none items-center border-b border-border ${isSelected ? 'bg-accent/20 text-text-primary' : 'text-text-secondary hover:bg-accent/5'} ${item.index === focusIndex ? 'outline outline-1 -outline-offset-1 outline-accent/60' : ''}`}
-                    style={{ gridTemplateColumns: COLUMNS, height: ROW_HEIGHT, transform: `translateY(${item.start - HEADER_HEIGHT}px)` }}>
-                    <div role="gridcell" className="truncate px-3 font-mono text-text-primary" title={row.name}>{row.name}</div>
-                    <div role="gridcell" className="truncate px-3">{keyTypeLabel(row.kind)}</div>
-                    <div role="gridcell" className="truncate px-3 tabular-nums">{formatTtl(row.ttl_ms)}</div>
-                    <div role="gridcell" className="truncate px-3 tabular-nums">{formatSize(row.kind, row.size)}</div>
-                  </div>
-                );
-              })}
+            <div ref={scrollRef} role="grid" tabIndex={0} onKeyDown={keyDown}
+              aria-label={`Keys in ${databaseLabel(db)}`} aria-multiselectable="true" aria-rowcount={rows.length + 1}
+              aria-activedescendant={focusIndex >= 0 ? rowId(focusIndex) : undefined}
+              className="min-h-0 flex-1 overflow-auto text-xs focus:outline-none">
+              <div role="row" aria-rowindex={1} className="workspace-grid-header sticky top-0 z-10 grid items-center border-b border-border font-semibold text-text-primary"
+                style={{ gridTemplateColumns: COLUMNS, height: HEADER_HEIGHT }}>
+                {['Key', 'Type', 'TTL', 'Size'].map(name => <div key={name} role="columnheader" className="truncate px-3">{name}</div>)}
+              </div>
+              {rows.length === 0 ? (
+                <p role="status" className="px-3 py-4 text-text-secondary">
+                  {!complete ? 'No matching keys in the part scanned so far.' : filtered ? 'No keys match this filter.' : `${databaseLabel(db)} is empty.`}
+                </p>
+              ) : (
+                <div role="rowgroup" className="relative" style={{ height: virtualizer.getTotalSize() }}>
+                  {virtualizer.getVirtualItems().map(item => {
+                    const row = rows[item.index];
+                    const isSelected = selected.has(row.id);
+                    return (
+                      <div key={row.id} id={rowId(item.index)} role="row" aria-rowindex={item.index + 2} aria-selected={isSelected}
+                        onClick={event => click(event, row.id)}
+                        className={`absolute left-0 right-0 grid cursor-default select-none items-center border-b border-border ${isSelected ? 'bg-accent/20 text-text-primary' : 'text-text-secondary hover:bg-accent/5'} ${item.index === focusIndex ? 'outline outline-1 -outline-offset-1 outline-accent/60' : ''}`}
+                        style={{ gridTemplateColumns: COLUMNS, height: ROW_HEIGHT, transform: `translateY(${item.start - HEADER_HEIGHT}px)` }}>
+                        <div role="gridcell" className="truncate px-3 font-mono text-text-primary" title={row.name}>{row.name}</div>
+                        <div role="gridcell" className="truncate px-3">{keyTypeLabel(row.kind)}</div>
+                        <div role="gridcell" className="truncate px-3 tabular-nums">{formatTtl(row.ttl_ms)}</div>
+                        <div role="gridcell" className="truncate px-3 tabular-nums">{formatSize(row.kind, row.size)}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
-      <div className="flex items-center gap-3 border-t border-border bg-sidebar px-3 py-1.5 text-xs text-text-secondary">
-        <span role="status" className="min-w-0 truncate">
-          {loaded.cursor === null || loaded.error ? '' : keysFooter({ loaded: rows.length, total: loaded.total, complete, filtered, database: db })}
-          {capped && ` Showing the first ${KEY_LIMIT.toLocaleString()} keys. Narrow the pattern.`}
-        </span>
-        {loading && <LoaderCircle size={12} className="shrink-0 animate-spin text-text-muted" aria-label="Loading" />}
-        {loaded.cursor !== null && !complete && !capped && !loaded.error && (
-          <button type="button" disabled={loading} onClick={() => void load({ pattern, kind }, loaded.cursor || '0', false)}
-            className="ml-auto shrink-0 rounded border border-border px-2 py-0.5 text-accent hover:bg-surface disabled:opacity-40">
-            Load more
-          </button>
-        )}
-      </div>
+          <div className="flex items-center gap-3 border-t border-border bg-sidebar px-3 py-1.5 text-xs text-text-secondary">
+            <span role="status" className="min-w-0 truncate">
+              {loaded.cursor === null || loaded.error ? '' : keysFooter({ loaded: rows.length, total: loaded.total, complete, filtered, database: db })}
+              {capped && ` Showing the first ${KEY_LIMIT.toLocaleString()} keys. Narrow the pattern.`}
+            </span>
+            {loading && <LoaderCircle size={12} className="shrink-0 animate-spin text-text-muted" aria-label="Loading" />}
+            {loaded.cursor !== null && !complete && !capped && !loaded.error && (
+              <button type="button" disabled={loading} onClick={() => void load({ pattern, kind }, loaded.cursor || '0', false)}
+                className="ml-auto shrink-0 rounded border border-border px-2 py-0.5 text-accent hover:bg-surface disabled:opacity-40">
+                Load more
+              </button>
+            )}
+          </div>
+        </Panel>
+        <Separator aria-label="Resize the value panel"
+          className="group relative z-10 flex w-2 shrink-0 cursor-col-resize items-center justify-center bg-background transition-colors hover:bg-accent/10 focus-visible:bg-accent/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent active:bg-accent/20">
+          <div className="h-full w-px bg-border-strong transition-colors group-hover:w-0.5 group-hover:bg-accent group-focus-visible:bg-accent" />
+        </Separator>
+        <Panel id="value" defaultSize={42} minSize={20} className="flex min-h-0 flex-col">
+          {loaded.shown ? (
+            <RedisValuePanel key={loaded.shown.id} connectionId={connectionId} db={db} row={loaded.shown} refresh={refreshes}
+              onClose={() => setLoaded(current => withSelection(current, noSelection))} />
+          ) : (
+            <p role="status" className="p-4 text-xs text-text-secondary">
+              {loaded.selection.selected.length > 1 ? `${loaded.selection.selected.length.toLocaleString()} keys selected.` : 'Select a key to see its value.'}
+            </p>
+          )}
+        </Panel>
+      </Group>
     </div>
   );
 };
