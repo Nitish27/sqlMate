@@ -8,6 +8,8 @@ import { RecoveryBar } from "./components/RecoveryBar";
 import { TabContentTable } from "./components/TabContentTable";
 import { TabContentKeys } from "./components/TabContentKeys";
 import { TabContentQuery } from "./components/TabContentQuery";
+import { RedisConsole } from "./components/RedisConsole";
+import { isSqlConnection } from "./utils/connectionTypes";
 import { TabContentNewTable } from "./components/TabContentNewTable";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { ConnectionModal } from "./components/ConnectionModal";
@@ -45,6 +47,7 @@ function App() {
   const recoveryStatus = useRecoveryStore((state) => state.status);
   const activeConnectionId = useDatabaseStore((state) => state.activeConnectionId);
   const tabs = useDatabaseStore((state) => state.tabs);
+  const savedConnections = useDatabaseStore((state) => state.savedConnections);
   const runningTabs = useTransactionStore((state) => state.running);
   const activeTabId = useDatabaseStore((state) => state.activeTabId);
   const triggerRefresh = useDatabaseStore((state) => state.triggerRefresh);
@@ -229,11 +232,15 @@ function App() {
                           {/* A running query keeps its tab mounted, so switching tabs does not cancel it. */}
                           {tabs.filter(tab => tab.type === 'query' && (tab.id === activeTab?.id || runningTabs[tab.id])).map(tab => (
                             <div key={tab.id} className={tab.id === activeTab?.id ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-                              <TabContentQuery
-                                id={tab.id}
-                                initialQuery={tab.query}
-                                connectionId={tab.connectionId}
-                              />
+                              {isSqlConnection(savedConnections.find(saved => saved.id === tab.connectionId)?.type) ? (
+                                <TabContentQuery
+                                  id={tab.id}
+                                  initialQuery={tab.query}
+                                  connectionId={tab.connectionId}
+                                />
+                              ) : (
+                                <RedisConsole id={tab.id} connectionId={tab.connectionId} />
+                              )}
                             </div>
                           ))}
                         </div>

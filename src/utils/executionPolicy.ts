@@ -15,7 +15,8 @@ export type ExecutionOperation =
   | { kind: 'structure_changes'; payload: StructureChangeSet }
   | { kind: 'create_table'; payload: CreateTable }
   | { kind: 'key_changes'; payload: KeyChangeSet }
-  | { kind: 'key_action'; payload: KeyAction };
+  | { kind: 'key_action'; payload: KeyAction }
+  | { kind: 'redis_command'; payload: { db: number; line: string } };
 
 function keyActionSummary(action: KeyAction): string {
   if (action.action === 'create') return `Create key: ${bytesDisplay(action.key)}`;
@@ -52,9 +53,10 @@ export async function requestExecutionApproval(
       : operation.kind === 'create_database' ? `Create database: ${operation.payload}`
       : operation.kind === 'key_changes' ? `Change key: ${bytesDisplay(operation.payload.key)}`
       : operation.kind === 'key_action' ? keyActionSummary(operation.payload)
+      : operation.kind === 'redis_command' ? operation.payload.line
       : `${operation.kind === 'csv_import' ? 'Import CSV' : 'Import SQL'}: ${String(operation.payload.file_path || '')}`;
     if (await requestReview({ title: 'Review database operation', description: target, details,
-      actions: [{ id: 'run', label: operation.kind === 'sql' ? action : 'Approve operation' }],
+      actions: [{ id: 'run', label: operation.kind === 'sql' || operation.kind === 'redis_command' ? action : 'Approve operation' }],
     }) !== 'run') {
       throw new Error('Execution cancelled');
     }

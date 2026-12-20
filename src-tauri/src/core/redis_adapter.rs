@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -29,14 +30,21 @@ pub struct Session {
     /// Writes go through a connection of their own: `WATCH` belongs to a connection, so nothing
     /// else may use it between the checks and `EXEC`. Held locked for the whole write.
     writer: Mutex<Option<MultiplexedConnection>>,
-    /// Each console tab's own connection, with its database. They have no response timeout, so
-    /// blocking commands can wait; Stop closes the connection.
-    consoles: Mutex<HashMap<Uuid, (u32, MultiplexedConnection)>>,
+    /// Each console tab's own connection. They have no response timeout, so blocking commands can
+    /// wait; Stop or closing the tab closes the connection.
+    consoles: Mutex<HashMap<Uuid, Console>>,
     /// `COMMAND INFO` by lowercase name; `None` for a name the server does not know.
     command_info: Mutex<HashMap<String, Option<CommandFlags>>>,
     pub server_version: String,
     pub old_server: bool,
     pub database_count: u32,
+}
+
+struct Console {
+    db: u32,
+    connection: MultiplexedConnection,
+    /// Cancelled when the tab's connection closes, so a command still waiting on it ends too.
+    closed: CancellationToken,
 }
 
 /// `config.host` is where to connect (`127.0.0.1` behind an SSH tunnel) and `port` its port.
@@ -200,27 +208,34 @@ impl Session {
 
     /// The console tab's connection to `db`, opened when first needed. Another database for the
     /// same tab replaces it, so a tab never has more than one.
-    async fn console(&self, tab: Uuid, db: u32) -> Result<MultiplexedConnection> {
+    async fn console(&self, tab: Uuid, db: u32) -> Result<(MultiplexedConnection, CancellationToken)> {
         self.check_database(db)?;
-        if let Some((open, connection)) = self.consoles.lock().await.get(&tab) {
-            if *open == db {
-                return Ok(connection.clone());
-            }
+        if let Some(console) = self.consoles.lock().await.get(&tab).filter(|console| console.db == db) {
+            return Ok((console.connection.clone(), console.closed.clone()));
         }
         let connection = self.open_with(db, None).await?;
-        self.consoles.lock().await.insert(tab, (db, connection.clone()));
-        Ok(connection)
+        let console = Console { db, connection: connection.clone(), closed: CancellationToken::new() };
+        let closed = console.closed.clone();
+        if let Some(replaced) = self.consoles.lock().await.insert(tab, console) {
+            replaced.closed.cancel();
+        }
+        Ok((connection, closed))
     }
 
     /// Runs one console command on the tab's own connection, never on the browser's or the writer's.
     /// An error reply from the server comes back as a [`redis::RedisError`] inside the error.
     pub async fn console_command(&self, tab: Uuid, db: u32, args: &[Vec<u8>]) -> Result<redis::Value> {
-        let mut connection = self.console(tab, db).await?;
+        let (mut connection, closed) = self.console(tab, db).await?;
         let mut command = redis::Cmd::new();
         for arg in args {
             command.arg(arg.as_slice());
         }
-        match command.query_async(&mut connection).await {
+        // The command holds a handle of its own, so closing the tab must end it as well.
+        let reply = tokio::select! {
+            reply = command.query_async(&mut connection) => reply,
+            _ = closed.cancelled() => bail!("Cancelled"),
+        };
+        match reply {
             Ok(reply) => Ok(reply),
             Err(error) => {
                 if error.is_io_error() || error.is_unrecoverable_error() {
@@ -233,11 +248,15 @@ impl Session {
 
     /// Dropping the last handle closes the connection, which also ends a blocked command.
     pub async fn close_console(&self, tab: &Uuid) {
-        self.consoles.lock().await.remove(tab);
+        if let Some(console) = self.consoles.lock().await.remove(tab) {
+            console.closed.cancel();
+        }
     }
 
     pub async fn close_consoles(&self) {
-        self.consoles.lock().await.clear();
+        for (_, console) in self.consoles.lock().await.drain() {
+            console.closed.cancel();
+        }
     }
 
     /// Runs a plan on the writer: `WATCH` and the checks, then the writes in `MULTI`/`EXEC`.

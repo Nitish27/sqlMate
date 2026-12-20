@@ -885,3 +885,25 @@ async fn each_console_tab_has_a_connection_that_closes_with_the_tab() {
         console.manager.disconnect(&console.id).await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn closing_a_tab_ends_its_running_command() {
+    for (server, port) in SERVERS {
+        let console = Console::open(port, json!({})).await;
+        let client = integer(&console.run("CLIENT ID").await.unwrap());
+        let request = console.request(CONSOLE_DB, "BLPOP console:never 0");
+        let close = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            console.manager.close_tab_session(&console.id, &console.tab).await;
+            Instant::now()
+        };
+        let joined = tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(console.send(&request, None), close) }).await;
+        let (result, closed_at) = joined.unwrap_or_else(|_| panic!("{server}: the command kept running after its tab closed"));
+        assert!(closed_at.elapsed() < Duration::from_secs(1), "{server}");
+        assert_eq!(result, Err("Cancelled".into()), "{server}");
+        assert!(gone(port, &client).await, "{server}");
+        assert!(console.active.lock().await.is_empty(), "{server}");
+        console.manager.disconnect(&console.id).await.unwrap();
+    }
+}

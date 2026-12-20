@@ -16,7 +16,7 @@ import { isThemePreference, resolveThemePreference, type ResolvedTheme, type The
 import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
 import { sanitizeConnections, sshSecretToSend } from '../utils/connectionCredentials';
-import { connectionUsesSql, isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
+import { connectionUsesSql, isReadOnlyPreview, isSqlConnection, type ConnectionType } from '../utils/connectionTypes';
 import { databaseLabel, keyDraftChangeCount, setKeyDraft, type Keyspace } from '../utils/redisKeys';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
@@ -1180,7 +1180,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     if (existing) {
       state.setActiveTabId(existing.id);
     } else {
-      state.openTab({ type: 'query', title: 'SQL Query', connectionId, database: database || undefined, query: '' });
+      const type = state.savedConnections.find(connection => connection.id === connectionId)?.type;
+      state.openTab({ type: 'query', title: isSqlConnection(type) ? 'SQL Query' : 'Console', connectionId, database: database || undefined, query: '' });
     }
     const tabId = get().activeTabId;
     if (tabId) set({ queryEditorFocusRequest: { tabId } });

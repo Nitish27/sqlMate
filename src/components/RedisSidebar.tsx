@@ -24,6 +24,13 @@ export const RedisSidebar = () => {
   const refresh = () => void fetchRedisKeyspace(selectedConnectionId);
   const open = (index: number, newKey = false) => void openKeysTab(selectedConnectionId, index, { newKey }).catch(() => undefined);
   const readOnly = connection?.safetyMode === 'Safe';
+  // A console keeps the database it was opened on, whatever the toolbar switches to later.
+  const openConsole = (index: number) => {
+    const { openTab, activeTabId } = useDatabaseStore.getState();
+    openTab({ type: 'query', title: `Console ${databaseLabel(index)}`, connectionId: selectedConnectionId, database: String(index), query: '' });
+    const tabId = useDatabaseStore.getState().activeTabId;
+    if (tabId && tabId !== activeTabId) useDatabaseStore.setState({ queryEditorFocusRequest: { tabId } });
+  };
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-background">
@@ -76,7 +83,7 @@ export const RedisSidebar = () => {
                   <ContextMenu.Item className={menuItemClass} disabled={readOnly} onSelect={() => open(database.index, true)}>
                     <Plus size={14} /><span>New key…</span>
                   </ContextMenu.Item>
-                  <ContextMenu.Item className={menuItemClass} disabled>
+                  <ContextMenu.Item className={menuItemClass} onSelect={() => openConsole(database.index)}>
                     <TerminalSquare size={14} /><span>Open console</span>
                   </ContextMenu.Item>
                 </ContextMenu.Content>
