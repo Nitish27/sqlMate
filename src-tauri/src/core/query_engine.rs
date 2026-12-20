@@ -1,7 +1,9 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
 use crate::core::drivers::Page;
+use crate::core::execution_policy::{self, ExecutionPolicy, Operation};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::redis_console::{self, Class, CommandDoc, ConsoleClass, ConsoleReply, ConsoleRequest, MAX_REPLY_LINES};
 use crate::core::structure_edit::{self, CreateTable, Plan, StructureChangeSet};
 use crate::core::tab_session::{self, Emit, QueryEvent, QueryRun};
 use crate::core::{
@@ -13,7 +15,9 @@ use crate::exporter::table_export::{export_table, Format, Selection};
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use sqlx::postgres::types::Oid;
+use std::collections::HashMap;
 use std::time::Instant;
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -288,6 +292,75 @@ impl QueryEngine {
 
     pub async fn apply_key_action(manager: &ConnectionManager, connection_id: &Uuid, action: &KeyAction) -> Result<()> {
         manager.key_value_driver(connection_id).await?.act(action).await
+    }
+
+    async fn redis_class(manager: &ConnectionManager, connection_id: &Uuid, args: &[Vec<u8>]) -> Result<Class> {
+        let session = manager.redis_session(connection_id).await?;
+        let flags = match args.first() {
+            Some(name) => session.command_flags(&String::from_utf8_lossy(name)).await,
+            None => None,
+        };
+        Ok(redis_console::classify(args, flags.as_ref()))
+    }
+
+    /// Whether a console line reads, writes or is refused, by the server's own command flags.
+    pub async fn classify_redis_command(manager: &ConnectionManager, connection_id: &Uuid, line: &str) -> Result<ConsoleClass> {
+        let args = redis_console::parse_line(line)?;
+        Ok(Self::redis_class(manager, connection_id, &args).await?.into())
+    }
+
+    /// Runs one console line. Classified again here, whatever the interface decided: writes need
+    /// the safety mode's consent, reads never do, refused commands never run. Stop (through
+    /// `active_queries`) or closing the connection closes the tab's console connection.
+    pub async fn run_redis_command(
+        manager: &ConnectionManager,
+        policy: &ExecutionPolicy,
+        active_queries: &Mutex<HashMap<Uuid, CancellationToken>>,
+        connection_id: Uuid,
+        request: &ConsoleRequest,
+        expected_database: &str,
+        approval_token: Option<Uuid>,
+    ) -> std::result::Result<ConsoleReply, String> {
+        let args = redis_console::parse_line(&request.line).map_err(|e| e.to_string())?;
+        if args.is_empty() {
+            return Err("Enter a command.".into());
+        }
+        let _guard = match Self::redis_class(manager, &connection_id, &args).await.map_err(|e| e.to_string())? {
+            Class::Refused(reason) => return Err(reason),
+            Class::Read { .. } => manager.execution_guard(&connection_id).await,
+            Class::Write => {
+                let operation = Operation::RedisCommand(serde_json::json!({ "db": request.db, "line": request.line }));
+                execution_policy::authorize_execution(manager, policy, connection_id, expected_database, &operation, approval_token).await?.0
+            }
+        };
+        let session = manager.redis_session(&connection_id).await.map_err(|e| e.to_string())?;
+        let token = manager.query_token(&connection_id).await;
+        active_queries.lock().await.insert(request.query_id, token.clone());
+        let started = Instant::now();
+        let reply = tokio::select! {
+            reply = session.console_command(request.session_id, request.db, &args) => Some(reply),
+            _ = token.cancelled() => None,
+        };
+        active_queries.lock().await.remove(&request.query_id);
+        let Some(reply) = reply else {
+            session.close_console(&request.session_id).await;
+            return Err("Cancelled".into());
+        };
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let (text, truncated) = match reply {
+            Ok(value) => redis_console::reply_text(&value, redis_console::raw_reply(&args), MAX_REPLY_LINES),
+            Err(error) => {
+                // An error reply is shown like any reply, as redis-cli does.
+                let server = error.downcast_ref::<redis::RedisError>().and_then(|error| Some(redis_console::error_text(error.code()?, error.detail())));
+                (server.ok_or_else(|| error.to_string())?, false)
+            }
+        };
+        Ok(ConsoleReply { text, truncated, elapsed_ms })
+    }
+
+    pub async fn redis_command_docs(manager: &ConnectionManager, connection_id: &Uuid) -> Result<Vec<CommandDoc>> {
+        let docs = async { manager.redis_session(connection_id).await?.command_docs().await };
+        manager.until_closed(connection_id, docs).await
     }
 
     pub async fn get_postgres_routine_definition(

@@ -6,18 +6,22 @@
 //! `every_change_applies_and_reads_back`, 9 `a_change_made_by_someone_else_is_refused_and_nothing_is_written`,
 //! 10 `editing_a_string_keeps_its_time_to_live`, 11 `a_rename_never_overwrites_a_key`, 12
 //! `deleting_three_keys`, 13 `creating_each_type_with_a_time_to_live`, 14
-//! `deleting_a_list_item_removes_exactly_that_index`. No test writes to database 15; database 2 is
-//! left for checks by hand.
+//! `deleting_a_list_item_removes_exactly_that_index`, 4 the console tests (1 only to switch to). No
+//! test writes to database 15; database 2 is left for checks by hand.
 use serde_json::{json, Value};
 use sqlmate_db_lib::core::connection_manager::{inspect_ssh_host_key, ConnectionManager};
 use sqlmate_db_lib::core::query_engine::QueryEngine;
 use sqlmate_db_lib::core::key_value::{
     Bytes, KeyAction, KeyChange, KeyChangeSet, KeyContent, KeyRead, NewValue, ReadRequest, ScanRequest, StreamEntry,
 };
-use sqlmate_db_lib::core::redis_console::{self, Class};
+use sqlmate_db_lib::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
+use sqlmate_db_lib::core::redis_console::{self, Class, ConsoleRequest};
 use sqlmate_db_lib::core::{redis_adapter, redis_changes};
 use sqlmate_db_lib::core::ConnectionConfig;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const PASSWORD: &str = "sqlmate-smoke-only";
@@ -700,5 +704,184 @@ async fn console_classes_match_each_server() {
         }
         assert!(matches!(class("KEYS *"), Class::Read { warning: Some(_) }), "{server}");
         assert!(matches!(class("SELECT 1"), Class::Refused(_)), "{server}");
+    }
+}
+
+/// One console tab on a connection, run the way the `redis_run_command` command runs it.
+struct Console {
+    manager: ConnectionManager,
+    policy: ExecutionPolicy,
+    active: Mutex<HashMap<Uuid, CancellationToken>>,
+    id: Uuid,
+    tab: Uuid,
+}
+
+const CONSOLE_DB: u32 = 4;
+
+impl Console {
+    async fn open(port: u16, extra: Value) -> Self {
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, extra), PASSWORD).await.unwrap();
+        Console { manager, policy: ExecutionPolicy::default(), active: Mutex::new(HashMap::new()), id, tab: Uuid::new_v4() }
+    }
+
+    fn request(&self, db: u32, line: &str) -> ConsoleRequest {
+        ConsoleRequest { session_id: self.tab, query_id: Uuid::new_v4(), db, line: line.into() }
+    }
+
+    async fn send(&self, request: &ConsoleRequest, token: Option<Uuid>) -> Result<String, String> {
+        QueryEngine::run_redis_command(&self.manager, &self.policy, &self.active, self.id, request, "", token).await.map(|reply| reply.text)
+    }
+
+    async fn run(&self, line: &str) -> Result<String, String> {
+        self.send(&self.request(CONSOLE_DB, line), None).await
+    }
+
+    async fn approved(&self, approved: &str, line: &str) -> Result<String, String> {
+        let operation = Operation::RedisCommand(json!({ "db": CONSOLE_DB, "line": approved }));
+        let token = self.policy.prepare(SafetyMode::Alert, self.id, "", operation).await.unwrap();
+        self.send(&self.request(CONSOLE_DB, line), Some(token)).await
+    }
+
+    async fn mode(&self, mode: SafetyMode) {
+        self.manager.set_safety_mode(&self.id, mode).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn console_reads_run_in_every_mode_and_writes_follow_the_safety_mode() {
+    for (server, port) in SERVERS {
+        let _ = flushed(port, CONSOLE_DB).await;
+        let console = Console::open(port, json!({})).await;
+        assert_eq!(console.run("SET console:a 1").await.as_deref(), Ok("OK"), "{server}");
+        assert_eq!(console.run("GET console:a").await.as_deref(), Ok("\"1\""), "{server}");
+        assert_eq!(console.run("SELECT 1").await, Err("Pick the database in the sidebar. SELECT is not available in the console.".into()), "{server}");
+        assert_eq!(console.run("MULTI").await, Err("Transactions are not available in the console yet.".into()), "{server}");
+        assert!(console.run("SET k \"open").await.unwrap_err().contains("Unclosed quote"), "{server}");
+
+        console.mode(SafetyMode::Safe).await;
+        assert_eq!(console.run("GET console:a").await.as_deref(), Ok("\"1\""), "{server}");
+        assert!(console.run("SET console:a 2").await.unwrap_err().contains("Read-only"), "{server}");
+        assert!(console.run(r#"EVAL "return 1" 0"#).await.is_err(), "{server}");
+
+        console.mode(SafetyMode::Alert).await;
+        assert_eq!(console.run("GET console:a").await.as_deref(), Ok("\"1\""), "{server}: reads need no approval");
+        assert!(console.run("SET console:a 3").await.unwrap_err().contains("not confirmed"), "{server}");
+        assert!(console.approved("SET console:a 4", "SET console:a 3").await.unwrap_err().contains("does not match"), "{server}");
+        assert_eq!(console.approved("SET console:a 3", "SET console:a 3").await.as_deref(), Ok("OK"), "{server}");
+        assert!(console.run(r#"EVAL "return 1" 0"#).await.is_err(), "{server}");
+        assert_eq!(console.approved(r#"EVAL "return 1" 0"#, r#"EVAL "return 1" 0"#).await.as_deref(), Ok("(integer) 1"), "{server}");
+        console.mode(SafetyMode::Silent).await;
+        assert_eq!(console.run("GET console:a").await.as_deref(), Ok("\"3\""), "{server}");
+        console.manager.disconnect(&console.id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn console_shows_server_errors_and_replies_like_redis_cli() {
+    for (server, port) in SERVERS {
+        let console = Console::open(port, json!({})).await;
+        let _ = console.run("DEL console:h console:l").await.unwrap();
+        assert_eq!(console.run("HSET console:h f v").await.as_deref(), Ok("(integer) 1"), "{server}");
+        assert_eq!(console.run("GET console:h").await.as_deref(), Ok("(error) WRONGTYPE Operation against a key holding the wrong kind of value"), "{server}");
+        assert!(console.run("NOSUCHCOMMAND x").await.unwrap().starts_with("(error) ERR unknown command"), "{server}");
+        assert_eq!(console.run("RPUSH console:l a b").await.as_deref(), Ok("(integer) 2"), "{server}");
+        assert_eq!(console.run("LRANGE console:l 0 -1").await.as_deref(), Ok("1) \"a\"\n2) \"b\""), "{server}");
+        assert_eq!(console.run("LRANGE console:none 0 -1").await.as_deref(), Ok("(empty array)"), "{server}");
+        assert_eq!(console.run("GET console:none").await.as_deref(), Ok("(nil)"), "{server}");
+        assert!(console.run("INFO server").await.unwrap().starts_with("# Server\n"), "{server}: INFO prints as it is");
+        console.manager.disconnect(&console.id).await.unwrap();
+    }
+    // This user may read, but not write.
+    let console = Console::open(16379, json!({ "username": "limited" })).await;
+    assert_eq!(console.run("GET console:a").await.as_deref().map(|text| text.starts_with("(error)")), Ok(false));
+    let denied = console.run("SET console:a 1").await.unwrap();
+    assert!(denied.starts_with("(error) NOPERM"), "{denied}");
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn console_classes_and_command_names_come_from_the_server() {
+    for (server, port) in SERVERS {
+        let console = Console::open(port, json!({})).await;
+        let class = |line: &'static str| QueryEngine::classify_redis_command(&console.manager, &console.id, line);
+        assert_eq!(class("GET a").await.unwrap().class, "read", "{server}");
+        assert_eq!(class("set a 1").await.unwrap().class, "write", "{server}");
+        let keys = class("KEYS *").await.unwrap();
+        assert_eq!((keys.class, keys.warning.is_some()), ("read", true), "{server}");
+        let select = class("SELECT 1").await.unwrap();
+        assert_eq!((select.class, select.reason.is_some()), ("refused", true), "{server}");
+        assert!(class("GET 'a").await.is_err(), "{server}");
+        let docs = QueryEngine::redis_command_docs(&console.manager, &console.id).await.unwrap();
+        let get = docs.iter().find(|doc| doc.name == "get").unwrap_or_else(|| panic!("{server}: no GET in {docs:?}"));
+        // COMMAND DOCS came with Redis 7.0; before it only the names are known.
+        assert_eq!(get.summary.is_empty(), port == 16380, "{server}: {get:?}");
+        assert!(docs.len() > 100, "{server}: {}", docs.len());
+        console.manager.disconnect(&console.id).await.unwrap();
+    }
+}
+
+async fn client_listed(port: u16, client: &str) -> bool {
+    let mut direct = direct(port, 0).await;
+    let list: String = redis::cmd("CLIENT").arg("LIST").arg("ID").arg(client).query_async(&mut direct).await.unwrap();
+    !list.trim().is_empty()
+}
+
+/// Waits a little for the server to see a closed connection go.
+async fn gone(port: u16, client: &str) -> bool {
+    for _ in 0..20 {
+        if !client_listed(port, client).await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+fn integer(text: &str) -> String {
+    text.strip_prefix("(integer) ").unwrap_or_else(|| panic!("not an integer: {text}")).to_string()
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn a_blocking_command_is_cancelled_and_the_tab_runs_again() {
+    for (server, port) in SERVERS {
+        let console = Console::open(port, json!({})).await;
+        let client = integer(&console.run("CLIENT ID").await.unwrap());
+        let request = console.request(CONSOLE_DB, "BLPOP console:never 0");
+        let cancel = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // What `cancel_query` does.
+            let token = console.active.lock().await.remove(&request.query_id).expect("the query is registered while it runs");
+            token.cancel();
+            Instant::now()
+        };
+        let (result, cancelled_at) = tokio::join!(console.send(&request, None), cancel);
+        assert!(cancelled_at.elapsed() < Duration::from_secs(1), "{server}");
+        assert_eq!(result, Err("Cancelled".into()), "{server}");
+        assert!(gone(port, &client).await, "{server}: the blocked connection is closed");
+        assert_eq!(console.run("PING").await.as_deref(), Ok("PONG"), "{server}");
+        assert!(console.active.lock().await.is_empty(), "{server}");
+        console.manager.disconnect(&console.id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn each_console_tab_has_a_connection_that_closes_with_the_tab() {
+    for (server, port) in SERVERS {
+        let console = Console::open(port, json!({})).await;
+        let first = integer(&console.run("CLIENT ID").await.unwrap());
+        assert_eq!(integer(&console.run("CLIENT ID").await.unwrap()), first, "{server}: the tab keeps its connection");
+        // Another database for the same tab replaces the connection.
+        let other = integer(&console.send(&console.request(1, "CLIENT ID"), None).await.unwrap());
+        assert_ne!(other, first, "{server}");
+        assert!(gone(port, &first).await, "{server}");
+        assert!(client_listed(port, &other).await, "{server}");
+        console.manager.close_tab_session(&console.id, &console.tab).await;
+        assert!(gone(port, &other).await, "{server}: closing the tab closes its connection");
+        console.manager.disconnect(&console.id).await.unwrap();
     }
 }

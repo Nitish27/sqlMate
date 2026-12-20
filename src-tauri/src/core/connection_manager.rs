@@ -295,6 +295,10 @@ impl ConnectionManager {
         if let Some(session) = session {
             session.close().await;
         }
+        let redis = self.redis_sessions.lock().await.get(id).cloned();
+        if let Some(redis) = redis {
+            redis.close_console(tab).await;
+        }
     }
 
     async fn close_tab_sessions(&self, id: &Uuid) {
@@ -304,6 +308,10 @@ impl ConnectionManager {
             tabs.iter().filter_map(|key| all.remove(key)).collect()
         };
         futures::future::join_all(sessions.iter().map(|session| session.close())).await;
+        let redis = self.redis_sessions.lock().await.get(id).cloned();
+        if let Some(redis) = redis {
+            redis.close_consoles().await;
+        }
     }
 
     async fn require_no_open_transaction(&self, id: &Uuid) -> Result<()> {

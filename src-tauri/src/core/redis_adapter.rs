@@ -1,6 +1,7 @@
 //! Connections to one Redis or Valkey server.
 use crate::core::key_value::{Keyspace, KeyspaceDb};
 use crate::core::redis_changes::{Check, Expect, Planned};
+use crate::core::redis_console::{self, CommandDoc, CommandFlags};
 use crate::core::ConnectionConfig;
 use anyhow::{anyhow, bail, Context, Result};
 use redis::aio::MultiplexedConnection;
@@ -12,6 +13,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -27,6 +29,11 @@ pub struct Session {
     /// Writes go through a connection of their own: `WATCH` belongs to a connection, so nothing
     /// else may use it between the checks and `EXEC`. Held locked for the whole write.
     writer: Mutex<Option<MultiplexedConnection>>,
+    /// Each console tab's own connection, with its database. They have no response timeout, so
+    /// blocking commands can wait; Stop closes the connection.
+    consoles: Mutex<HashMap<Uuid, (u32, MultiplexedConnection)>>,
+    /// `COMMAND INFO` by lowercase name; `None` for a name the server does not know.
+    command_info: Mutex<HashMap<String, Option<CommandFlags>>>,
     pub server_version: String,
     pub old_server: bool,
     pub database_count: u32,
@@ -55,6 +62,8 @@ pub async fn connect(config: &ConnectionConfig, password: Option<&str>, port: u1
         tls: if config.ssl_enabled { Some(tls_certificates(config)?) } else { None },
         connections: Mutex::new(HashMap::new()),
         writer: Mutex::new(None),
+        consoles: Mutex::new(HashMap::new()),
+        command_info: Mutex::new(HashMap::new()),
         server_version: String::new(),
         old_server: false,
         database_count: DEFAULT_DATABASE_COUNT,
@@ -94,6 +103,10 @@ fn tls_certificates(config: &ConnectionConfig) -> Result<TlsCertificates> {
 
 impl Session {
     async fn open(&self, db: u32) -> Result<MultiplexedConnection> {
+        self.open_with(db, Some(RESPONSE_TIMEOUT)).await
+    }
+
+    async fn open_with(&self, db: u32, response_timeout: Option<Duration>) -> Result<MultiplexedConnection> {
         let settings = self.info.redis_settings().clone().set_db(db.into());
         let info = self.info.clone().set_redis_settings(settings);
         let client = match &self.tls {
@@ -102,7 +115,7 @@ impl Session {
         };
         let options = AsyncConnectionConfig::new()
             .set_connection_timeout(Some(CONNECTION_TIMEOUT))
-            .set_response_timeout(Some(RESPONSE_TIMEOUT));
+            .set_response_timeout(response_timeout);
         Ok(client.get_multiplexed_async_connection_with_config(&options).await?)
     }
 
@@ -154,6 +167,77 @@ impl Session {
                 Err(error.into())
             }
         }
+    }
+
+    /// The server's flags for one command, asked once per name. `None` when the server does not
+    /// know the name or will not say (no permission for `COMMAND`): the console then counts the
+    /// command as a write. Failures are not remembered, so the next line asks again.
+    pub async fn command_flags(&self, name: &str) -> Option<CommandFlags> {
+        let name = name.to_lowercase();
+        if let Some(known) = self.command_info.lock().await.get(&name) {
+            return known.clone();
+        }
+        let reply: redis::Value = self.query(0, redis::cmd("COMMAND").arg("INFO").arg(&name)).await.ok()?;
+        let flags = redis_console::parse_command_info(&reply).remove(&name);
+        self.command_info.lock().await.insert(name, flags.clone());
+        flags
+    }
+
+    /// Command names with their summaries from `COMMAND DOCS` (Redis 7.0+), or only the names
+    /// from `COMMAND` before that.
+    pub async fn command_docs(&self) -> Result<Vec<CommandDoc>> {
+        if let Ok(reply) = self.query::<redis::Value>(0, redis::cmd("COMMAND").arg("DOCS")).await {
+            let docs = redis_console::parse_command_docs(&reply);
+            if !docs.is_empty() {
+                return Ok(docs);
+            }
+        }
+        let reply: redis::Value = self.query(0, &redis::cmd("COMMAND")).await?;
+        let mut names: Vec<String> = redis_console::parse_command_info(&reply).into_keys().collect();
+        names.sort();
+        Ok(names.into_iter().map(|name| CommandDoc { name, summary: String::new() }).collect())
+    }
+
+    /// The console tab's connection to `db`, opened when first needed. Another database for the
+    /// same tab replaces it, so a tab never has more than one.
+    async fn console(&self, tab: Uuid, db: u32) -> Result<MultiplexedConnection> {
+        self.check_database(db)?;
+        if let Some((open, connection)) = self.consoles.lock().await.get(&tab) {
+            if *open == db {
+                return Ok(connection.clone());
+            }
+        }
+        let connection = self.open_with(db, None).await?;
+        self.consoles.lock().await.insert(tab, (db, connection.clone()));
+        Ok(connection)
+    }
+
+    /// Runs one console command on the tab's own connection, never on the browser's or the writer's.
+    /// An error reply from the server comes back as a [`redis::RedisError`] inside the error.
+    pub async fn console_command(&self, tab: Uuid, db: u32, args: &[Vec<u8>]) -> Result<redis::Value> {
+        let mut connection = self.console(tab, db).await?;
+        let mut command = redis::Cmd::new();
+        for arg in args {
+            command.arg(arg.as_slice());
+        }
+        match command.query_async(&mut connection).await {
+            Ok(reply) => Ok(reply),
+            Err(error) => {
+                if error.is_io_error() || error.is_unrecoverable_error() {
+                    self.close_console(&tab).await;
+                }
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Dropping the last handle closes the connection, which also ends a blocked command.
+    pub async fn close_console(&self, tab: &Uuid) {
+        self.consoles.lock().await.remove(tab);
+    }
+
+    pub async fn close_consoles(&self) {
+        self.consoles.lock().await.clear();
     }
 
     /// Runs a plan on the writer: `WATCH` and the checks, then the writes in `MULTI`/`EXEC`.

@@ -1,8 +1,9 @@
+use crate::core::connection_manager::ConnectionManager;
 use crate::core::read_only_sql::validate_read_only_sql;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedRwLockReadGuard};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,8 @@ pub enum Operation {
     KeyChanges(serde_json::Value),
     /// Creating, renaming or deleting Redis keys.
     KeyAction(serde_json::Value),
+    /// One console line that writes: `{ "db": 0, "line": "SET a 1" }`.
+    RedisCommand(serde_json::Value),
 }
 
 #[derive(Clone)]
@@ -118,6 +121,33 @@ impl ExecutionPolicy {
     }
 }
 
+/// Checks an operation against the connection's safety mode and returns the guard that keeps the
+/// connection, its database and its mode as they are until the operation ends.
+pub async fn authorize_execution(
+    manager: &ConnectionManager,
+    policy: &ExecutionPolicy,
+    connection_id: Uuid,
+    expected_database: &str,
+    operation: &Operation,
+    approval_token: Option<Uuid>,
+) -> Result<(OwnedRwLockReadGuard<()>, SafetyMode), String> {
+    let guard = manager.execution_guard(&connection_id).await;
+    let (database, mode) = manager.execution_context(&connection_id).await.map_err(|e| e.to_string())?;
+    let config = manager.get_config(&connection_id).await.map_err(|error| error.to_string())?;
+    if config.db_type.is_read_only_preview() {
+        if database != expected_database {
+            return Err("The database changed. Review the target and try again.".into());
+        }
+        if !matches!(operation, Operation::Sql(_)) || mode != SafetyMode::Safe {
+            return Err("This read-only preview blocks data changes".into());
+        }
+        // These engines validate SQL with their own dialect before sending it.
+        return Ok((guard, mode));
+    }
+    policy.authorize(mode, connection_id, &database, expected_database, operation, approval_token).await?;
+    Ok((guard, mode))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ExecutionPolicy, Operation, SafetyMode};
@@ -161,6 +191,26 @@ mod tests {
         assert!(policy.authorize(SafetyMode::Silent, connection_id, "", "", &delete, None).await.is_ok());
         let from_interface: Operation = serde_json::from_value(json!({"kind": "key_action", "payload": {"action": "delete"}})).unwrap();
         assert!(matches!(from_interface, Operation::KeyAction(_)));
+    }
+
+    #[tokio::test]
+    async fn console_writes_are_approved_only_for_the_reviewed_line_and_database() {
+        let policy = ExecutionPolicy::default();
+        let connection_id = Uuid::new_v4();
+        let command = |db: u32, line: &str| Operation::RedisCommand(json!({"db": db, "line": line}));
+        let reviewed = command(4, "SET a 1");
+        assert!(policy.authorize(SafetyMode::Safe, connection_id, "", "", &reviewed, None).await.is_err());
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, None).await.is_err());
+        for other in [command(4, "SET a 2"), command(5, "SET a 1")] {
+            let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+            assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &other, Some(token)).await.is_err());
+        }
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_ok());
+        assert!(policy.authorize(SafetyMode::Silent, connection_id, "", "", &reviewed, None).await.is_ok());
+        let from_interface: Operation =
+            serde_json::from_value(json!({"kind": "redis_command", "payload": {"db": 4, "line": "SET a 1"}})).unwrap();
+        assert_eq!(from_interface, reviewed);
     }
 
     #[tokio::test]

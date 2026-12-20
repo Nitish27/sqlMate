@@ -3,7 +3,9 @@
 use crate::core::redis_changes::quote_shown;
 use anyhow::{bail, Result};
 use redis::Value;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use uuid::Uuid;
 
 /// Replies longer than this many lines are cut, with a note.
 pub const MAX_REPLY_LINES: usize = 10_000;
@@ -31,6 +33,49 @@ pub enum Class {
     Read { warning: Option<String> },
     Write,
     Refused(String),
+}
+
+/// [`Class`] as the interface reads it: `{ class: 'read' | 'write' | 'refused', reason?, warning? }`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConsoleClass {
+    pub class: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+impl From<Class> for ConsoleClass {
+    fn from(class: Class) -> Self {
+        match class {
+            Class::Read { warning } => Self { class: "read", reason: None, warning },
+            Class::Write => Self { class: "write", reason: None, warning: None },
+            Class::Refused(reason) => Self { class: "refused", reason: Some(reason), warning: None },
+        }
+    }
+}
+
+/// One console line to run, on the console tab's own connection to database `db`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConsoleRequest {
+    pub session_id: Uuid,
+    pub query_id: Uuid,
+    pub db: u32,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConsoleReply {
+    pub text: String,
+    pub truncated: bool,
+    pub elapsed_ms: u64,
+}
+
+/// A command name for completion, with its one-line summary (empty before Redis 7).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CommandDoc {
+    pub name: String,
+    pub summary: String,
 }
 
 fn is_space(byte: u8) -> bool {
@@ -203,6 +248,35 @@ pub fn classify(args: &[Vec<u8>], info: Option<&CommandFlags>) -> Class {
     }
 }
 
+/// An error reply as `redis-cli` prints it: `(error) WRONGTYPE Operation against …`.
+pub fn error_text(code: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) => format!("(error) {code} {detail}"),
+        None => format!("(error) {code}"),
+    }
+}
+
+/// Lowercase names and summaries from a `COMMAND DOCS` reply (a flat array of name and docs
+/// pairs, or a map), sorted by name.
+pub fn parse_command_docs(reply: &Value) -> Vec<CommandDoc> {
+    fn pairs(value: &Value) -> Vec<(&Value, &Value)> {
+        match value {
+            Value::Map(pairs) => pairs.iter().map(|(key, value)| (key, value)).collect(),
+            Value::Array(items) => items.as_chunks::<2>().0.iter().map(|[key, value]| (key, value)).collect(),
+            _ => Vec::new(),
+        }
+    }
+    let mut docs: Vec<CommandDoc> = pairs(reply)
+        .into_iter()
+        .filter_map(|(name, doc)| {
+            let summary = pairs(doc).into_iter().find(|(key, _)| word(key).as_deref() == Some("summary")).and_then(|(_, value)| word(value));
+            Some(CommandDoc { name: word(name)?.to_lowercase(), summary: summary.unwrap_or_default() })
+        })
+        .collect();
+    docs.sort_by(|a, b| a.name.cmp(&b.name));
+    docs
+}
+
 /// Commands whose text replies `redis-cli` prints as they are instead of quoted.
 pub fn raw_reply(args: &[Vec<u8>]) -> bool {
     matches!(
@@ -264,10 +338,7 @@ fn scalar(value: &Value) -> String {
         Value::SimpleString(text) => text.clone(),
         Value::BulkString(bytes) => quote_shown(bytes, usize::MAX),
         Value::VerbatimString { text, .. } => quote_shown(text.as_bytes(), usize::MAX),
-        Value::ServerError(error) => match error.details() {
-            Some(details) => format!("(error) {} {details}", error.code()),
-            None => format!("(error) {}", error.code()),
-        },
+        Value::ServerError(error) => error_text(error.code(), error.details()),
         other => format!("{other:?}"),
     }
 }
@@ -503,6 +574,22 @@ mod tests {
         let (text, truncated) = reply_text(&Value::Array(vec![items(3), items(3)]), false, 4);
         assert!(truncated);
         assert_eq!(text, "1) 1) (integer) 1\n   2) (integer) 2\n   3) (integer) 3\n2) 1) (integer) 1");
+    }
+
+    #[test]
+    fn command_docs_give_names_and_summaries() {
+        let doc = |summary: &str| Value::Array(vec![bulk("summary"), bulk(summary), bulk("since"), bulk("1.0.0")]);
+        let reply = Value::Array(vec![bulk("SET"), doc("Sets the string value of a key."), bulk("get"), doc("Returns the string value of a key.")]);
+        assert_eq!(
+            parse_command_docs(&reply),
+            vec![
+                CommandDoc { name: "get".into(), summary: "Returns the string value of a key.".into() },
+                CommandDoc { name: "set".into(), summary: "Sets the string value of a key.".into() },
+            ]
+        );
+        let map = Value::Map(vec![(bulk("ping"), Value::Map(vec![(bulk("group"), bulk("connection"))]))]);
+        assert_eq!(parse_command_docs(&map), vec![CommandDoc { name: "ping".into(), summary: String::new() }]);
+        assert!(parse_command_docs(&Value::Nil).is_empty());
     }
 
     #[test]
