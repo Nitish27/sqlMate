@@ -17,6 +17,7 @@ pub mod query_parameters;
 pub mod read_only_sql;
 pub mod redis_adapter;
 pub mod redis_changes;
+pub mod redis_console;
 pub mod relationships;
 pub mod row_commit;
 pub mod schema_snapshot;

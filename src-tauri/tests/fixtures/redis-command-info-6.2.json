@@ -1,0 +1,502 @@
+[
+  [
+    {
+      "bulk": "get"
+    },
+    {
+      "int": 2
+    },
+    [
+      {
+        "simple": "readonly"
+      },
+      {
+        "simple": "fast"
+      }
+    ],
+    {
+      "int": 1
+    },
+    {
+      "int": 1
+    },
+    {
+      "int": 1
+    },
+    [
+      {
+        "simple": "@read"
+      },
+      {
+        "simple": "@string"
+      },
+      {
+        "simple": "@fast"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "set"
+    },
+    {
+      "int": -3
+    },
+    [
+      {
+        "simple": "write"
+      },
+      {
+        "simple": "denyoom"
+      }
+    ],
+    {
+      "int": 1
+    },
+    {
+      "int": 1
+    },
+    {
+      "int": 1
+    },
+    [
+      {
+        "simple": "@write"
+      },
+      {
+        "simple": "@string"
+      },
+      {
+        "simple": "@slow"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "eval"
+    },
+    {
+      "int": -3
+    },
+    [
+      {
+        "simple": "noscript"
+      },
+      {
+        "simple": "skip_monitor"
+      },
+      {
+        "simple": "may_replicate"
+      },
+      {
+        "simple": "movablekeys"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@scripting"
+      }
+    ]
+  ],
+  null,
+  [
+    {
+      "bulk": "config"
+    },
+    {
+      "int": -2
+    },
+    [
+      {
+        "simple": "admin"
+      },
+      {
+        "simple": "noscript"
+      },
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@admin"
+      },
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@dangerous"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "keys"
+    },
+    {
+      "int": 2
+    },
+    [
+      {
+        "simple": "readonly"
+      },
+      {
+        "simple": "sort_for_script"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@keyspace"
+      },
+      {
+        "simple": "@read"
+      },
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@dangerous"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "ping"
+    },
+    {
+      "int": -1
+    },
+    [
+      {
+        "simple": "stale"
+      },
+      {
+        "simple": "fast"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@fast"
+      },
+      {
+        "simple": "@connection"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "info"
+    },
+    {
+      "int": -1
+    },
+    [
+      {
+        "simple": "random"
+      },
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@dangerous"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "select"
+    },
+    {
+      "int": 2
+    },
+    [
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      },
+      {
+        "simple": "fast"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@keyspace"
+      },
+      {
+        "simple": "@fast"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "multi"
+    },
+    {
+      "int": 1
+    },
+    [
+      {
+        "simple": "noscript"
+      },
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      },
+      {
+        "simple": "fast"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@fast"
+      },
+      {
+        "simple": "@transaction"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "client"
+    },
+    {
+      "int": -2
+    },
+    [
+      {
+        "simple": "admin"
+      },
+      {
+        "simple": "noscript"
+      },
+      {
+        "simple": "random"
+      },
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@admin"
+      },
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@dangerous"
+      },
+      {
+        "simple": "@connection"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "xread"
+    },
+    {
+      "int": -4
+    },
+    [
+      {
+        "simple": "readonly"
+      },
+      {
+        "simple": "movablekeys"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@read"
+      },
+      {
+        "simple": "@stream"
+      },
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@blocking"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "blpop"
+    },
+    {
+      "int": -3
+    },
+    [
+      {
+        "simple": "write"
+      },
+      {
+        "simple": "noscript"
+      }
+    ],
+    {
+      "int": 1
+    },
+    {
+      "int": -2
+    },
+    {
+      "int": 1
+    },
+    [
+      {
+        "simple": "@write"
+      },
+      {
+        "simple": "@list"
+      },
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@blocking"
+      }
+    ]
+  ],
+  [
+    {
+      "bulk": "command"
+    },
+    {
+      "int": -1
+    },
+    [
+      {
+        "simple": "random"
+      },
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@connection"
+      }
+    ]
+  ],
+  null
+]

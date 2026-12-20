@@ -1,0 +1,2310 @@
+[
+  [
+    {
+      "bulk": "get"
+    },
+    {
+      "int": 2
+    },
+    [
+      {
+        "simple": "readonly"
+      },
+      {
+        "simple": "fast"
+      }
+    ],
+    {
+      "int": 1
+    },
+    {
+      "int": 1
+    },
+    {
+      "int": 1
+    },
+    [
+      {
+        "simple": "@read"
+      },
+      {
+        "simple": "@string"
+      },
+      {
+        "simple": "@fast"
+      }
+    ],
+    [],
+    [
+      [
+        {
+          "bulk": "flags"
+        },
+        [
+          {
+            "simple": "RO"
+          },
+          {
+            "simple": "access"
+          }
+        ],
+        {
+          "bulk": "begin_search"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "index"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "index"
+            },
+            {
+              "int": 1
+            }
+          ]
+        ],
+        {
+          "bulk": "find_keys"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "range"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "lastkey"
+            },
+            {
+              "int": 0
+            },
+            {
+              "bulk": "keystep"
+            },
+            {
+              "int": 1
+            },
+            {
+              "bulk": "limit"
+            },
+            {
+              "int": 0
+            }
+          ]
+        ]
+      ]
+    ],
+    []
+  ],
+  [
+    {
+      "bulk": "set"
+    },
+    {
+      "int": -3
+    },
+    [
+      {
+        "simple": "write"
+      },
+      {
+        "simple": "denyoom"
+      }
+    ],
+    {
+      "int": 1
+    },
+    {
+      "int": 1
+    },
+    {
+      "int": 1
+    },
+    [
+      {
+        "simple": "@write"
+      },
+      {
+        "simple": "@string"
+      },
+      {
+        "simple": "@slow"
+      }
+    ],
+    [],
+    [
+      [
+        {
+          "bulk": "notes"
+        },
+        {
+          "bulk": "RW and ACCESS due to the optional `GET` argument"
+        },
+        {
+          "bulk": "flags"
+        },
+        [
+          {
+            "simple": "RW"
+          },
+          {
+            "simple": "access"
+          },
+          {
+            "simple": "update"
+          },
+          {
+            "simple": "variable_flags"
+          }
+        ],
+        {
+          "bulk": "begin_search"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "index"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "index"
+            },
+            {
+              "int": 1
+            }
+          ]
+        ],
+        {
+          "bulk": "find_keys"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "range"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "lastkey"
+            },
+            {
+              "int": 0
+            },
+            {
+              "bulk": "keystep"
+            },
+            {
+              "int": 1
+            },
+            {
+              "bulk": "limit"
+            },
+            {
+              "int": 0
+            }
+          ]
+        ]
+      ]
+    ],
+    []
+  ],
+  [
+    {
+      "bulk": "eval"
+    },
+    {
+      "int": -3
+    },
+    [
+      {
+        "simple": "noscript"
+      },
+      {
+        "simple": "stale"
+      },
+      {
+        "simple": "skip_monitor"
+      },
+      {
+        "simple": "no_mandatory_keys"
+      },
+      {
+        "simple": "movablekeys"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@scripting"
+      }
+    ],
+    [],
+    [
+      [
+        {
+          "bulk": "notes"
+        },
+        {
+          "bulk": "We cannot tell how the keys will be used so we assume the worst, RW and UPDATE"
+        },
+        {
+          "bulk": "flags"
+        },
+        [
+          {
+            "simple": "RW"
+          },
+          {
+            "simple": "access"
+          },
+          {
+            "simple": "update"
+          }
+        ],
+        {
+          "bulk": "begin_search"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "index"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "index"
+            },
+            {
+              "int": 2
+            }
+          ]
+        ],
+        {
+          "bulk": "find_keys"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "keynum"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "keynumidx"
+            },
+            {
+              "int": 0
+            },
+            {
+              "bulk": "firstkey"
+            },
+            {
+              "int": 1
+            },
+            {
+              "bulk": "keystep"
+            },
+            {
+              "int": 1
+            }
+          ]
+        ]
+      ]
+    ],
+    []
+  ],
+  [
+    {
+      "bulk": "eval_ro"
+    },
+    {
+      "int": -3
+    },
+    [
+      {
+        "simple": "readonly"
+      },
+      {
+        "simple": "noscript"
+      },
+      {
+        "simple": "stale"
+      },
+      {
+        "simple": "skip_monitor"
+      },
+      {
+        "simple": "no_mandatory_keys"
+      },
+      {
+        "simple": "movablekeys"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@scripting"
+      }
+    ],
+    [],
+    [
+      [
+        {
+          "bulk": "notes"
+        },
+        {
+          "bulk": "We cannot tell how the keys will be used so we assume the worst, RO and ACCESS"
+        },
+        {
+          "bulk": "flags"
+        },
+        [
+          {
+            "simple": "RO"
+          },
+          {
+            "simple": "access"
+          }
+        ],
+        {
+          "bulk": "begin_search"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "index"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "index"
+            },
+            {
+              "int": 2
+            }
+          ]
+        ],
+        {
+          "bulk": "find_keys"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "keynum"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "keynumidx"
+            },
+            {
+              "int": 0
+            },
+            {
+              "bulk": "firstkey"
+            },
+            {
+              "int": 1
+            },
+            {
+              "bulk": "keystep"
+            },
+            {
+              "int": 1
+            }
+          ]
+        ]
+      ]
+    ],
+    []
+  ],
+  [
+    {
+      "bulk": "config"
+    },
+    {
+      "int": -2
+    },
+    [],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      }
+    ],
+    [],
+    [],
+    [
+      [
+        {
+          "bulk": "config|get"
+        },
+        {
+          "int": -3
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "config|rewrite"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          }
+        ],
+        [
+          {
+            "bulk": "request_policy:all_nodes"
+          },
+          {
+            "bulk": "response_policy:all_succeeded"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "config|set"
+        },
+        {
+          "int": -4
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          }
+        ],
+        [
+          {
+            "bulk": "request_policy:all_nodes"
+          },
+          {
+            "bulk": "response_policy:all_succeeded"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "config|resetstat"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          }
+        ],
+        [
+          {
+            "bulk": "request_policy:all_nodes"
+          },
+          {
+            "bulk": "response_policy:all_succeeded"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "config|help"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          }
+        ],
+        [],
+        [],
+        []
+      ]
+    ]
+  ],
+  [
+    {
+      "bulk": "keys"
+    },
+    {
+      "int": 2
+    },
+    [
+      {
+        "simple": "readonly"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@keyspace"
+      },
+      {
+        "simple": "@read"
+      },
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@dangerous"
+      }
+    ],
+    [
+      {
+        "bulk": "request_policy:all_shards"
+      },
+      {
+        "bulk": "nondeterministic_output_order"
+      }
+    ],
+    [],
+    []
+  ],
+  [
+    {
+      "bulk": "ping"
+    },
+    {
+      "int": -1
+    },
+    [
+      {
+        "simple": "fast"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@fast"
+      },
+      {
+        "simple": "@connection"
+      }
+    ],
+    [
+      {
+        "bulk": "request_policy:all_shards"
+      },
+      {
+        "bulk": "response_policy:all_succeeded"
+      }
+    ],
+    [],
+    []
+  ],
+  [
+    {
+      "bulk": "info"
+    },
+    {
+      "int": -1
+    },
+    [
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@dangerous"
+      }
+    ],
+    [
+      {
+        "bulk": "nondeterministic_output"
+      },
+      {
+        "bulk": "request_policy:all_shards"
+      },
+      {
+        "bulk": "response_policy:special"
+      }
+    ],
+    [],
+    []
+  ],
+  [
+    {
+      "bulk": "select"
+    },
+    {
+      "int": 2
+    },
+    [
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      },
+      {
+        "simple": "fast"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@fast"
+      },
+      {
+        "simple": "@connection"
+      }
+    ],
+    [],
+    [],
+    []
+  ],
+  [
+    {
+      "bulk": "multi"
+    },
+    {
+      "int": 1
+    },
+    [
+      {
+        "simple": "noscript"
+      },
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      },
+      {
+        "simple": "fast"
+      },
+      {
+        "simple": "allow_busy"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@fast"
+      },
+      {
+        "simple": "@transaction"
+      }
+    ],
+    [],
+    [],
+    []
+  ],
+  [
+    {
+      "bulk": "client"
+    },
+    {
+      "int": -2
+    },
+    [],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      }
+    ],
+    [],
+    [],
+    [
+      [
+        {
+          "bulk": "client|caching"
+        },
+        {
+          "int": 3
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|tracking"
+        },
+        {
+          "int": -3
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|kill"
+        },
+        {
+          "int": -3
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|info"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [
+          {
+            "bulk": "nondeterministic_output"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|no-evict"
+        },
+        {
+          "int": 3
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|getname"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|help"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|getredir"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|list"
+        },
+        {
+          "int": -2
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [
+          {
+            "bulk": "nondeterministic_output"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|pause"
+        },
+        {
+          "int": -3
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|setname"
+        },
+        {
+          "int": 3
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [
+          {
+            "bulk": "request_policy:all_nodes"
+          },
+          {
+            "bulk": "response_policy:all_succeeded"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|unblock"
+        },
+        {
+          "int": -3
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|id"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|reply"
+        },
+        {
+          "int": 3
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|no-touch"
+        },
+        {
+          "int": 3
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|unpause"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "admin"
+          },
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@admin"
+          },
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@dangerous"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|trackinginfo"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "client|setinfo"
+        },
+        {
+          "int": 4
+        },
+        [
+          {
+            "simple": "noscript"
+          },
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [
+          {
+            "bulk": "request_policy:all_nodes"
+          },
+          {
+            "bulk": "response_policy:all_succeeded"
+          }
+        ],
+        [],
+        []
+      ]
+    ]
+  ],
+  [
+    {
+      "bulk": "xread"
+    },
+    {
+      "int": -4
+    },
+    [
+      {
+        "simple": "readonly"
+      },
+      {
+        "simple": "blocking"
+      },
+      {
+        "simple": "movablekeys"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@read"
+      },
+      {
+        "simple": "@stream"
+      },
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@blocking"
+      }
+    ],
+    [],
+    [
+      [
+        {
+          "bulk": "notes"
+        },
+        {
+          "bulk": "Incomplete because a stream key named STREAMS (or options before it) can shift the STREAMS keyword; fall back to xreadGetKeys"
+        },
+        {
+          "bulk": "flags"
+        },
+        [
+          {
+            "simple": "RO"
+          },
+          {
+            "simple": "access"
+          },
+          {
+            "simple": "incomplete"
+          }
+        ],
+        {
+          "bulk": "begin_search"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "keyword"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "keyword"
+            },
+            {
+              "bulk": "STREAMS"
+            },
+            {
+              "bulk": "startfrom"
+            },
+            {
+              "int": 1
+            }
+          ]
+        ],
+        {
+          "bulk": "find_keys"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "range"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "lastkey"
+            },
+            {
+              "int": -1
+            },
+            {
+              "bulk": "keystep"
+            },
+            {
+              "int": 1
+            },
+            {
+              "bulk": "limit"
+            },
+            {
+              "int": 2
+            }
+          ]
+        ]
+      ]
+    ],
+    []
+  ],
+  [
+    {
+      "bulk": "blpop"
+    },
+    {
+      "int": -3
+    },
+    [
+      {
+        "simple": "write"
+      },
+      {
+        "simple": "blocking"
+      }
+    ],
+    {
+      "int": 1
+    },
+    {
+      "int": -2
+    },
+    {
+      "int": 1
+    },
+    [
+      {
+        "simple": "@write"
+      },
+      {
+        "simple": "@list"
+      },
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@blocking"
+      }
+    ],
+    [],
+    [
+      [
+        {
+          "bulk": "flags"
+        },
+        [
+          {
+            "simple": "RW"
+          },
+          {
+            "simple": "access"
+          },
+          {
+            "simple": "delete"
+          }
+        ],
+        {
+          "bulk": "begin_search"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "index"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "index"
+            },
+            {
+              "int": 1
+            }
+          ]
+        ],
+        {
+          "bulk": "find_keys"
+        },
+        [
+          {
+            "bulk": "type"
+          },
+          {
+            "bulk": "range"
+          },
+          {
+            "bulk": "spec"
+          },
+          [
+            {
+              "bulk": "lastkey"
+            },
+            {
+              "int": -2
+            },
+            {
+              "bulk": "keystep"
+            },
+            {
+              "int": 1
+            },
+            {
+              "bulk": "limit"
+            },
+            {
+              "int": 0
+            }
+          ]
+        ]
+      ]
+    ],
+    []
+  ],
+  [
+    {
+      "bulk": "command"
+    },
+    {
+      "int": -1
+    },
+    [
+      {
+        "simple": "loading"
+      },
+      {
+        "simple": "stale"
+      }
+    ],
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    {
+      "int": 0
+    },
+    [
+      {
+        "simple": "@slow"
+      },
+      {
+        "simple": "@connection"
+      }
+    ],
+    [
+      {
+        "bulk": "nondeterministic_output_order"
+      }
+    ],
+    [],
+    [
+      [
+        {
+          "bulk": "command|info"
+        },
+        {
+          "int": -2
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [
+          {
+            "bulk": "nondeterministic_output_order"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "command|getkeys"
+        },
+        {
+          "int": -3
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "command|count"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "command|docs"
+        },
+        {
+          "int": -2
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [
+          {
+            "bulk": "nondeterministic_output_order"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "command|help"
+        },
+        {
+          "int": 2
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "command|list"
+        },
+        {
+          "int": -2
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [
+          {
+            "bulk": "nondeterministic_output_order"
+          }
+        ],
+        [],
+        []
+      ],
+      [
+        {
+          "bulk": "command|getkeysandflags"
+        },
+        {
+          "int": -3
+        },
+        [
+          {
+            "simple": "loading"
+          },
+          {
+            "simple": "stale"
+          }
+        ],
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        {
+          "int": 0
+        },
+        [
+          {
+            "simple": "@slow"
+          },
+          {
+            "simple": "@connection"
+          }
+        ],
+        [],
+        [],
+        []
+      ]
+    ]
+  ],
+  null
+]

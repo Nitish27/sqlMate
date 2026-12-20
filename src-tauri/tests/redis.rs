@@ -14,6 +14,7 @@ use sqlmate_db_lib::core::query_engine::QueryEngine;
 use sqlmate_db_lib::core::key_value::{
     Bytes, KeyAction, KeyChange, KeyChangeSet, KeyContent, KeyRead, NewValue, ReadRequest, ScanRequest, StreamEntry,
 };
+use sqlmate_db_lib::core::redis_console::{self, Class};
 use sqlmate_db_lib::core::{redis_adapter, redis_changes};
 use sqlmate_db_lib::core::ConnectionConfig;
 use std::collections::HashSet;
@@ -636,5 +637,68 @@ async fn deleting_a_list_item_removes_exactly_that_index() {
             .unwrap();
         assert_eq!(ask::<Vec<String>>(&mut db, &["LRANGE", "l", "0", "-1"]).await, ["b", "c"], "{server}");
         manager.disconnect(&id).await.unwrap();
+    }
+}
+
+/// The names the console fixtures record (`tests/fixtures/redis-command-info-*.json`).
+const COMMAND_INFO_NAMES: [&str; 15] =
+    ["get", "set", "eval", "eval_ro", "config", "keys", "ping", "info", "select", "multi", "client", "xread", "blpop", "command", "nosuchcommand"];
+
+/// The tags `redis_console`'s tests decode.
+fn fixture_json(value: &redis::Value) -> Value {
+    match value {
+        redis::Value::Nil => Value::Null,
+        redis::Value::Int(number) => json!({ "int": number }),
+        redis::Value::BulkString(bytes) => json!({ "bulk": String::from_utf8(bytes.clone()).unwrap() }),
+        redis::Value::SimpleString(text) => json!({ "simple": text }),
+        redis::Value::Array(items) => Value::Array(items.iter().map(fixture_json).collect()),
+        redis::Value::Set(items) => json!({ "set": items.iter().map(fixture_json).collect::<Vec<_>>() }),
+        redis::Value::Map(pairs) => json!({ "map": pairs.iter().map(|(key, value)| json!([fixture_json(key), fixture_json(value)])).collect::<Vec<_>>() }),
+        other => panic!("COMMAND INFO gave {other:?}"),
+    }
+}
+
+/// Classes on the live servers, Valkey included. `SQLMATE_RECORD_FIXTURES=1` writes the Redis 7.2 and 6.2
+/// replies to the fixtures the unit tests read.
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn console_classes_match_each_server() {
+    let mut replies = Vec::new();
+    for (server, port) in SERVERS {
+        let mut connection = direct(port, 0).await;
+        let reply: redis::Value = redis::cmd("COMMAND").arg("INFO").arg(&COMMAND_INFO_NAMES[..]).query_async(&mut connection).await.unwrap();
+        let version = match port {
+            16379 => Some("7.2"),
+            16380 => Some("6.2"),
+            _ => None,
+        };
+        if let (Some(version), Ok("1")) = (version, std::env::var("SQLMATE_RECORD_FIXTURES").as_deref()) {
+            let path = format!("{}/tests/fixtures/redis-command-info-{version}.json", env!("CARGO_MANIFEST_DIR"));
+            std::fs::write(path, serde_json::to_string_pretty(&fixture_json(&reply)).unwrap() + "\n").unwrap();
+        }
+        replies.push((server, reply));
+    }
+    for (server, reply) in replies {
+        let info = redis_console::parse_command_info(&reply);
+        let class = |line: &str| {
+            let args = redis_console::parse_line(line).unwrap();
+            redis_console::classify(&args, info.get(&String::from_utf8_lossy(&args[0]).to_lowercase()))
+        };
+        let read = Class::Read { warning: None };
+        for (line, expected) in [
+            ("GET a", read.clone()),
+            ("SET a 1", Class::Write),
+            ("EVAL x 0", Class::Write),
+            ("CONFIG GET maxmemory", Class::Write),
+            ("CLIENT LIST", Class::Write),
+            ("XREAD STREAMS s 0", read.clone()),
+            ("BLPOP l 0", Class::Write),
+            ("PING", read.clone()),
+            ("NOSUCHCOMMAND", Class::Write),
+        ] {
+            assert_eq!(class(line), expected, "{server}: {line}");
+        }
+        assert!(matches!(class("KEYS *"), Class::Read { warning: Some(_) }), "{server}");
+        assert!(matches!(class("SELECT 1"), Class::Refused(_)), "{server}");
     }
 }

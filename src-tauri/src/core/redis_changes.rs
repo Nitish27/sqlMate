@@ -80,11 +80,16 @@ impl Command {
 
 /// Quoted the way `redis-cli` prints replies, but with readable characters kept as they are.
 fn quote(bytes: &[u8]) -> String {
+    quote_shown(bytes, SHOWN_CHARACTERS)
+}
+
+/// [`quote`] that shows at most `shown` characters, then `…`.
+pub(crate) fn quote_shown(bytes: &[u8], shown: usize) -> String {
     let mut out = String::from("\"");
     let mut count = 0;
     let mut push = |out: &mut String, piece: &str| {
         count += 1;
-        if count <= SHOWN_CHARACTERS {
+        if count <= shown {
             out.push_str(piece);
         }
     };
@@ -108,7 +113,7 @@ fn quote(bytes: &[u8]) -> String {
             push(&mut out, &format!("\\x{byte:02x}"));
         }
     }
-    if count > SHOWN_CHARACTERS {
+    if count > shown {
         out.push('…');
     }
     out.push('"');
