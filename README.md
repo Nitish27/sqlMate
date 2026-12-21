@@ -52,7 +52,7 @@
 - **Bulk Connection Import**: On the welcome screen, paste up to 100 PostgreSQL, MySQL, MariaDB, or Redis URLs (one per line). Preview new profiles and skipped lines before saving. Passwords are discarded and nothing connects automatically. Imported profiles verify the server identity by default; use `sslmode` to specify a different TLS mode.
 - **Unsaved SQL Protection**: Modified query tabs show a dot and offer to save a library copy before closing. Use `Cmd/Ctrl+W` to close the active tab and `Cmd/Ctrl+Shift+T` to reopen a recently closed tab in the current database during the same session.
 - **Connection Removal Review**: Deleting a saved connection requires confirmation and review of unsaved SQL. It removes the profile and stored credentials, not the database or local database file.
-- **SSH Host Verification**: Verify the server's SHA256 host key fingerprint before SqlMate authenticates. A changed key blocks the connection until it is verified again.
+- **SSH Host Verification**: SqlMate checks the server's host key before it sends SSH credentials. Keys already in `~/.ssh/known_hosts` are trusted without asking; a new server takes one click. A changed key blocks the connection until your administrator confirms it.
 - **Native Performance**: Leverages Rust for backend operations and Tauri for a smooth desktop experience.
 - **Sensitive Data Guard**: Likely secret columns are masked in table and query results. Hold the eye control to reveal one value, or use a column's eye toggle to correct a classification or mask an alias. Raw copying and potentially sensitive table exports require confirmation.
 - **Export Query Results**: Use **Export Results** in the SQL result pane to save selected or all loaded rows as CSV or JSON without rerunning the query. The dialog flags capped results, and files redact likely-sensitive and manually masked columns even if revealed in the grid. Exports are limited to 32 MiB per file.
@@ -95,9 +95,13 @@
 
 ### SSH Connections
 
-In the connection editor, enable SSH, enter the host and port, and choose **Check fingerprint**. The check does not send SSH credentials. Ask your server administrator for the SHA256 fingerprint of the server's host key over a trusted channel. Enter that fingerprint, choose **Trust matching fingerprint**, then **Save & Connect**. **Test Connection** does not save the fingerprint.
+In the connection editor, enable SSH and enter the host and port. **Test Connection** and **Save & Connect** check the server's host key first; **Check server key** does the same on its own. The check does not send SSH credentials.
 
-Existing SSH connections need this one-time review. SqlMate stores the trusted fingerprint per connection and does not import your OpenSSH `known_hosts` file. If a key changes, confirm the reason and new fingerprint with your administrator before replacing it. If you cannot confirm it, do not connect.
+- If `~/.ssh/known_hosts` already has the server's key, as it does after you have connected with `ssh`, SqlMate trusts it without asking.
+- For a server you have never connected to, SqlMate shows its key. Choose **Trust this key** if you expected to reach this server. If your administrator gave you a SHA256 fingerprint, paste it and choose **Compare** instead; it may be the fingerprint of any of the server's keys (Ed25519, ECDSA or RSA).
+- If the key differs from the one saved with the connection, or from `known_hosts`, the connection is blocked until you paste a fingerprint your administrator confirmed. If you cannot confirm it, do not connect.
+
+SqlMate saves the trusted key with the connection after a successful connection, and never changes your `known_hosts` file. Connections saved by earlier versions keep their key and need no new review.
 
 To sign in, use a password, a private key file (with a passphrase if it has one), or the keys in your running SSH agent.
 
