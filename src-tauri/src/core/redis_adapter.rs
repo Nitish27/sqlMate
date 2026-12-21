@@ -59,10 +59,12 @@ pub async fn connect(config: &ConnectionConfig, password: Option<&str>, port: u1
     // Credentials go into the connection info, never into a URL: any character works, and
     // errors cannot repeat them.
     let mut settings = RedisConnectionInfo::default();
+    let password = password.filter(|password| !password.is_empty());
     if let Some(user) = config.username.as_deref().filter(|user| !user.trim().is_empty()) {
-        settings = settings.set_username(user);
-    }
-    if let Some(password) = password.filter(|password| !password.is_empty()) {
+        // The client sends AUTH only with a password. Without one, a username would be dropped
+        // and the connection would stay signed in as `default`.
+        settings = settings.set_username(user).set_password(password.unwrap_or_default());
+    } else if let Some(password) = password {
         settings = settings.set_password(password);
     }
     let mut session = Session {
@@ -269,8 +271,7 @@ impl Session {
             None => writer.insert(self.open(0).await?),
         };
         let result = apply_on(connection, db, planned, between).await;
-        let broken = result.as_ref().err().and_then(|error| error.downcast_ref::<redis::RedisError>());
-        if broken.is_some_and(|error| error.is_io_error() || error.is_unrecoverable_error()) {
+        if result.as_ref().is_err_and(broken) {
             *writer = None;
         }
         result
@@ -330,7 +331,7 @@ async fn apply_on(
     let replies: Option<Vec<redis::Value>> = pipe
         .query_async(connection)
         .await
-        .map_err(|error| anyhow!("Redis refused part of the change, so some of it may be saved. Reload to see the current value. {error}"))?;
+        .map_err(exec_failed)?;
     replies.ok_or_else(|| anyhow!(planned.conflict.clone()))
 }
 
@@ -403,9 +404,32 @@ fn server_version(info: &str) -> (String, bool) {
     (version, old)
 }
 
+/// `EXEC` failed part-way. The Redis error stays attached, so [`broken`] can still see it.
+fn exec_failed(error: redis::RedisError) -> anyhow::Error {
+    let message = format!("Redis refused part of the change, so some of it may be saved. Reload to see the current value. {error}");
+    anyhow::Error::new(error).context(message)
+}
+
+/// Whether the error means the connection broke, so it must not be used again.
+fn broken(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<redis::RedisError>().is_some_and(|error| error.is_io_error() || error.is_unrecoverable_error())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connection_that_broke_during_exec_is_recognised() {
+        let reset = redis::RedisError::from(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection reset"));
+        let error = exec_failed(reset);
+        assert!(broken(&error));
+        assert!(error.to_string().starts_with("Redis refused part of the change"), "{error}");
+        assert!(error.to_string().contains("connection reset"), "{error}");
+        let refused = exec_failed(redis::RedisError::from((redis::ErrorKind::Client, "bad reply")));
+        assert!(!broken(&refused));
+        assert!(!broken(&anyhow!("plain")));
+    }
 
     const KEYSPACE: &str = "# Keyspace\r\ndb0:keys=12408,expires=3,avg_ttl=0\r\ndb3:keys=12,expires=1,avg_ttl=5,subexpiry=0\r\n";
 

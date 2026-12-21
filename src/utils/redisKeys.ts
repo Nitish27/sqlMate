@@ -642,3 +642,14 @@ export function deleteReview(names: string[]): { title: string; description: str
     description: `${names.slice(0, 10).join(', ')}${more}. The keys and their values are deleted from the server.`,
   };
 }
+
+/** The name to put in a rename box, or null when typing it could not give back the same bytes (binary, control characters). */
+export const editableName = (key: Bytes): string | null =>
+  'text' in key && !/[\u0000-\u001f\u007f-\u009f]/.test(key.text) ? key.text : null;
+
+/** The Redis database an operation names, for its review; null for other operations. */
+export const redisOperationDatabase = (operation: { kind: string; payload?: unknown }): string | null => {
+  if (!['key_changes', 'key_action', 'redis_command'].includes(operation.kind)) return null;
+  const db = (operation.payload as { db?: unknown } | undefined)?.db;
+  return typeof db === 'number' && Number.isInteger(db) && db >= 0 ? String(db) : null;
+};

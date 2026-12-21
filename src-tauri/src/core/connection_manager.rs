@@ -308,6 +308,11 @@ impl ConnectionManager {
             tabs.iter().filter_map(|key| all.remove(key)).collect()
         };
         futures::future::join_all(sessions.iter().map(|session| session.close())).await;
+    }
+
+    /// Closes the Redis console connections, ending any command still waiting on them. Not on a
+    /// database switch: each console keeps the database it was opened on.
+    async fn close_redis_consoles(&self, id: &Uuid) {
         let redis = self.redis_sessions.lock().await.get(id).cloned();
         if let Some(redis) = redis {
             redis.close_consoles().await;
@@ -355,6 +360,7 @@ impl ConnectionManager {
         let id = config.id;
         let _guard = self.change_guard(&id).await?;
         self.close_tab_sessions(&id).await;
+        self.close_redis_consoles(&id).await;
         let result = match config.db_type {
             DatabaseType::Postgres => {
                 self.connect_postgres(config.clone(), password.clone())
@@ -453,6 +459,7 @@ impl ConnectionManager {
             // Safe mode must not inherit settings or temporary functions from a writable session.
             self.require_no_open_transaction(id).await?;
             self.close_tab_sessions(id).await;
+            self.close_redis_consoles(id).await;
         }
         if reopen {
             // Whether DuckDB can write at all is decided when the file is opened.
@@ -790,6 +797,7 @@ impl ConnectionManager {
             passwords.remove(id);
         }
         self.close_tab_sessions(id).await;
+        self.close_redis_consoles(id).await;
         let postgres = self.postgres_pools.lock().await.remove(id);
         let mysql = self.mysql_pools.lock().await.remove(id);
         let sqlite = self.sqlite_pools.lock().await.remove(id);

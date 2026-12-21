@@ -10,7 +10,7 @@ export const planReview = (plan: KeyPlan) => [...plan.warnings.map(warning => `-
 
 export const planKeyChanges = (draft: KeyDraft) => invoke<KeyPlan>('redis_plan_changes', { set: draftChangeSet(draft) });
 
-export const planKeyAction = (action: KeyAction) => invoke<KeyPlan>('redis_plan_action', { action });
+export const planKeyAction = (connectionId: string, action: KeyAction) => invoke<KeyPlan>('redis_plan_action', { connectionId, action });
 
 /** Saves changes to one key through the connection's safety mode. A given `plan` must be the plan of this same set. */
 export async function applyKeyChanges(connectionId: string, set: KeyChangeSet, plan?: KeyPlan): Promise<void> {
@@ -24,7 +24,7 @@ export const saveKeyDraft = (connectionId: string, draft: KeyDraft, plan: KeyPla
 
 /** Creates, renames or deletes keys through the connection's safety mode. */
 export async function runKeyAction(connectionId: string, action: KeyAction, plan?: KeyPlan): Promise<void> {
-  const ready = plan ?? await planKeyAction(action);
+  const ready = plan ?? await planKeyAction(connectionId, action);
   await invokeWithExecutionPolicy<void>('redis_apply_action', connectionId, NO_DATABASE,
     { kind: 'key_action', payload: action }, { action }, planReview(ready));
 }

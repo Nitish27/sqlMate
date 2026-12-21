@@ -4,7 +4,7 @@ use crate::core::key_value::{
     StreamEntry,
 };
 use crate::core::redis_adapter::Session;
-use crate::core::redis_changes::{plan_action, plan_changes, plan_delete};
+use crate::core::redis_changes::{check_server, plan_action_for, plan_changes};
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
 use redis::cmd;
@@ -173,15 +173,16 @@ impl KeyValueDriver for Redis {
     }
 
     async fn apply(&self, set: &KeyChangeSet) -> Result<()> {
+        check_server(set, self.session.old_server)?;
         self.session.apply(set.db, &plan_changes(set)?, async {}).await?;
         Ok(())
     }
 
     async fn act(&self, action: &KeyAction) -> Result<()> {
-        let (db, planned) = match action {
-            KeyAction::Delete { db, keys } if !self.session.has_unlink() => (*db, plan_delete(keys, "DEL")?),
-            KeyAction::Create { db, .. } | KeyAction::Rename { db, .. } | KeyAction::Delete { db, .. } => (*db, plan_action(action)?),
+        let db = match action {
+            KeyAction::Create { db, .. } | KeyAction::Rename { db, .. } | KeyAction::Delete { db, .. } => *db,
         };
+        let planned = plan_action_for(action, self.session.has_unlink())?;
         let replies = self.session.apply(db, &planned, async {}).await?;
         // The checks and `WATCH` make this unlikely, but `RENAMENX` has the last word.
         if let KeyAction::Rename { to, .. } = action {

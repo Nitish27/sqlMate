@@ -907,3 +907,60 @@ async fn closing_a_tab_ends_its_running_command() {
         console.manager.disconnect(&console.id).await.unwrap();
     }
 }
+
+/// Runs `line` in the console while `meanwhile` runs, then lets the command finish with `finish`.
+async fn waiting(console: &Console, line: &str, meanwhile: impl std::future::Future<Output = ()>, finish: &[&str]) -> Result<String, String> {
+    let request = console.request(CONSOLE_DB, line);
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(console.active.lock().await.contains_key(&request.query_id), "the command is waiting");
+        meanwhile.await;
+        let mut direct = direct(console_port(console).await, CONSOLE_DB).await;
+        let _: redis::Value = redis::cmd(finish[0]).arg(&finish[1..]).query_async(&mut direct).await.unwrap();
+    };
+    let joined = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(console.send(&request, None), other) }).await;
+    joined.expect("the command finished").0
+}
+
+async fn console_port(console: &Console) -> u16 {
+    console.manager.get_config(&console.id).await.unwrap().port.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn a_waiting_console_command_does_not_hold_up_the_connection() {
+    for (server, port) in SERVERS {
+        let _ = flushed(port, CONSOLE_DB).await;
+        let console = Console::open(port, json!({})).await;
+        let quick = |started: Instant| assert!(started.elapsed() < Duration::from_secs(1), "{server}: took {:?}", started.elapsed());
+        // A blocking write: switching the sidebar's database and asking for confirmation from now on.
+        let switch = async {
+            let started = Instant::now();
+            console.manager.switch_database(&console.id, "3").await.unwrap();
+            console.mode(SafetyMode::Alert).await;
+            quick(started);
+        };
+        let popped = waiting(&console, "BLPOP console:wait 0", switch, &["RPUSH", "console:wait", "x"]).await;
+        assert_eq!(popped.as_deref(), Ok("1) \"console:wait\"\n2) \"x\""), "{server}: the console kept its command and its database");
+        // A blocking read, in Alert, needs no approval and does not stop a mode change either.
+        let relax = async {
+            let started = Instant::now();
+            console.mode(SafetyMode::Silent).await;
+            quick(started);
+        };
+        let read = waiting(&console, "XREAD BLOCK 0 STREAMS console:s $", relax, &["XADD", "console:s", "*", "f", "v"]).await;
+        assert!(read.as_ref().is_ok_and(|text| text.starts_with("1) 1) \"console:s\"")), "{server}: {read:?}");
+        console.manager.disconnect(&console.id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn a_username_without_a_password_signs_in_as_that_user() {
+    // Without a password the client used to skip AUTH, which leaves the connection signed in as
+    // `default` on a server without requirepass. Now it asks for that user, so this user's
+    // password is checked.
+    let manager = ConnectionManager::new();
+    let error = connect(&manager, config(16379, json!({ "username": "limited" })), "").await.unwrap_err().to_string();
+    assert!(error.contains("WRONGPASS"), "{error}");
+}

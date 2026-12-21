@@ -2,7 +2,8 @@
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
 use crate::core::drivers::Page;
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation};
-use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::redis_changes;
 use crate::core::redis_console::{self, Class, CommandDoc, ConsoleClass, ConsoleReply, ConsoleRequest, MAX_REPLY_LINES};
 use crate::core::structure_edit::{self, CreateTable, Plan, StructureChangeSet};
 use crate::core::tab_session::{self, Emit, QueryEvent, QueryRun};
@@ -311,7 +312,8 @@ impl QueryEngine {
 
     /// Runs one console line. Classified again here, whatever the interface decided: writes need
     /// the safety mode's consent, reads never do, refused commands never run. Stop (through
-    /// `active_queries`) or closing the connection closes the tab's console connection.
+    /// `active_queries`), closing the tab, switching to Read-only or closing the connection closes
+    /// the tab's console connection.
     pub async fn run_redis_command(
         manager: &ConnectionManager,
         policy: &ExecutionPolicy,
@@ -325,14 +327,17 @@ impl QueryEngine {
         if args.is_empty() {
             return Err("Enter a command.".into());
         }
-        let _guard = match Self::redis_class(manager, &connection_id, &args).await.map_err(|e| e.to_string())? {
+        match Self::redis_class(manager, &connection_id, &args).await.map_err(|e| e.to_string())? {
             Class::Refused(reason) => return Err(reason),
-            Class::Read { .. } => manager.execution_guard(&connection_id).await,
+            Class::Read { .. } => {}
+            // The guard covers the check, not the wait: a console command can block for ever on
+            // its tab's own connection, and must not stop the user from raising protection or
+            // switching the sidebar's database meanwhile.
             Class::Write => {
                 let operation = Operation::RedisCommand(serde_json::json!({ "db": request.db, "line": request.line }));
-                execution_policy::authorize_execution(manager, policy, connection_id, expected_database, &operation, approval_token).await?.0
+                drop(execution_policy::authorize_execution(manager, policy, connection_id, expected_database, &operation, approval_token).await?);
             }
-        };
+        }
         let session = manager.redis_session(&connection_id).await.map_err(|e| e.to_string())?;
         let token = manager.query_token(&connection_id).await;
         active_queries.lock().await.insert(request.query_id, token.clone());
@@ -356,6 +361,12 @@ impl QueryEngine {
             }
         };
         Ok(ConsoleReply { text, truncated, elapsed_ms })
+    }
+
+    /// The commands a key action will send, for review: the same plan the driver runs.
+    pub async fn plan_key_action(manager: &ConnectionManager, connection_id: &Uuid, action: &KeyAction) -> Result<KeyPlan> {
+        let session = manager.redis_session(connection_id).await?;
+        Ok(redis_changes::plan_action_for(action, session.has_unlink())?.display)
     }
 
     pub async fn redis_command_docs(manager: &ConnectionManager, connection_id: &Uuid) -> Result<Vec<CommandDoc>> {

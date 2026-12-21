@@ -819,9 +819,10 @@ async fn redis_apply_changes(
         .map_err(|e| e.to_string())
 }
 
+/// Asks the connection only which delete command it has, so the review shows what will run.
 #[tauri::command]
-async fn redis_plan_action(action: KeyAction) -> Result<KeyPlan, String> {
-    redis_changes::plan_action(&action).map(|planned| planned.display).map_err(|e| e.to_string())
+async fn redis_plan_action(state: State<'_, AppState>, connection_id: Uuid, action: KeyAction) -> Result<KeyPlan, String> {
+    QueryEngine::plan_key_action(&state.connection_manager, &connection_id, &action).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1582,7 +1583,6 @@ fn workspace_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tau
     Ok(menu)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Picks ring for TLS. The app also builds aws-lc (for the updater), and rustls refuses to choose
 /// between two providers on its own: without a default, building a client config panics.
 pub fn install_crypto_provider() {
@@ -1594,6 +1594,7 @@ pub fn install_crypto_provider() {
     let _ = provider.install_default();
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_crypto_provider();
     dotenvy::dotenv().ok();

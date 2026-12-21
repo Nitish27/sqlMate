@@ -4,7 +4,7 @@ import { AlertTriangle, Check, Copy, Lock, Pencil, Plus, RefreshCw, RotateCcw, T
 import { PendingChanges } from './PendingChanges';
 import {
   MAX_VALUE_ROWS, applyDraftEdit, bytesKey, contentRows, draftChanges, draftItemId, draftProblem, formatSize, formatTtl,
-  getKeyDraft, hexDump, keyTypeLabel, mergeContent, newKeyDraft, parseTtlInput, prettyJson, setKeyDraft, stringViews, valueText,
+  editableName, getKeyDraft, hexDump, keyTypeLabel, mergeContent, newKeyDraft, parseTtlInput, prettyJson, setKeyDraft, stringViews, valueText,
   type AddedItem, type Bytes, type DraftEdit, type DraftItem, type ItemEdit, type KeyContent, type KeyDraft, type KeyPlan,
   type KeyRead, type KeyRow, type StringView,
 } from '../utils/redisKeys';
@@ -386,18 +386,20 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
   const copy = () => void navigator.clipboard.writeText(row.name).then(() => setCopied(true), () => undefined);
   const exists = !!content && content.kind !== 'missing';
   const actionReason = readOnlyReason ?? (exists ? null : content ? 'This key no longer exists' : 'Loading');
-  const renameReason = actionReason ?? (draft ? 'Save or discard your changes first' : 'text' in row.key ? null : 'Binary names cannot be typed');
+  const typedName = editableName(row.key);
+  const renameReason = actionReason ?? (draft ? 'Save or discard your changes first'
+    : typedName === null ? 'This name cannot be typed here; use RENAME in the console' : null);
   const ttlMs = read ? read.ttl_ms : row.ttl_ms;
   const openHeader = (mode: 'rename' | 'ttl') => {
     setHeaderMode(mode);
-    setHeaderInput(mode === 'rename' ? row.name : '');
+    setHeaderInput(mode === 'rename' ? typedName ?? '' : '');
     setHeaderError(null);
   };
   const failed = (failure: unknown) => { if (!wasCancelled(failure)) setHeaderError(String(failure).replace(/^Error: /, '')); };
 
   const rename = async () => {
     if (headerInput === '') return setHeaderError('Enter a key name.');
-    if (headerInput === row.name) return setHeaderMode('view');
+    if (headerInput === typedName) return setHeaderMode('view');
     setHeaderBusy(true);
     const result = await onRename(headerInput);
     setHeaderBusy(false);

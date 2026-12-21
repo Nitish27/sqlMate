@@ -388,6 +388,24 @@ pub fn plan_action(action: &KeyAction) -> Result<Planned> {
 }
 
 /// `UNLINK`, or `DEL` for servers older than 4.0. Nothing is checked: the keys go whatever they hold.
+/// [`plan_action`] for one server: before Redis 4.0 there is no `UNLINK`, so deletes use `DEL`.
+/// The review and the write both come from here, so they always match.
+pub fn plan_action_for(action: &KeyAction, has_unlink: bool) -> Result<Planned> {
+    match action {
+        KeyAction::Delete { keys, .. } if !has_unlink => plan_delete(keys, "DEL"),
+        _ => plan_action(action),
+    }
+}
+
+/// Refuses what this server cannot do before anything is sent: inside `MULTI` a command the server
+/// rejects fails alone at `EXEC`, while the rest of the change is still written.
+pub fn check_server(set: &KeyChangeSet, old_server: bool) -> Result<()> {
+    if old_server && set.changes.iter().any(|change| matches!(change, KeyChange::SetString { .. })) {
+        bail!("Saving a string keeps its time to live with SET … KEEPTTL, which needs Redis 6.0. Change it in the console on this server.");
+    }
+    Ok(())
+}
+
 pub fn plan_delete(keys: &[Bytes], command: &str) -> Result<Planned> {
     let mut seen = std::collections::HashSet::new();
     let mut write = Command::new(command);
@@ -636,5 +654,27 @@ mod tests {
             warnings: vec!["Deletes 1 key and its value.".into()],
         });
         assert!(plan_action(&KeyAction::Delete { db: 0, keys: vec![] }).is_err());
+    }
+
+    #[test]
+    fn deletes_use_del_where_the_server_has_no_unlink() {
+        let delete = KeyAction::Delete { db: 0, keys: vec![text("a")] };
+        assert_eq!(plan_action_for(&delete, true).unwrap().display.commands, [r#"UNLINK "a""#]);
+        let old = plan_action_for(&delete, false).unwrap();
+        assert_eq!(old.display.commands, [r#"DEL "a""#]);
+        assert_eq!(old.writes, [args(&["DEL", "a"])]);
+        let rename = KeyAction::Rename { db: 0, from: text("a"), to: text("b") };
+        assert_eq!(plan_action_for(&rename, false).unwrap().writes, plan_action(&rename).unwrap().writes);
+    }
+
+    #[test]
+    fn string_edits_need_redis_6_for_keepttl() {
+        let edit = change_set("string", vec![SetString { expected: text("old"), value: text("new") }]);
+        assert!(check_server(&edit, false).is_ok());
+        let error = check_server(&edit, true).unwrap_err().to_string();
+        assert!(error.contains("Redis 6.0"), "{error}");
+        // Other changes do not use KEEPTTL.
+        assert!(check_server(&change_set("hash", vec![HashDelete { field: text("f"), expected: text("v") }]), true).is_ok());
+        assert!(check_server(&change_set("string", vec![Expire { ttl_ms: None }]), true).is_ok());
     }
 }

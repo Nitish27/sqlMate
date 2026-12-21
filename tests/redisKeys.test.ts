@@ -4,7 +4,7 @@ import {
   bytesDisplay, bytesKey, contentRows, databaseLabel, formatSize, formatTtl, hexDump, keysFooter, mergeContent, mergeKeyPage,
   moveKeySelection, prettyJson, selectKey, stringViews, valueText,
   applyDraftEdit, draftChanges, draftProblem, keyDraftChangeCount, newKeyDraft, setKeyDraft,
-  deleteReview, newKeyAction, parseTtlInput,
+  deleteReview, newKeyAction, parseTtlInput, editableName, redisOperationDatabase,
   type DraftItem, type KeyDraft,
 } from '../src/utils/redisKeys.ts';
 
@@ -287,4 +287,22 @@ test('deleting asks with the names, ten at most', () => {
     title: 'Delete 12 keys?',
     description: 'k0, k1, k2, k3, k4, k5, k6, k7, k8, k9 and 2 more. The keys and their values are deleted from the server.',
   });
+});
+
+test('a rename starts from the exact name, and names that cannot be typed are not offered', () => {
+  assert.equal(editableName({ text: 'user:1' }), 'user:1');
+  assert.equal(editableName({ text: 'café' }), 'café');
+  assert.equal(editableName({ text: 'a\tb' }), null);
+  assert.equal(editableName({ text: 'line\nbreak' }), null);
+  assert.equal(editableName({ text: 'bell\u0007' }), null);
+  assert.equal(editableName({ base64: '/w==' }), null);
+});
+
+test('a Redis review names the database the operation targets', () => {
+  assert.equal(redisOperationDatabase({ kind: 'key_changes', payload: { db: 5, key: { text: 'k' } } }), '5');
+  assert.equal(redisOperationDatabase({ kind: 'key_action', payload: { action: 'delete', db: 7, keys: [] } }), '7');
+  assert.equal(redisOperationDatabase({ kind: 'redis_command', payload: { db: 0, line: 'SET a 1' } }), '0');
+  assert.equal(redisOperationDatabase({ kind: 'sql', payload: 'SELECT 1' }), null);
+  assert.equal(redisOperationDatabase({ kind: 'key_action', payload: { db: -1 } }), null);
+  assert.equal(redisOperationDatabase({ kind: 'key_action', payload: { db: '3' } }), null);
 });

@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { RowMutationBatch } from './rowMutations';
 import type { CreateTable, StructureChangeSet } from './structureEdits';
-import { bytesDisplay, type KeyAction, type KeyChangeSet } from './redisKeys';
+import { bytesDisplay, redisOperationDatabase, type KeyAction, type KeyChangeSet } from './redisKeys';
 import { useDatabaseStore } from '../store/databaseStore';
 import { connectionIdentity } from './connectionClarity';
 import { requestReview } from './actionReview';
@@ -44,7 +44,8 @@ export async function requestExecutionApproval(
   if (mode === 'Alert') {
     operation = structuredClone(operation);
     const connection = useDatabaseStore.getState().savedConnections.find(item => item.id === connectionId);
-    const target = connection ? connectionIdentity({ ...connection, database }).description : database;
+    // A Redis request names its own database; the connection's is only the sidebar's default.
+    const target = connection ? connectionIdentity({ ...connection, database: redisOperationDatabase(operation) ?? database }).description : database;
     const details = reviewDetails !== undefined ? reviewDetails
       : operation.kind === 'sql' ? operation.payload
       : operation.kind === 'structure_changes' ? `Change table: ${operation.payload.table}`
