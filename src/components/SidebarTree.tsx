@@ -2,9 +2,10 @@ import { useState, useMemo, useEffect } from 'react';
 import { useDatabaseStore, SidebarItem, SidebarItemType } from '../store/databaseStore';
 import { Layout, Eye, Code, FileCode, ChevronDown, ChevronRight, Search, Pin, PinOff, Settings, Plus } from 'lucide-react';
 import type { CSSProperties } from 'react';
-import { sidebarTableName, tableDisplayName } from '../utils/sqlIdentifiers';
+import { tableDisplayName } from '../utils/sqlIdentifiers';
+import { ALL_SCHEMAS, chooseSidebarSchema, sidebarEntries, sidebarSchemas as schemasIn } from '../utils/sidebarSchemas';
 import { RoutineDefinitionDialog, type RoutineDefinitionTarget } from './RoutineDefinitionDialog';
-import { engineCan, isReadOnlyPreview } from '../utils/connectionTypes';
+import { isReadOnlyPreview } from '../utils/connectionTypes';
 import { structureEditSupport } from '../utils/structureEdits';
 
 type TreeObject = SidebarItem & { label?: string };
@@ -128,6 +129,8 @@ export const SidebarTree = () => {
     savedConnections,
     sidebarSettings, 
     toggleSidebarSetting,
+    sidebarSchemas: chosenSchemas,
+    setSidebarSchema,
     pinnedItems, 
     togglePinnedItem,
     sidebarSearchTerm,
@@ -181,31 +184,28 @@ export const SidebarTree = () => {
   }), [sidebarAppearance.fontFamily, sidebarAppearance.fontSize]);
   const currentSettings = selectedConnectionId ? sidebarSettings[selectedConnectionId] : null;
 
+  const databaseType = savedConnections.find(connection => connection.id === selectedConnectionId)?.type;
+  const schemas = useMemo(
+    () => selectedConnectionId && databaseType ? schemasIn(sidebarItems[selectedConnectionId] || [], databaseType) : [],
+    [sidebarItems, selectedConnectionId, databaseType],
+  );
+  const chosenSchema = selectedConnectionId && databaseType
+    ? chooseSidebarSchema(chosenSchemas[selectedConnectionId], schemas, databaseType)
+    : ALL_SCHEMAS;
+
   const currentItems = useMemo(() => {
     if (!selectedConnectionId) return [];
-    let items: TreeObject[] = sidebarItems[selectedConnectionId] || [];
-    const databaseType = savedConnections.find(connection => connection.id === selectedConnectionId)?.type;
-    if (databaseType && engineCan(databaseType).schemas) {
-      items = items.map(item => {
-        const name = sidebarTableName(item.name, item.schema, databaseType);
-        const label = tableDisplayName(name, databaseType);
-        return { ...item, name, label: item.routine ? `${label}(${item.routine.arguments})` : label };
-      });
-    }
-    
-    // Apply settings filters
-    if (currentSettings) {
-      if (!currentSettings.showFunctions) {
-        items = items.filter(i => i.item_type !== 'Function' && i.item_type !== 'Procedure');
-      }
-      // Add more filters (system schemas, etc.) if needed
-    }
+    const loaded = sidebarItems[selectedConnectionId] || [];
+    let items: TreeObject[] = databaseType
+      ? sidebarEntries(loaded, databaseType, chosenSchema, sidebarSearchTerm)
+      : loaded.filter(item => item.name.toLowerCase().includes(sidebarSearchTerm.toLowerCase()));
 
-    if (!sidebarSearchTerm) return items;
-    
-    const term = sidebarSearchTerm.toLowerCase();
-    return items.filter(i => (i.label ?? i.name).toLowerCase().includes(term));
-  }, [sidebarItems, savedConnections, selectedConnectionId, sidebarSearchTerm, currentSettings]);
+    // Apply settings filters
+    if (currentSettings && !currentSettings.showFunctions) {
+      items = items.filter(i => i.item_type !== 'Function' && i.item_type !== 'Procedure');
+    }
+    return items;
+  }, [sidebarItems, databaseType, selectedConnectionId, chosenSchema, sidebarSearchTerm, currentSettings]);
 
   const sections = useMemo(() => {
     const grouped = {
@@ -394,7 +394,7 @@ export const SidebarTree = () => {
       </div>
 
       {/* Bottom Settings Bar */}
-      <div className="mt-auto border-t border-border bg-background p-1.5 flex items-center justify-between">
+      <div className="mt-auto border-t border-border bg-background p-1.5 flex items-center justify-between gap-2">
         <button 
           onClick={() => setSettingsOpen(!settingsOpen)}
           className={`p-1.5 rounded hover:bg-surface transition-colors ${settingsOpen ? 'text-accent' : 'text-text-muted'}`}
@@ -402,6 +402,18 @@ export const SidebarTree = () => {
         >
           <Settings size={14} />
         </button>
+        {schemas.length > 0 && (
+          <select
+            aria-label="Schema"
+            title="Schema shown in the sidebar"
+            value={chosenSchema}
+            onChange={event => setSidebarSchema(selectedConnectionId, event.target.value)}
+            className="min-w-0 max-w-[70%] truncate rounded border border-border bg-surface px-2 py-1 text-[11px] text-text-primary outline-none focus-visible:border-accent"
+          >
+            {schemas.map(schema => <option key={schema} value={schema}>{schema}</option>)}
+            <option value={ALL_SCHEMAS}>All schemas</option>
+          </select>
+        )}
         
         {settingsOpen && (
           <div className="absolute bottom-10 left-2 w-56 bg-surface border border-border-strong rounded-md shadow-2xl z-50 py-2 animate-in slide-in-from-bottom-2 duration-150">

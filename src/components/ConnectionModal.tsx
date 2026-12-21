@@ -16,6 +16,7 @@ import { resolveOpenTransactions } from '../utils/openTransactions';
 import { aiAccessAfterEnvironmentChange, effectiveAiAccess } from '../utils/aiConnectionPolicy';
 import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection, type ConnectionType, engineCan, isFileConnection } from '../utils/connectionTypes';
 import { SshHostVerification } from './SshHostVerification';
+import type { HostKeyCheck } from '../utils/sshHostTrust';
 
 const cn = (...inputs: any[]) => twMerge(clsx(inputs));
 const driverColor: Record<ConnectionType, string> = {
@@ -60,6 +61,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const [sshHost, setSshHost] = useState('');
   const [sshPort, setSshPort] = useState('22');
   const [sshFingerprint, setSshFingerprint] = useState('');
+  const [sshCheck, setSshCheck] = useState<HostKeyCheck | null>(null);
+  const [sshChecking, setSshChecking] = useState(false);
+  const [sshCheckError, setSshCheckError] = useState('');
   const [sshUser, setSshUser] = useState('');
   const [sshAuth, setSshAuth] = useState<'password' | 'key' | 'agent'>('password');
   const [sshPass, setSshPass] = useState('');
@@ -88,7 +92,8 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const { setActiveConnection, addConnection, updateConnection, savedConnections, tabs, prefilledConfig, setPrefilledConfig, connectionModalMode, setConnectionModalMode } = useDatabaseStore();
   const drafts = useRecoveryStore(state => state.drafts);
   const [testStatus, setTestStatus] = useState<{ result: 'success' | 'error'; fingerprint: string; target: string; message?: string } | null>(null);
-  const testFingerprint = JSON.stringify([editingId, selectedType, tag, host, port, user, password, database, rememberCredentials, sshEnabled, sshHost, sshPort, sshFingerprint, sshUser, sshAuth, sshPass, sshKey, sslEnabled, sslMode, sslCA, sslCert, sslKey]);
+  const testFingerprintFor = (sshHostKey: string) => JSON.stringify([editingId, selectedType, tag, host, port, user, password, database, rememberCredentials, sshEnabled, sshHost, sshPort, sshHostKey, sshUser, sshAuth, sshPass, sshKey, sslEnabled, sslMode, sslCA, sslCert, sslKey]);
+  const testFingerprint = testFingerprintFor(sshFingerprint);
   const currentTestStatus = testStatus?.fingerprint === testFingerprint ? testStatus : null;
   const identity = connectionIdentity({ name, type: selectedType, environment: tag, host, port: Number(port), database });
   const previousEnvironment = editingId ? savedConnections.find(connection => connection.id === editingId)?.environment : undefined;
@@ -130,6 +135,8 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     setSshHost('');
     setSshPort('22');
     setSshFingerprint('');
+    setSshCheck(null);
+    setSshCheckError('');
     setSshUser('');
     setSshAuth('password');
     setSshPass('');
@@ -184,6 +191,8 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       setSshHost(prefilledConfig.ssh_host || '');
       setSshPort(String(prefilledConfig.ssh_port || 22));
       setSshFingerprint(prefilledConfig.ssh_host_fingerprint || '');
+      setSshCheck(null);
+      setSshCheckError('');
       setSshUser(prefilledConfig.ssh_username || '');
       setSshAuth(prefilledConfig.ssh_auth_method || 'password');
       setSshKey(prefilledConfig.ssh_private_key_path || '');
@@ -202,7 +211,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     }
   }, [prefilledConfig, open, setPrefilledConfig]);
 
-  const getConfig = () => ({
+  const getConfig = (sshHostKey = sshFingerprint) => ({
     id: editingId || uuidv4(),
     name: name || 'Untitled Connection',
     db_type: selectedType,
@@ -218,7 +227,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     ssh_enabled: supportsSsh && sshEnabled,
     ssh_host: supportsSsh && sshEnabled ? sshHost.trim() || null : null,
     ssh_port: supportsSsh && sshEnabled ? Number(sshPort) : null,
-    ssh_host_fingerprint: supportsSsh && sshEnabled ? sshFingerprint || null : null,
+    ssh_host_fingerprint: supportsSsh && sshEnabled ? sshHostKey || null : null,
     ssh_username: supportsSsh && sshEnabled ? sshUser || null : null,
     ssh_auth_method: sshAuth,
     ssh_password: supportsSsh && sshEnabled && sshAuth !== 'agent' ? sshPass || null : null,
@@ -242,7 +251,6 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       if (supportsSsh && sshEnabled) {
         if (!sshHost.trim() || !sshUser.trim()) return 'Enter an SSH host and user.';
         if (!Number.isInteger(Number(sshPort)) || Number(sshPort) < 1 || Number(sshPort) > 65535) return 'Enter a valid SSH port (1-65535).';
-        if (!sshFingerprint) return 'Verify the SSH host fingerprint in the SSH settings before connecting.';
         if (sshAuth === 'key' && !sshKey.trim()) return 'Choose an SSH private key.';
       }
       if (!requiresVerifiedTls && sslEnabled && Boolean(sslCert) !== Boolean(sslKey)) return 'Choose both a client certificate and private key.';
@@ -258,9 +266,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     ssh_auth_method: sshAuth, ssh_private_key_path: sshKey,
   });
 
-  const canSaveMetadataOnly = (previous: typeof savedConnections[number] | undefined): boolean => {
+  const canSaveMetadataOnly = (previous: typeof savedConnections[number] | undefined, sshHostKey = sshFingerprint): boolean => {
     if (!previous || password || sshPass || connectionTargetChanged(previous, targetCandidate(previous))) return false;
-    if (supportsSsh && sshEnabled && (previous.ssh_host_fingerprint || '') !== sshFingerprint) return false;
+    if (supportsSsh && sshEnabled && (previous.ssh_host_fingerprint || '') !== sshHostKey) return false;
     if (Boolean(previous.rememberCredentials) !== (!isLocalFile && rememberCredentials)) return false;
     if (requiresVerifiedTls) return Boolean(previous.ssl_enabled) && previous.ssl_mode === 'verify-full' && (previous.ssl_ca_path || '') === sslCA;
     if (Boolean(previous.ssl_enabled) !== (!isLocalFile && sslEnabled)) return false;
@@ -294,17 +302,53 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     setError(null);
   };
 
+  const usesSsh = supportsSsh && sshEnabled && !isLocalFile;
+
+  const checkSshHost = async (): Promise<HostKeyCheck | null> => {
+    setSshChecking(true);
+    setSshCheck(null);
+    setSshCheckError('');
+    try {
+      const check = await invoke<HostKeyCheck>('inspect_ssh_host_key', {
+        host: sshHost.trim(), port: Number(sshPort), saved: sshFingerprint || null,
+      });
+      setSshCheck(check);
+      if (check.trust === 'known_hosts') setSshFingerprint(check.key);
+      return check;
+    } catch (err) {
+      setSshCheckError(String(err));
+      return null;
+    } finally {
+      setSshChecking(false);
+    }
+  };
+
+  /** The SSH key to trust for this attempt, or undefined when the user must answer first. */
+  const ensureSshTrust = async (): Promise<string | undefined> => {
+    if (!usesSsh) return '';
+    if (sshFingerprint) return sshFingerprint;
+    const check = await checkSshHost();
+    if (check?.trust === 'known_hosts') return check.key;
+    setError(check
+      ? 'Confirm the SSH server\'s key in the SSH section below.'
+      : 'The SSH server could not be checked. See the SSH section below.');
+    document.getElementById('ssh-host-verification')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return undefined;
+  };
+
   const handleTestConnection = async () => {
     const validationError = validateForm();
     if (validationError) { setError(validationError); return; }
     setLoading('test');
     setTestStatus(null);
     setError(null);
-    const fingerprint = testFingerprint;
+    const sshHostKey = await ensureSshTrust();
+    if (sshHostKey === undefined) { setLoading(null); return; }
+    const fingerprint = testFingerprintFor(sshHostKey || sshFingerprint);
     const target = identity.target;
     try {
       const shouldRemember = !isLocalFile && rememberCredentials;
-      await invoke('test_connection', { config: getConfig(), password: editingId && shouldRemember && !password ? null : password, rememberCredentials: shouldRemember });
+      await invoke('test_connection', { config: getConfig(sshHostKey), password: editingId && shouldRemember && !password ? null : password, rememberCredentials: shouldRemember });
       setTestStatus({ result: 'success', fingerprint, target });
     } catch (err: any) {
       console.error(err);
@@ -329,8 +373,10 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     setLoading('connect');
     setError(null);
     setTestStatus(null);
+    const sshHostKey = await ensureSshTrust();
+    if (sshHostKey === undefined) { setLoading(null); return; }
     try {
-      const config = getConfig();
+      const config = getConfig(sshHostKey);
       const shouldRemember = !isLocalFile && rememberCredentials;
       const savedConnection = {
         id: config.id,
@@ -358,7 +404,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
         aiEnabled: config.ai_enabled,
         rememberCredentials: shouldRemember,
       };
-      if (previous && canSaveMetadataOnly(previous)) {
+      if (previous && canSaveMetadataOnly(previous, sshHostKey)) {
         if (useDatabaseStore.getState().openConnectionIds.includes(previous.id)
           && config.safety_mode !== (previous.safetyMode || 'Silent')) {
           await invoke('set_connection_safety_mode', { connectionId: previous.id, mode: config.safety_mode });
@@ -818,20 +864,24 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           <div className="grid grid-cols-3 gap-3">
                             <div className="col-span-2 space-y-1.5">
                               <label htmlFor="ssh-host" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH Host</label>
-                              <input id="ssh-host" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshHost} onChange={(e) => { setSshHost(e.target.value); setSshFingerprint(''); }} />
+                              <input id="ssh-host" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshHost} onChange={(e) => { setSshHost(e.target.value); setSshFingerprint(''); setSshCheck(null); setSshCheckError(''); }} />
                             </div>
                             <div className="space-y-1.5">
                               <label htmlFor="ssh-port" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH Port</label>
-                              <input id="ssh-port" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPort} onChange={(e) => { setSshPort(e.target.value); setSshFingerprint(''); }} />
+                              <input id="ssh-port" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPort} onChange={(e) => { setSshPort(e.target.value); setSshFingerprint(''); setSshCheck(null); setSshCheckError(''); }} />
                             </div>
                           </div>
                           <SshHostVerification
                             key={JSON.stringify([editingId, sshHost, sshPort])}
                             host={sshHost.trim()}
                             port={Number(sshPort)}
-                            savedFingerprint={sshFingerprint}
+                            trustedKey={sshFingerprint}
+                            check={sshCheck}
+                            checking={sshChecking}
+                            error={sshCheckError}
                             disabled={Boolean(loading)}
-                            onVerify={(fingerprint) => { setSshFingerprint(fingerprint); setError(null); }}
+                            onCheck={() => void checkSshHost()}
+                            onTrust={(key) => { setSshFingerprint(key); setSshCheck(null); setError(null); }}
                           />
                           <div className="grid grid-cols-2 gap-3">
                             <div className="space-y-1.5">

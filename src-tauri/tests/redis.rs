@@ -9,13 +9,14 @@
 //! `deleting_a_list_item_removes_exactly_that_index`, 4 the console tests (1 only to switch to). No
 //! test writes to database 15; database 2 is left for checks by hand.
 use serde_json::{json, Value};
-use sqlmate_db_lib::core::connection_manager::{inspect_ssh_host_key, ConnectionManager};
+use sqlmate_db_lib::core::connection_manager::ConnectionManager;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
 use sqlmate_db_lib::core::key_value::{
     Bytes, KeyAction, KeyChange, KeyChangeSet, KeyContent, KeyRead, NewValue, ReadRequest, ScanRequest, StreamEntry,
 };
 use sqlmate_db_lib::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
 use sqlmate_db_lib::core::redis_console::{self, Class, ConsoleRequest};
+use sqlmate_db_lib::core::ssh_tunnel::inspect_host_key;
 use sqlmate_db_lib::core::{redis_adapter, redis_changes};
 use sqlmate_db_lib::core::ConnectionConfig;
 use std::collections::{HashMap, HashSet};
@@ -134,7 +135,7 @@ async fn connects_through_an_ssh_tunnel() {
         "host": "redis",
         "ssh_enabled": true, "ssh_host": "127.0.0.1", "ssh_port": SSH_PORT,
         "ssh_username": "tunnel", "ssh_auth_method": "password", "ssh_password": PASSWORD,
-        "ssh_host_fingerprint": inspect_ssh_host_key("127.0.0.1", SSH_PORT).await.unwrap()
+        "ssh_host_fingerprint": inspect_host_key("127.0.0.1", SSH_PORT, None, std::path::Path::new("")).await.unwrap().key
     }));
     let id = connect(&manager, config, PASSWORD).await.unwrap();
     let keyspace = manager.key_value_driver(&id).await.unwrap().keyspace().await.unwrap();

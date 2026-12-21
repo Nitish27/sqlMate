@@ -1,8 +1,12 @@
 //! SSH tunnels against a real server. Needs the smoke Compose stack and SQLMATE_SMOKE=1.
+use russh::keys::{HashAlg, PublicKey};
 use serde_json::{json, Value};
-use sqlmate_db_lib::core::connection_manager::{inspect_ssh_host_key, ConnectionManager};
+use sqlmate_db_lib::core::connection_manager::ConnectionManager;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
+use sqlmate_db_lib::core::ssh_tunnel::{find_host_key, inspect_host_key, saved_form, HostKeyCheck, HostTrust};
 use sqlmate_db_lib::core::ConnectionConfig;
+use std::path::Path;
+use std::process::Command;
 use sqlmate_db_lib::core::tab_session::{QueryEvent, QueryRun};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -21,7 +25,8 @@ async fn config(extra: Value) -> ConnectionConfig {
         "ssl_enabled": false, "ssh_enabled": true, "ssh_host": "127.0.0.1", "ssh_port": SSH_PORT,
         "ssh_username": "tunnel", "ssh_auth_method": "password",
         "ssh_password": "sqlmate-smoke-only", "safety_mode": "Silent",
-        "ssh_host_fingerprint": inspect_ssh_host_key("127.0.0.1", SSH_PORT).await.unwrap()
+        // No known_hosts file: the tests never depend on the keys of whoever runs them.
+        "ssh_host_fingerprint": inspect_host_key("127.0.0.1", SSH_PORT, None, Path::new("")).await.unwrap().key
     });
     config.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     serde_json::from_value(config).unwrap()
@@ -34,24 +39,87 @@ async fn connect(manager: &ConnectionManager, extra: Value) -> anyhow::Result<Uu
     Ok(id)
 }
 
+/// The smoke SSH server's key of this type, as a `known_hosts` line.
+fn scan(kind: &str) -> String {
+    let scanned = Command::new("ssh-keyscan").args(["-t", kind, "-p", "12222", "127.0.0.1"]).output().unwrap();
+    let lines = String::from_utf8(scanned.stdout).unwrap();
+    lines.lines().find(|line| !line.starts_with('#')).unwrap().to_string()
+}
+
+fn public(known_hosts_line: &str) -> PublicKey {
+    PublicKey::from_openssh(known_hosts_line.split_once(' ').unwrap().1).unwrap()
+}
+
+fn sha256(known_hosts_line: &str) -> String {
+    public(known_hosts_line).fingerprint(HashAlg::Sha256).to_string()
+}
+
+async fn check_with(known_hosts: &Path, contents: &str) -> HostKeyCheck {
+    std::fs::write(known_hosts, contents).unwrap();
+    inspect_host_key("127.0.0.1", SSH_PORT, None, known_hosts).await.unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires the smoke Compose stack"]
-async fn the_saved_fingerprint_of_existing_users_stays_valid() {
-    // Earlier versions saved the key that libssh2 prefers: ECDSA, then Ed25519, then RSA.
-    let keys = std::process::Command::new("ssh-keyscan")
-        .args(["-t", "ecdsa", "-p", "12222", "127.0.0.1"])
-        .output()
-        .unwrap();
-    let path = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(&path, keys.stdout).unwrap();
-    let listed = std::process::Command::new("ssh-keygen")
-        .args(["-l", "-f"])
-        .arg(path.path())
-        .output()
-        .unwrap();
-    let listed = String::from_utf8(listed.stdout).unwrap();
-    let observed = inspect_ssh_host_key("127.0.0.1", SSH_PORT).await.unwrap();
-    assert!(listed.contains(&observed), "{observed} is not in {listed}");
+async fn connections_saved_by_earlier_versions_still_sign_in() {
+    // Earlier versions saved only the fingerprint of the key libssh2 prefers: ECDSA.
+    let legacy = sha256(&scan("ecdsa"));
+    let check = inspect_host_key("127.0.0.1", SSH_PORT, Some(&legacy), Path::new("")).await.unwrap();
+    assert_eq!(check.trust, HostTrust::Saved);
+    let manager = ConnectionManager::new();
+    connect(&manager, json!({ "ssh_host_fingerprint": legacy })).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn known_hosts_decides_whether_to_ask() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("known_hosts");
+    let (ed25519, ecdsa) = (scan("ed25519"), scan("ecdsa"));
+
+    // Never seen: the server shows its Ed25519 key, as `ssh` asks for it.
+    let check = check_with(&file, "").await;
+    assert_eq!((check.trust, check.key), (HostTrust::Unknown, saved_form(&public(&ed25519))));
+    let check = check_with(&file, &format!("{ed25519}\n")).await;
+    assert_eq!((check.trust, check.key), (HostTrust::KnownHosts, saved_form(&public(&ed25519))));
+    // Only another type recorded: the server is asked for that type first.
+    let check = check_with(&file, &format!("{ecdsa}\n")).await;
+    assert_eq!((check.trust, check.key), (HostTrust::KnownHosts, saved_form(&public(&ecdsa))));
+
+    // Hashed host names, as OpenSSH writes them on many systems.
+    std::fs::write(&file, format!("{ed25519}\n")).unwrap();
+    assert!(Command::new("ssh-keygen").arg("-q").arg("-H").arg("-f").arg(&file).status().unwrap().success());
+    assert!(std::fs::read_to_string(&file).unwrap().starts_with("|1|"));
+    let check = inspect_host_key("127.0.0.1", SSH_PORT, None, &file).await.unwrap();
+    assert_eq!(check.trust, HostTrust::KnownHosts);
+
+    // Another key recorded under the server's name.
+    let other = std::fs::read_to_string(format!("{}.pub", make_key(&dir, "ed25519", ""))).unwrap();
+    let check = check_with(&file, &format!("[127.0.0.1]:{SSH_PORT} {other}")).await;
+    assert_eq!(check.trust, HostTrust::KnownHostsChanged);
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn an_administrator_fingerprint_of_any_key_type_is_found_and_signs_in() {
+    let manager = ConnectionManager::new();
+    for kind in ["ed25519", "ecdsa", "rsa"] {
+        let line = scan(kind);
+        let found = find_host_key("127.0.0.1", SSH_PORT, &sha256(&line)).await.unwrap();
+        assert_eq!(found, Some(saved_form(&public(&line))), "{kind}");
+        let check = inspect_host_key("127.0.0.1", SSH_PORT, found.as_deref(), Path::new("")).await.unwrap();
+        assert_eq!(check.trust, HostTrust::Saved, "{kind}");
+        // Sign-in asks the server for the saved key's type.
+        connect(&manager, json!({ "ssh_host_fingerprint": found })).await.unwrap_or_else(|error| panic!("{kind}: {error}"));
+    }
+    let nowhere = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    assert_eq!(find_host_key("127.0.0.1", SSH_PORT, nowhere).await.unwrap(), None);
+
+    let changed = format!("ssh-ed25519 {nowhere}");
+    let check = inspect_host_key("127.0.0.1", SSH_PORT, Some(&changed), Path::new("")).await.unwrap();
+    assert_eq!(check.trust, HostTrust::SavedChanged);
+    let error = connect(&manager, json!({ "ssh_host_fingerprint": changed })).await.unwrap_err();
+    assert!(error.to_string().contains("host key changed"), "{error}");
 }
 
 #[tokio::test]
