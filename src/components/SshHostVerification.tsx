@@ -1,88 +1,150 @@
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ShieldCheck } from 'lucide-react';
+import { describeHostKey, findFingerprint, hostKeyStep, type HostKeyCheck } from '../utils/sshHostTrust';
 
 interface SshHostVerificationProps {
   host: string;
   port: number;
-  savedFingerprint: string;
+  /** The key the connection trusts: saved with it, or trusted in this form. */
+  trustedKey: string;
+  check: HostKeyCheck | null;
+  checking: boolean;
+  error: string;
   disabled: boolean;
-  onVerify: (fingerprint: string) => void;
+  onCheck: () => void;
+  onTrust: (key: string) => void;
 }
 
-export function SshHostVerification({ host, port, savedFingerprint, disabled, onVerify }: SshHostVerificationProps) {
-  const [observed, setObserved] = useState('');
-  const [expected, setExpected] = useState('');
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState('');
-  const changed = Boolean(savedFingerprint && observed && observed !== savedFingerprint);
-  const needsReview = Boolean(observed && observed !== savedFingerprint);
-  const canCheck = Boolean(host.trim() && Number.isInteger(port) && port > 0 && port <= 65535);
+function KeyText({ hostKey }: { hostKey: string }) {
+  const { type, fingerprint } = describeHostKey(hostKey);
+  return <code className="break-all text-gray-200">{type ? `${type} ${fingerprint}` : fingerprint}</code>;
+}
 
-  const checkFingerprint = async () => {
-    setChecking(true);
-    setObserved('');
+export function SshHostVerification({
+  host, port, trustedKey, check, checking, error, disabled, onCheck, onTrust,
+}: SshHostVerificationProps) {
+  const [expected, setExpected] = useState('');
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState('');
+  const canCheck = Boolean(host.trim() && Number.isInteger(port) && port > 0 && port <= 65535);
+  const step = check ? hostKeyStep(check.trust) : null;
+
+  const trust = (key: string) => {
     setExpected('');
-    setError('');
+    setCompareError('');
+    onTrust(key);
+  };
+
+  const compare = async () => {
+    const fingerprint = findFingerprint(expected);
+    setCompareError('');
+    if (!fingerprint) {
+      setCompareError('Paste a fingerprint that starts with SHA256:.');
+      return;
+    }
+    if (check && describeHostKey(check.key).fingerprint === fingerprint) {
+      trust(check.key);
+      return;
+    }
+    // The administrator may have sent the fingerprint of another of the server's keys.
+    setComparing(true);
     try {
-      setObserved(await invoke<string>('inspect_ssh_host_key', { host, port }));
+      const key = await invoke<string | null>('find_ssh_host_key', { host, port, fingerprint });
+      if (key) trust(key);
+      else setCompareError('No key on this server has this fingerprint. Do not connect until your administrator confirms the server.');
     } catch (err) {
-      setError(String(err));
+      setCompareError(String(err));
     } finally {
-      setChecking(false);
+      setComparing(false);
     }
   };
 
   return (
-    <section aria-label="SSH host verification" className="space-y-2 rounded border border-[#333] bg-[#252525] p-3 text-xs">
+    <section id="ssh-host-verification" aria-label="SSH host verification" className="space-y-2 rounded border border-[#333] bg-[#252525] p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 font-medium text-gray-200">
           <ShieldCheck size={13} aria-hidden="true" /> SSH host verification
         </span>
         <button
           type="button"
-          disabled={disabled || checking || !canCheck}
-          onClick={() => void checkFingerprint()}
+          disabled={disabled || checking || comparing || !canCheck}
+          onClick={onCheck}
           className="rounded border border-[#444] px-2.5 py-1 text-gray-200 hover:bg-[#333] disabled:opacity-50"
         >
-          {checking ? 'Checking...' : 'Check fingerprint'}
+          {checking ? 'Checking...' : 'Check server key'}
         </button>
       </div>
       <div aria-live="polite" className="space-y-1 text-gray-400">
-        {savedFingerprint
-          ? <p>Trusted fingerprint: <code className="break-all text-gray-200">{savedFingerprint}</code></p>
-          : <p>Verify this server before SqlMate sends SSH credentials.</p>}
-        {observed && <p>Server fingerprint: <code className="break-all text-gray-200">{observed}</code></p>}
-        {changed && <p className="text-red-400">The host key changed. Connections are blocked until you verify the new key.</p>}
-        {observed && !needsReview && <p className="text-emerald-400">The server key matches the trusted fingerprint.</p>}
+        {!check && !trustedKey && (
+          <p>SqlMate checks the server's key before it sends SSH credentials. A key already in ~/.ssh/known_hosts is trusted without asking.</p>
+        )}
+        {!check && trustedKey && <p>Trusted key: <KeyText hostKey={trustedKey} /></p>}
+        {check?.trust === 'known_hosts' && (
+          <p className="text-emerald-400">Trusted from ~/.ssh/known_hosts: <KeyText hostKey={check.key} /></p>
+        )}
+        {check?.trust === 'saved' && (
+          <p className="text-emerald-400">The server's key matches the trusted key: <KeyText hostKey={check.key} /></p>
+        )}
+        {step === 'confirm' && check && (
+          <>
+            <p>Server key: <KeyText hostKey={check.key} /></p>
+            <p>This server is not in ~/.ssh/known_hosts. Trust its key only if you expected to reach this server. If your administrator gave you a fingerprint, compare it below instead.</p>
+          </>
+        )}
+        {step === 'changed' && check && (
+          <>
+            <p>Server key: <KeyText hostKey={check.key} /></p>
+            <p className="text-red-400">
+              {check.trust === 'saved_changed'
+                ? 'The server key changed since this connection was saved.'
+                : '~/.ssh/known_hosts has a different key for this server.'}
+              {' '}The server may have been reinstalled, or someone may be intercepting the connection. Connections are blocked until your administrator confirms the new key.
+            </p>
+          </>
+        )}
         {error && <p className="text-red-400">{error}</p>}
       </div>
-      {needsReview && (
+      {step === 'confirm' && check && (
+        <button
+          type="button"
+          disabled={disabled || comparing}
+          onClick={() => trust(check.key)}
+          className="rounded border border-blue-500/60 bg-blue-500/10 px-2.5 py-1 text-blue-300 hover:bg-blue-500/20 disabled:opacity-50"
+        >
+          Trust this key
+        </button>
+      )}
+      {(step === 'confirm' || step === 'changed') && (
         <div className="space-y-2">
           <label htmlFor="ssh-expected-fingerprint" className="block text-gray-300">
-            Enter the SHA256 fingerprint from your server administrator or another trusted source. Do not copy the value shown by the server above.
+            {step === 'changed' ? 'Fingerprint from your administrator' : 'Fingerprint from your administrator (optional)'}
           </label>
-          <input
-            id="ssh-expected-fingerprint"
-            className="w-full rounded border border-[#444] bg-[#1a1a1a] px-2 py-1.5 font-mono text-white"
-            placeholder="SHA256:..."
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={expected}
-            onChange={(event) => setExpected(event.target.value)}
-          />
-          {expected.trim() && expected.trim() !== observed && <p className="text-gray-400">The fingerprints do not match.</p>}
-          <button
-            type="button"
-            disabled={disabled || expected.trim() !== observed}
-            onClick={() => { onVerify(observed); setExpected(''); }}
-            className="rounded border border-[#444] px-2.5 py-1 text-gray-200 hover:bg-[#333] disabled:opacity-50"
-          >
-            {changed ? 'Replace trusted fingerprint' : 'Trust matching fingerprint'}
-          </button>
-          <p className="text-gray-400">The fingerprint is saved with the connection after a successful connection.</p>
+          <div className="flex gap-2">
+            <input
+              id="ssh-expected-fingerprint"
+              className="min-w-0 flex-1 rounded border border-[#444] bg-[#1a1a1a] px-2 py-1.5 font-mono text-white"
+              placeholder="SHA256:..."
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={expected}
+              onChange={(event) => { setExpected(event.target.value); setCompareError(''); }}
+            />
+            <button
+              type="button"
+              disabled={disabled || comparing || !expected.trim()}
+              onClick={() => void compare()}
+              className="rounded border border-[#444] px-2.5 py-1 text-gray-200 hover:bg-[#333] disabled:opacity-50"
+            >
+              {comparing ? 'Comparing...' : 'Compare'}
+            </button>
+          </div>
+          {compareError && <p className="text-red-400">{compareError}</p>}
         </div>
+      )}
+      {(step === 'confirm' || step === 'changed') && (
+        <p className="text-gray-500">The key is saved with the connection after a successful connection.</p>
       )}
     </section>
   );

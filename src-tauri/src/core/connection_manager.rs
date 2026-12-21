@@ -43,8 +43,18 @@ fn postgres_ssl_mode(config: &ConnectionConfig) -> Result<PgSslMode> {
     }
 }
 
-pub async fn inspect_ssh_host_key(host: &str, port: u16) -> Result<String> {
-    ssh_tunnel::inspect_host_key(host, port).await
+/// The key the SSH server shows, checked against the saved key or else `~/.ssh/known_hosts`.
+pub async fn inspect_ssh_host_key(
+    host: &str,
+    port: u16,
+    saved: Option<&str>,
+) -> Result<ssh_tunnel::HostKeyCheck> {
+    ssh_tunnel::inspect_host_key(host, port, saved, &ssh_tunnel::default_known_hosts()).await
+}
+
+/// The SSH server's key with this fingerprint, of any key type.
+pub async fn find_ssh_host_key(host: &str, port: u16, fingerprint: &str) -> Result<Option<String>> {
+    ssh_tunnel::find_host_key(host, port, fingerprint).await
 }
 
 fn revoke_ai_on_production_transition(
