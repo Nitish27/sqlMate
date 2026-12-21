@@ -39,6 +39,14 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      # The cache step keeps only Cargo's own build folders whole: it deletes every
+      # file elsewhere in target/, including the `.complete` marker DuckDB's build
+      # script leaves in target/duckdb-sources/<hash>/. The emptied folders it
+      # restores make that script fail ("Directory not empty") whenever it reruns,
+      # so drop them; the script unpacks its sources again in a few seconds.
+      - name: Remove DuckDB sources emptied by the cache
+        run: rm -rf src-tauri/target/duckdb-sources
+
       - name: Install frontend dependencies
         run: npm ci
 
