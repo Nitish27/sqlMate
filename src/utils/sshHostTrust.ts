@@ -15,7 +15,7 @@ const KEY_TYPE_NAMES: Record<string, string> = {
   'ssh-rsa': 'RSA',
 };
 
-/** A key as `ssh-keygen -l` shows it. Keys saved before 0.23.1 are a fingerprint alone, with no type. */
+/** A key as `ssh-keygen -l` shows it. Keys saved before 0.23.0 are a fingerprint alone, with no type. */
 export function describeHostKey(key: string): { type: string | null; fingerprint: string } {
   const [first = '', ...rest] = key.trim().split(/\s+/);
   if (rest.length === 0) return { type: null, fingerprint: first };

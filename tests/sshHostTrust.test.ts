@@ -8,7 +8,7 @@ test('a key shows its type the way ssh-keygen names it', () => {
   assert.deepEqual(describeHostKey(`ssh-ed25519 ${FINGERPRINT}`), { type: 'ED25519', fingerprint: FINGERPRINT });
   assert.deepEqual(describeHostKey(`ecdsa-sha2-nistp384 ${FINGERPRINT}`), { type: 'ECDSA', fingerprint: FINGERPRINT });
   assert.deepEqual(describeHostKey(`ssh-rsa ${FINGERPRINT}`), { type: 'RSA', fingerprint: FINGERPRINT });
-  // Saved by versions before 0.23.1: the fingerprint alone.
+  // Saved by versions before 0.23.0: the fingerprint alone.
   assert.deepEqual(describeHostKey(` ${FINGERPRINT} `), { type: null, fingerprint: FINGERPRINT });
 });
 

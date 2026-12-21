@@ -42,7 +42,7 @@ const KEY_TYPES: [Algorithm; 5] = [
     Algorithm::Rsa { hash: None },
 ];
 
-/// Versions before 0.23.1 saved only the fingerprint of the key libssh2 prefers: ECDSA, then
+/// Versions before 0.23.0 saved only the fingerprint of the key libssh2 prefers: ECDSA, then
 /// Ed25519, then RSA. Asking in that order shows those connections the key they saved.
 const LEGACY_KEY_TYPES: [Algorithm; 5] = [
     Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 },
@@ -88,7 +88,7 @@ fn known_first(known: &[PublicKey]) -> Vec<Algorithm> {
 enum SavedKey<'a> {
     /// `<key type> SHA256:<hash>`, such as `ssh-ed25519 SHA256:...`.
     Pinned { key_type: Algorithm, fingerprint: &'a str },
-    /// `SHA256:<hash>` alone, as versions before 0.23.1 saved it.
+    /// `SHA256:<hash>` alone, as versions before 0.23.0 saved it.
     Legacy(&'a str),
 }
 
