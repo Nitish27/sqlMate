@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { RowMutationBatch } from './rowMutations';
 import type { CreateTable, StructureChangeSet } from './structureEdits';
+import { bytesDisplay, redisOperationDatabase, type KeyAction, type KeyChangeSet } from './redisKeys';
 import { useDatabaseStore } from '../store/databaseStore';
 import { connectionIdentity } from './connectionClarity';
 import { requestReview } from './actionReview';
@@ -12,7 +13,16 @@ export type ExecutionOperation =
   | { kind: 'create_database'; payload: string }
   | { kind: 'csv_import' | 'sql_import'; payload: Record<string, unknown> }
   | { kind: 'structure_changes'; payload: StructureChangeSet }
-  | { kind: 'create_table'; payload: CreateTable };
+  | { kind: 'create_table'; payload: CreateTable }
+  | { kind: 'key_changes'; payload: KeyChangeSet }
+  | { kind: 'key_action'; payload: KeyAction }
+  | { kind: 'redis_command'; payload: { db: number; line: string } };
+
+function keyActionSummary(action: KeyAction): string {
+  if (action.action === 'create') return `Create key: ${bytesDisplay(action.key)}`;
+  if (action.action === 'rename') return `Rename key: ${bytesDisplay(action.from)} to ${bytesDisplay(action.to)}`;
+  return `Delete ${action.keys.length === 1 ? 'key' : `${action.keys.length} keys`}: ${action.keys.slice(0, 10).map(bytesDisplay).join(', ')}`;
+}
 
 export async function requestExecutionApproval(
   connectionId: string,
@@ -34,16 +44,20 @@ export async function requestExecutionApproval(
   if (mode === 'Alert') {
     operation = structuredClone(operation);
     const connection = useDatabaseStore.getState().savedConnections.find(item => item.id === connectionId);
-    const target = connection ? connectionIdentity({ ...connection, database }).description : database;
+    // A Redis request names its own database; the connection's is only the sidebar's default.
+    const target = connection ? connectionIdentity({ ...connection, database: redisOperationDatabase(operation) ?? database }).description : database;
     const details = reviewDetails !== undefined ? reviewDetails
       : operation.kind === 'sql' ? operation.payload
       : operation.kind === 'structure_changes' ? `Change table: ${operation.payload.table}`
       : operation.kind === 'create_table' ? `Create table: ${operation.payload.name}`
       : operation.kind === 'row_changes' ? `Table: ${operation.payload.table_name}\n${operation.payload.changes.map(change => change.kind).join(', ')}`
       : operation.kind === 'create_database' ? `Create database: ${operation.payload}`
+      : operation.kind === 'key_changes' ? `Change key: ${bytesDisplay(operation.payload.key)}`
+      : operation.kind === 'key_action' ? keyActionSummary(operation.payload)
+      : operation.kind === 'redis_command' ? operation.payload.line
       : `${operation.kind === 'csv_import' ? 'Import CSV' : 'Import SQL'}: ${String(operation.payload.file_path || '')}`;
     if (await requestReview({ title: 'Review database operation', description: target, details,
-      actions: [{ id: 'run', label: operation.kind === 'sql' ? action : 'Approve operation' }],
+      actions: [{ id: 'run', label: operation.kind === 'sql' || operation.kind === 'redis_command' ? action : 'Approve operation' }],
     }) !== 'run') {
       throw new Error('Execution cancelled');
     }

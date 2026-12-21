@@ -102,3 +102,20 @@ test('quick open rejects stale targets rather than using an old connection or da
   assert.equal(resolveQuickOpenTarget(saved, { ...state, openConnectionIds: ['remote'] }), null);
   assert.equal(resolveQuickOpenTarget(saved, state)?.kind, 'saved');
 });
+
+test('quick open names a Redis keys tab by its database label', () => {
+  const items = buildQuickOpenItems({
+    ...state,
+    activeConnectionId: 'cache',
+    activeDatabase: '0',
+    openConnectionIds: ['cache'],
+    savedConnections: [{ id: 'cache', name: 'Cache', type: 'Redis', database: '0', host: 'localhost' }],
+    sidebarItems: {},
+    tabs: [{ id: 'keys-3', type: 'keys', title: 'db3', connectionId: 'cache', database: '3', keyPattern: '*' }],
+    savedQueries: [],
+    queryHistory: [],
+  });
+  const tab = items.find(item => item.id === 'tab:keys-3');
+  assert.equal(tab.detail, 'Open tab | Cache / db3');
+  assert.equal(tab.database, '3');
+});

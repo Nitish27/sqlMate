@@ -1,8 +1,9 @@
 {
-  "Postgres": {"writes": true, "filters": true, "explain": true, "parameters": true, "transfer": true, "compare": true, "ai": true, "createDatabase": true, "ssh": true, "schemas": true, "file": false, "parquet": false},
-  "MySql": {"writes": true, "filters": true, "explain": true, "parameters": true, "transfer": true, "compare": true, "ai": true, "createDatabase": true, "ssh": true, "schemas": false, "file": false, "parquet": false},
-  "Sqlite": {"writes": true, "filters": true, "explain": true, "parameters": true, "transfer": true, "compare": true, "ai": true, "createDatabase": false, "ssh": false, "schemas": false, "file": true, "parquet": false},
-  "DuckDb": {"writes": true, "filters": true, "explain": true, "parameters": true, "transfer": true, "compare": false, "ai": true, "createDatabase": false, "ssh": false, "schemas": true, "file": true, "parquet": true},
-  "SqlServer": {"writes": false, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": false, "schemas": true, "file": false, "parquet": false},
-  "ClickHouse": {"writes": false, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": false, "schemas": false, "file": false, "parquet": false}
+  "Postgres": {"model": "sql", "writes": true, "filters": true, "explain": true, "parameters": true, "transfer": true, "compare": true, "ai": true, "createDatabase": true, "ssh": true, "schemas": true, "file": false, "parquet": false},
+  "MySql": {"model": "sql", "writes": true, "filters": true, "explain": true, "parameters": true, "transfer": true, "compare": true, "ai": true, "createDatabase": true, "ssh": true, "schemas": false, "file": false, "parquet": false},
+  "Sqlite": {"model": "sql", "writes": true, "filters": true, "explain": true, "parameters": true, "transfer": true, "compare": true, "ai": true, "createDatabase": false, "ssh": false, "schemas": false, "file": true, "parquet": false},
+  "DuckDb": {"model": "sql", "writes": true, "filters": true, "explain": true, "parameters": true, "transfer": true, "compare": false, "ai": true, "createDatabase": false, "ssh": false, "schemas": true, "file": true, "parquet": true},
+  "SqlServer": {"model": "sql", "writes": false, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": false, "schemas": true, "file": false, "parquet": false},
+  "ClickHouse": {"model": "sql", "writes": false, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": false, "schemas": false, "file": false, "parquet": false},
+  "Redis": {"model": "keyValue", "writes": true, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": true, "schemas": false, "file": false, "parquet": false}
 }

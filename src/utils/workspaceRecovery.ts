@@ -1,6 +1,6 @@
 import type { Tab } from '../store/databaseStore';
 
-export type RecoveryTab = Pick<Tab, 'id' | 'type' | 'title' | 'connectionId' | 'database' | 'tableName' | 'query' | 'savedQueryId' | 'originTabId' | 'filters' | 'isFilterVisible'>;
+export type RecoveryTab = Pick<Tab, 'id' | 'type' | 'title' | 'connectionId' | 'database' | 'tableName' | 'query' | 'savedQueryId' | 'originTabId' | 'filters' | 'isFilterVisible' | 'keyPattern' | 'keyType'>;
 
 export interface RecoverySnapshot {
   version: 1;
@@ -19,12 +19,31 @@ const record = (value: unknown): Record<string, unknown> | null =>
 const optionalString = (value: unknown, max: number): string | undefined =>
   typeof value === 'string' && value.length <= max ? value : undefined;
 
+/** A keys tab carries its own Redis database index and filter; a malformed one is dropped. */
+function keysTabDescriptor(tab: Record<string, unknown>, id: string, connectionId: string): RecoveryTab | null {
+  const database = optionalString(tab.database, 16);
+  if (!database || !/^\d+$/.test(database)) return null;
+  const keyPattern = optionalString(tab.keyPattern, 4096);
+  const keyType = optionalString(tab.keyType, 64);
+  if ((tab.keyPattern !== undefined && keyPattern === undefined) || (tab.keyType !== undefined && keyType === undefined)) return null;
+  return {
+    id,
+    connectionId,
+    type: 'keys',
+    title: optionalString(tab.title, 2048) || `db${database}`,
+    database,
+    ...(keyPattern !== undefined ? { keyPattern } : {}),
+    ...(keyType !== undefined ? { keyType } : {}),
+  };
+}
+
 function tabDescriptor(value: unknown): RecoveryTab | null {
   const tab = record(value);
-  if (!tab || (tab.type !== 'table' && tab.type !== 'query')) return null;
+  if (!tab || (tab.type !== 'table' && tab.type !== 'query' && tab.type !== 'keys')) return null;
   const id = optionalString(tab.id, 128);
   const connectionId = optionalString(tab.connectionId, 128);
   if (!id || !connectionId) return null;
+  if (tab.type === 'keys') return keysTabDescriptor(tab, id, connectionId);
   const tableName = optionalString(tab.tableName, 2048);
   if (tab.type === 'table' && !tableName) return null;
   const originTabId = tab.type === 'table' ? optionalString(tab.originTabId, 128) : undefined;

@@ -23,3 +23,9 @@ test('database keyboard selection wraps and stays safe for empty results', () =>
   assert.equal(moveDatabaseSelection(2, 3, 1), 0);
   assert.equal(moveDatabaseSelection(0, 0, 1), 0);
 });
+
+test('database search can match the shown label instead of the name', () => {
+  const label = database => `db${database}`;
+  assert.deepEqual(filterDatabases(['0', '3', '12'], 'DB1', label), ['12']);
+  assert.deepEqual(filterDatabases(['0', '3', '12'], '', label), ['0', '3', '12']);
+});

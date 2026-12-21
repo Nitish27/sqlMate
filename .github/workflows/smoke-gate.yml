@@ -39,6 +39,14 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      # The cache step keeps only Cargo's own build folders whole: it deletes every
+      # file elsewhere in target/, including the `.complete` marker DuckDB's build
+      # script leaves in target/duckdb-sources/<hash>/. The emptied folders it
+      # restores make that script fail ("Directory not empty") whenever it reruns,
+      # so drop them; the script unpacks its sources again in a few seconds.
+      - name: Remove DuckDB sources emptied by the cache
+        run: rm -rf src-tauri/target/duckdb-sources
+
       - name: Install frontend dependencies
         run: npm ci
 
@@ -54,10 +62,10 @@ jobs:
       - name: Start disposable databases and SSH server
         run: docker compose -f smoke/compose.yml up -d --build --wait
 
-      - name: Run PostgreSQL, MySQL, MariaDB and SSH tunnel smoke tests
+      - name: Run PostgreSQL, MySQL, MariaDB, Redis and SSH tunnel smoke tests
         env:
           SQLMATE_SMOKE: "1"
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import --test sessions --test ssh_tunnel --test structure_edit -- --ignored --skip benchmark
+        run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import --test sessions --test ssh_tunnel --test structure_edit --test redis -- --ignored --skip benchmark
 
       - name: Stop disposable databases
         if: always()

@@ -1,6 +1,10 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
 use crate::core::drivers::Page;
+use crate::core::execution_policy::{self, ExecutionPolicy, Operation};
+use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::redis_changes;
+use crate::core::redis_console::{self, Class, CommandDoc, ConsoleClass, ConsoleReply, ConsoleRequest, MAX_REPLY_LINES};
 use crate::core::structure_edit::{self, CreateTable, Plan, StructureChangeSet};
 use crate::core::tab_session::{self, Emit, QueryEvent, QueryRun};
 use crate::core::{
@@ -12,7 +16,9 @@ use crate::exporter::table_export::{export_table, Format, Selection};
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use sqlx::postgres::types::Oid;
+use std::collections::HashMap;
 use std::time::Instant;
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -40,7 +46,7 @@ impl QueryEngine {
     ) -> Result<QueryPlanResult> {
         let database_type = manager.get_config(connection_id).await?.db_type.name().to_string();
         let start = Instant::now();
-        let plan = manager.driver(connection_id).await?.explain(sql).await?;
+        let plan = manager.sql_driver(connection_id).await?.explain(sql).await?;
         Ok(QueryPlanResult {
             database_type,
             plan,
@@ -63,7 +69,7 @@ impl QueryEngine {
         if run.parameters.is_some() {
             return Err(anyhow!("Query parameters are not supported for this connection"));
         }
-        let driver = manager.driver(&run.connection_id).await?;
+        let driver = manager.sql_driver(&run.connection_id).await?;
         let result = tokio::select! {
             biased;
             _ = token.cancelled() => return Ok(()),
@@ -93,7 +99,7 @@ impl QueryEngine {
         page_size: Option<u32>,
     ) -> Result<QueryResult> {
         let page = Page { number: page, size: page_size };
-        manager.driver(connection_id).await?.query(sql, page, true).await
+        manager.sql_driver(connection_id).await?.query(sql, page, true).await
     }
 
     pub async fn execute_query(
@@ -104,7 +110,7 @@ impl QueryEngine {
         page_size: Option<u32>,
     ) -> Result<QueryResult> {
         let page = Page { number: page, size: page_size };
-        manager.driver(connection_id).await?.query(sql, page, false).await
+        manager.sql_driver(connection_id).await?.query(sql, page, false).await
     }
 
     pub async fn create_database(
@@ -126,7 +132,7 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<String>> {
-        manager.driver(connection_id).await?.tables().await
+        manager.sql_driver(connection_id).await?.tables().await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -152,7 +158,7 @@ impl QueryEngine {
             primary_keys,
             seek_after,
         };
-        manager.driver(connection_id).await?.table_data(&browse).await
+        manager.sql_driver(connection_id).await?.table_data(&browse).await
     }
 
     pub async fn get_table_count(
@@ -161,7 +167,7 @@ impl QueryEngine {
         table_name: &str,
         filters: Vec<FilterConfig>,
     ) -> Result<u64> {
-        manager.driver(connection_id).await?.count(table_name, &filters).await
+        manager.sql_driver(connection_id).await?.count(table_name, &filters).await
     }
 
     pub async fn get_table_metadata(
@@ -169,14 +175,14 @@ impl QueryEngine {
         connection_id: &Uuid,
         table_name: &str,
     ) -> Result<TableMetadata> {
-        manager.driver(connection_id).await?.metadata(table_name).await
+        manager.sql_driver(connection_id).await?.metadata(table_name).await
     }
 
     pub async fn get_ai_schema_tables(
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<AiSchemaTable>> {
-        manager.driver(connection_id).await?.ai_tables().await
+        manager.sql_driver(connection_id).await?.ai_tables().await
     }
 
     pub async fn get_table_structure(
@@ -184,7 +190,7 @@ impl QueryEngine {
         connection_id: &Uuid,
         table_name: &str,
     ) -> Result<TableStructure> {
-        manager.driver(connection_id).await?.structure(table_name).await
+        manager.sql_driver(connection_id).await?.structure(table_name).await
     }
 
     /// The SQL a set of structure changes would run, read from the table as it is now.
@@ -194,7 +200,7 @@ impl QueryEngine {
         set: &StructureChangeSet,
     ) -> Result<Plan> {
         let dialect = Dialect::of(manager, connection_id).await?;
-        let live = manager.driver(connection_id).await?.structure(&set.table).await?;
+        let live = manager.sql_driver(connection_id).await?.structure(&set.table).await?;
         structure_edit::plan(dialect, &live, set)
     }
 
@@ -206,7 +212,7 @@ impl QueryEngine {
         set: &StructureChangeSet,
     ) -> Result<()> {
         let dialect = Dialect::of(manager, connection_id).await?;
-        let driver = manager.driver(connection_id).await?;
+        let driver = manager.sql_driver(connection_id).await?;
         let live = driver.structure(&set.table).await?;
         if structure_edit::fingerprint(&live) != set.base {
             bail!("The table changed since you started editing. Reload it and make your changes again.");
@@ -230,7 +236,7 @@ impl QueryEngine {
         spec: &CreateTable,
     ) -> Result<String> {
         let plan = Self::plan_create_table(manager, connection_id, spec).await?;
-        manager.driver(connection_id).await?.apply_ddl(&plan.statements).await.map_err(in_use)?;
+        manager.sql_driver(connection_id).await?.apply_ddl(&plan.statements).await.map_err(in_use)?;
         Ok(plan.table)
     }
 
@@ -261,7 +267,111 @@ impl QueryEngine {
         manager: &ConnectionManager,
         connection_id: &Uuid,
     ) -> Result<Vec<SidebarItem>> {
-        manager.driver(connection_id).await?.sidebar().await
+        manager.sql_driver(connection_id).await?.sidebar().await
+    }
+
+    /// The databases of a connection with keys and values, and how many keys each holds.
+    pub async fn get_keyspace(manager: &ConnectionManager, connection_id: &Uuid) -> Result<Keyspace> {
+        let read = async { manager.key_value_driver(connection_id).await?.keyspace().await };
+        manager.until_closed(connection_id, read).await
+    }
+
+    pub async fn scan_keys(manager: &ConnectionManager, connection_id: &Uuid, request: &ScanRequest) -> Result<KeyPage> {
+        let read = async { manager.key_value_driver(connection_id).await?.scan(request).await };
+        manager.until_closed(connection_id, read).await
+    }
+
+    pub async fn read_key(manager: &ConnectionManager, connection_id: &Uuid, request: &ReadRequest) -> Result<KeyRead> {
+        let read = async { manager.key_value_driver(connection_id).await?.read(request).await };
+        manager.until_closed(connection_id, read).await
+    }
+
+    /// Not cut short by a disconnect, as other writes: `EXEC` may already be on its way.
+    pub async fn apply_key_changes(manager: &ConnectionManager, connection_id: &Uuid, set: &KeyChangeSet) -> Result<()> {
+        manager.key_value_driver(connection_id).await?.apply(set).await
+    }
+
+    pub async fn apply_key_action(manager: &ConnectionManager, connection_id: &Uuid, action: &KeyAction) -> Result<()> {
+        manager.key_value_driver(connection_id).await?.act(action).await
+    }
+
+    async fn redis_class(manager: &ConnectionManager, connection_id: &Uuid, args: &[Vec<u8>]) -> Result<Class> {
+        let session = manager.redis_session(connection_id).await?;
+        let flags = match args.first() {
+            Some(name) => session.command_flags(&String::from_utf8_lossy(name)).await,
+            None => None,
+        };
+        Ok(redis_console::classify(args, flags.as_ref()))
+    }
+
+    /// Whether a console line reads, writes or is refused, by the server's own command flags.
+    pub async fn classify_redis_command(manager: &ConnectionManager, connection_id: &Uuid, line: &str) -> Result<ConsoleClass> {
+        let args = redis_console::parse_line(line)?;
+        Ok(Self::redis_class(manager, connection_id, &args).await?.into())
+    }
+
+    /// Runs one console line. Classified again here, whatever the interface decided: writes need
+    /// the safety mode's consent, reads never do, refused commands never run. Stop (through
+    /// `active_queries`), closing the tab, switching to Read-only or closing the connection closes
+    /// the tab's console connection.
+    pub async fn run_redis_command(
+        manager: &ConnectionManager,
+        policy: &ExecutionPolicy,
+        active_queries: &Mutex<HashMap<Uuid, CancellationToken>>,
+        connection_id: Uuid,
+        request: &ConsoleRequest,
+        expected_database: &str,
+        approval_token: Option<Uuid>,
+    ) -> std::result::Result<ConsoleReply, String> {
+        let args = redis_console::parse_line(&request.line).map_err(|e| e.to_string())?;
+        if args.is_empty() {
+            return Err("Enter a command.".into());
+        }
+        match Self::redis_class(manager, &connection_id, &args).await.map_err(|e| e.to_string())? {
+            Class::Refused(reason) => return Err(reason),
+            Class::Read { .. } => {}
+            // The guard covers the check, not the wait: a console command can block for ever on
+            // its tab's own connection, and must not stop the user from raising protection or
+            // switching the sidebar's database meanwhile.
+            Class::Write => {
+                let operation = Operation::RedisCommand(serde_json::json!({ "db": request.db, "line": request.line }));
+                drop(execution_policy::authorize_execution(manager, policy, connection_id, expected_database, &operation, approval_token).await?);
+            }
+        }
+        let session = manager.redis_session(&connection_id).await.map_err(|e| e.to_string())?;
+        let token = manager.query_token(&connection_id).await;
+        active_queries.lock().await.insert(request.query_id, token.clone());
+        let started = Instant::now();
+        let reply = tokio::select! {
+            reply = session.console_command(request.session_id, request.db, &args) => Some(reply),
+            _ = token.cancelled() => None,
+        };
+        active_queries.lock().await.remove(&request.query_id);
+        let Some(reply) = reply else {
+            session.close_console(&request.session_id).await;
+            return Err("Cancelled".into());
+        };
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let (text, truncated) = match reply {
+            Ok(value) => redis_console::reply_text(&value, redis_console::raw_reply(&args), MAX_REPLY_LINES),
+            Err(error) => {
+                // An error reply is shown like any reply, as redis-cli does.
+                let server = error.downcast_ref::<redis::RedisError>().and_then(|error| Some(redis_console::error_text(error.code()?, error.detail())));
+                (server.ok_or_else(|| error.to_string())?, false)
+            }
+        };
+        Ok(ConsoleReply { text, truncated, elapsed_ms })
+    }
+
+    /// The commands a key action will send, for review: the same plan the driver runs.
+    pub async fn plan_key_action(manager: &ConnectionManager, connection_id: &Uuid, action: &KeyAction) -> Result<KeyPlan> {
+        let session = manager.redis_session(connection_id).await?;
+        Ok(redis_changes::plan_action_for(action, session.has_unlink())?.display)
+    }
+
+    pub async fn redis_command_docs(manager: &ConnectionManager, connection_id: &Uuid) -> Result<Vec<CommandDoc>> {
+        let docs = async { manager.redis_session(connection_id).await?.command_docs().await };
+        manager.until_closed(connection_id, docs).await
     }
 
     pub async fn get_postgres_routine_definition(
@@ -307,7 +417,7 @@ impl QueryEngine {
         table_name: &str,
         schema: Option<&str>,
     ) -> Result<Vec<String>> {
-        manager.driver(connection_id).await?.completion_columns(table_name, schema).await
+        manager.sql_driver(connection_id).await?.completion_columns(table_name, schema).await
     }
 }
 

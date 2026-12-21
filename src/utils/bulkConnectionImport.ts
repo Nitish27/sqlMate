@@ -5,9 +5,10 @@ const MAX_INPUT_LENGTH = 128_000;
 const tlsModes = ['disable', 'prefer', 'require', 'verify-ca', 'verify-full'] as const;
 
 export interface BulkConnectionProfile {
-  type: 'Postgres' | 'MySql';
+  type: 'Postgres' | 'MySql' | 'Redis';
   host: string;
   port: number;
+  /** Empty for a Redis server that signs in as `default`. */
   username: string;
   database?: string;
   ssl_mode: typeof tlsModes[number];
@@ -27,16 +28,19 @@ export const BULK_TLS_LABELS: Record<BulkConnectionProfile['ssl_mode'], string> 
   'verify-full': 'Verify server identity',
 };
 
-const defaultPort = (type: SavedConnection['type']) => type === 'Postgres' ? 5432 : 3306;
+const defaultPort = (type: SavedConnection['type']) => type === 'Postgres' ? 5432 : type === 'Redis' ? 6379 : 3306;
+const defaultUser = (type: SavedConnection['type']) => type === 'Postgres' ? 'postgres' : type === 'Redis' ? 'default' : 'root';
+const defaultDatabase = (type: SavedConnection['type']) => type === 'Postgres' ? 'postgres' : type === 'Redis' ? '0' : '';
+const bulkTypes: ReadonlyArray<SavedConnection['type']> = ['Postgres', 'MySql', 'Redis'];
 const normalizeHost = (host: string) => host.replace(/^\[(.*)\]$/, '$1').toLowerCase();
 const targetKey = (connection: Pick<SavedConnection, 'type' | 'host' | 'port' | 'username' | 'database'>) => JSON.stringify([
   connection.type, normalizeHost(connection.host || 'localhost'), connection.port || defaultPort(connection.type),
-  connection.username || (connection.type === 'Postgres' ? 'postgres' : 'root'),
-  connection.database || (connection.type === 'Postgres' ? 'postgres' : ''),
+  connection.username || defaultUser(connection.type),
+  connection.database || defaultDatabase(connection.type),
 ]);
 
 const savedBulkConnectionTargets = (connections: SavedConnection[]) => new Set(
-  connections.filter(connection => !connection.ssh_enabled && (connection.type === 'Postgres' || connection.type === 'MySql')).map(targetKey),
+  connections.filter(connection => !connection.ssh_enabled && bulkTypes.includes(connection.type)).map(targetKey),
 );
 
 export function newBulkConnectionProfiles(profiles: BulkConnectionProfile[], saved: SavedConnection[]) {
@@ -56,8 +60,9 @@ function parseProfile(input: string): RowResult {
   const scheme = /^([a-z][a-z\d+.-]*):/i.exec(input)?.[1].toLowerCase();
   if (!scheme) return invalid('Use a connection URL, one per line.');
   const type = ['postgres', 'postgresql'].includes(scheme) ? 'Postgres'
-    : ['mysql', 'mariadb'].includes(scheme) ? 'MySql' : null;
-  if (!type) return { status: 'unsupported', reason: 'Only PostgreSQL, MySQL and MariaDB URLs are supported.' };
+    : ['mysql', 'mariadb'].includes(scheme) ? 'MySql'
+    : ['redis', 'rediss'].includes(scheme) ? 'Redis' : null;
+  if (!type) return { status: 'unsupported', reason: 'Only PostgreSQL, MySQL, MariaDB and Redis URLs are supported.' };
 
   try {
     // Read the original path so URL normalization cannot silently change the database name.
@@ -72,6 +77,7 @@ function parseProfile(input: string): RowResult {
     const username = decodeURIComponent(url.username);
     const databasePath = path[1]?.slice(1) ?? '';
     const database = decodeURIComponent(databasePath);
+    if (type === 'Redis') return parseRedisProfile(url, scheme === 'rediss', host, port, username, database);
     if (!username || !visibleIdentifier(username)) return invalid('A valid database username is required.');
     if (databasePath.includes('/') || !visibleIdentifier(database) || database === '.' || database === '..') {
       return invalid('Use a single database name.');
@@ -90,6 +96,14 @@ function parseProfile(input: string): RowResult {
   } catch {
     return invalid('Invalid connection URL. Check the address, port and percent encoding.');
   }
+}
+
+/** The user is optional (Redis signs in as `default`), the database is a number, and TLS comes from the scheme. */
+function parseRedisProfile(url: URL, tls: boolean, host: string, port: number, username: string, database: string): RowResult {
+  if (username && !visibleIdentifier(username)) return invalid('Use a valid Redis username, or none.');
+  if (database && !/^\d+$/.test(database)) return invalid('A Redis database is a number, such as 0.');
+  if ([...url.searchParams.keys()].length) return invalid('Redis URLs take no options. Configure them in the connection editor.');
+  return { status: 'ready', profile: { type: 'Redis', host, port, username, database: database || '0', ssl_mode: tls ? 'verify-full' : 'disable' } };
 }
 
 export function previewBulkConnections(input: string, saved: SavedConnection[]): { rows: BulkConnectionRow[]; error?: string } {

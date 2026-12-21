@@ -1,5 +1,5 @@
 export interface ParsedConfig {
-  db_type: 'Postgres' | 'MySql' | 'Sqlite';
+  db_type: 'Postgres' | 'MySql' | 'Sqlite' | 'Redis';
   host?: string;
   port?: number;
   username?: string;
@@ -23,9 +23,11 @@ export const parseConnectionUrl = (urlString: string): ParsedConfig | null => {
     }
 
     const url = new URL(urlString);
+    const scheme = url.protocol.replace(':', '');
+    if (scheme === 'redis' || scheme === 'rediss') return parseRedisUrl(url, scheme === 'rediss');
     let db_type: 'Postgres' | 'MySql' | 'Sqlite';
 
-    switch (url.protocol.replace(':', '')) {
+    switch (scheme) {
       case 'postgres':
       case 'postgresql':
         db_type = 'Postgres';
@@ -59,4 +61,20 @@ export const parseConnectionUrl = (urlString: string): ParsedConfig | null => {
     console.error("Failed to parse URL:", e);
     return null;
   }
+};
+
+/** `redis://[user[:password]@]host[:port][/db]`; `rediss://` turns TLS on. */
+const parseRedisUrl = (url: URL, tls: boolean): ParsedConfig | null => {
+  const database = url.pathname.replace(/^\//, '') || '0';
+  if (!/^\d+$/.test(database)) return null;
+  return {
+    db_type: 'Redis',
+    host: url.hostname || undefined,
+    port: url.port ? parseInt(url.port) : 6379,
+    username: url.username ? decodeURIComponent(url.username) : undefined,
+    password: url.password ? decodeURIComponent(url.password) : undefined,
+    database,
+    ssl_enabled: tls,
+    ...(tls ? { ssl_mode: 'verify-full' as const } : {}),
+  };
 };

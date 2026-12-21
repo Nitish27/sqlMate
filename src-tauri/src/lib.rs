@@ -14,7 +14,10 @@ use crate::core::ai_review::{self, AiAction, AiReviewPreview, FailedAiQuery};
 use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
-use crate::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
+use crate::core::execution_policy::{self, ExecutionPolicy, Operation, SafetyMode};
+use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::redis_changes;
+use crate::core::redis_console::{CommandDoc, ConsoleClass, ConsoleReply, ConsoleRequest};
 use crate::core::query_engine::QueryEngine;
 use crate::core::structure_edit::{CreateTable, Plan, StructureChangeSet};
 use crate::core::dialect::Dialect;
@@ -276,38 +279,15 @@ async fn authorize_execution(
     operation: &Operation,
     approval_token: Option<Uuid>,
 ) -> Result<(OwnedRwLockReadGuard<()>, SafetyMode), String> {
-    let guard = state
-        .connection_manager
-        .execution_guard(&connection_id)
-        .await;
-    let (database, mode) = state
-        .connection_manager
-        .execution_context(&connection_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    let config = state.connection_manager.get_config(&connection_id).await.map_err(|error| error.to_string())?;
-    if config.db_type.is_read_only_preview() {
-        if database != expected_database {
-            return Err("The database changed. Review the target and try again.".into());
-        }
-        if !matches!(operation, Operation::Sql(_)) || mode != SafetyMode::Safe {
-            return Err("This read-only preview blocks data changes".into());
-        }
-        // These engines validate SQL with their own dialect before sending it.
-        return Ok((guard, mode));
-    }
-    state
-        .execution_policy
-        .authorize(
-            mode,
-            connection_id,
-            &database,
-            expected_database,
-            operation,
-            approval_token,
-        )
-        .await?;
-    Ok((guard, mode))
+    execution_policy::authorize_execution(
+        &state.connection_manager,
+        &state.execution_policy,
+        connection_id,
+        expected_database,
+        operation,
+        approval_token,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -777,6 +757,123 @@ async fn get_tables(
     connection_id: Uuid,
 ) -> Result<Vec<String>, String> {
     QueryEngine::get_tables(&state.connection_manager, &connection_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_redis_keyspace(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+) -> Result<Keyspace, String> {
+    QueryEngine::get_keyspace(&state.connection_manager, &connection_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// One page of key names. Reads only.
+#[tauri::command]
+async fn redis_scan_keys(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    request: ScanRequest,
+) -> Result<KeyPage, String> {
+    QueryEngine::scan_keys(&state.connection_manager, &connection_id, &request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// One page of a key's value. Reads only.
+#[tauri::command]
+async fn redis_read_key(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    request: ReadRequest,
+) -> Result<KeyRead, String> {
+    QueryEngine::read_key(&state.connection_manager, &connection_id, &request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The commands a change set will send, for review. Planned here, never in the interface, and
+/// without asking the server.
+#[tauri::command]
+async fn redis_plan_changes(set: KeyChangeSet) -> Result<KeyPlan, String> {
+    redis_changes::plan_changes(&set).map(|planned| planned.display).map_err(|e| e.to_string())
+}
+
+/// Authorized on the change set exactly as sent, so an approval covers only what was reviewed.
+#[tauri::command]
+async fn redis_apply_changes(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    set: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<(), String> {
+    let (_guard, _) =
+        authorize_execution(&state, connection_id, &expected_database, &Operation::KeyChanges(set.clone()), approval_token).await?;
+    let set: KeyChangeSet = serde_json::from_value(set).map_err(|e| e.to_string())?;
+    QueryEngine::apply_key_changes(&state.connection_manager, &connection_id, &set)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Asks the connection only which delete command it has, so the review shows what will run.
+#[tauri::command]
+async fn redis_plan_action(state: State<'_, AppState>, connection_id: Uuid, action: KeyAction) -> Result<KeyPlan, String> {
+    QueryEngine::plan_key_action(&state.connection_manager, &connection_id, &action).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn redis_apply_action(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    action: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<(), String> {
+    let (_guard, _) =
+        authorize_execution(&state, connection_id, &expected_database, &Operation::KeyAction(action.clone()), approval_token).await?;
+    let action: KeyAction = serde_json::from_value(action).map_err(|e| e.to_string())?;
+    QueryEngine::apply_key_action(&state.connection_manager, &connection_id, &action)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Read-only: tells the console what to ask before it runs a line. `redis_run_command` decides again.
+#[tauri::command]
+async fn redis_classify(state: State<'_, AppState>, connection_id: Uuid, line: String) -> Result<ConsoleClass, String> {
+    QueryEngine::classify_redis_command(&state.connection_manager, &connection_id, &line)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// One console line on the tab's own connection. Writes are authorized on `{ db, line }`; Stop
+/// goes through `cancel_query` with the request's `query_id`.
+#[tauri::command]
+async fn redis_run_command(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    request: ConsoleRequest,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<ConsoleReply, String> {
+    QueryEngine::run_redis_command(
+        &state.connection_manager,
+        &state.execution_policy,
+        &state.active_queries,
+        connection_id,
+        &request,
+        &expected_database,
+        approval_token,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn redis_command_docs(state: State<'_, AppState>, connection_id: Uuid) -> Result<Vec<CommandDoc>, String> {
+    QueryEngine::redis_command_docs(&state.connection_manager, &connection_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1362,7 +1459,7 @@ async fn prepare_ai_request(
         DatabaseType::MySql => "MySQL",
         DatabaseType::Sqlite => "SQLite",
         DatabaseType::DuckDb => "DuckDB",
-        DatabaseType::SqlServer | DatabaseType::ClickHouse => {
+        DatabaseType::SqlServer | DatabaseType::ClickHouse | DatabaseType::Redis => {
             return Err("AI assistance is not available for this connection".to_string())
         }
     };
@@ -1486,8 +1583,20 @@ fn workspace_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tau
     Ok(menu)
 }
 
+/// Picks ring for TLS. The app also builds aws-lc (for the updater), and rustls refuses to choose
+/// between two providers on its own: without a default, building a client config panics.
+pub fn install_crypto_provider() {
+    // Deprecated in rustls 0.23.48 for its lack of post-quantum key exchange, but it is the provider
+    // sqlx and russh use, and the one the updater installs when none is set.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    // An error only means a provider is installed already.
+    let _ = provider.install_default();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_crypto_provider();
     dotenvy::dotenv().ok();
 
     let connection_manager = Arc::new(ConnectionManager::new());
@@ -1550,6 +1659,16 @@ pub fn run() {
             create_database,
             switch_database,
             get_databases,
+            get_redis_keyspace,
+            redis_scan_keys,
+            redis_read_key,
+            redis_plan_changes,
+            redis_apply_changes,
+            redis_plan_action,
+            redis_apply_action,
+            redis_classify,
+            redis_run_command,
+            redis_command_docs,
             get_tables,
             get_table_data,
             get_table_count,
@@ -1598,4 +1717,15 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tls_clients_can_be_built_once_the_provider_is_installed() {
+        super::install_crypto_provider();
+        // The way the redis crate builds its TLS settings.
+        #[allow(deprecated)]
+        let _ = rustls::ClientConfig::builder();
+    }
 }

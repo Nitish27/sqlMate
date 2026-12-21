@@ -1,7 +1,7 @@
 use crate::core::ssh_tunnel::{self, SshTunnel};
 use crate::core::tab_session::{TabSession, TransactionState};
 use crate::core::duckdb_database::DuckDbDatabase;
-use crate::core::{clickhouse_adapter, execution_policy::SafetyMode, sql_server_adapter, ConnectionConfig, DatabaseType};
+use crate::core::{clickhouse_adapter, execution_policy::SafetyMode, redis_adapter, sql_server_adapter, ConnectionConfig, DatabaseType};
 use anyhow::{anyhow, Result};
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
@@ -60,6 +60,26 @@ fn revoke_ai_on_production_transition(
 
 fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
     match config.db_type {
+        DatabaseType::Redis => {
+            // A user is optional: without one, Redis signs in as `default`.
+            if config.host.as_deref().unwrap_or_default().trim().is_empty() {
+                return Err(anyhow!("Database host is required"));
+            }
+            if config.port == Some(0) {
+                return Err(anyhow!("Database port must be between 1 and 65535"));
+            }
+            let index = config.database.as_deref().map(str::trim).filter(|index| !index.is_empty());
+            if index.is_some_and(|index| index.parse::<u32>().is_err()) {
+                return Err(anyhow!("Database index must be a number, such as 0"));
+            }
+            if config.ssl_enabled && config.ssh_enabled {
+                return Err(anyhow!("TLS over SSH is not supported for Redis yet: the tunnel ends at localhost, so the server certificate cannot be checked. Use one or the other."));
+            }
+            if config.ssl_enabled {
+                validate_client_certificate(config)?;
+            }
+            validate_ssh(config)?;
+        }
         DatabaseType::Sqlite | DatabaseType::DuckDb => {
             if config
                 .database
@@ -122,58 +142,69 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
                         mysql_ssl_mode(config)?;
                     }
                     DatabaseType::SqlServer | DatabaseType::ClickHouse => {},
-                    DatabaseType::Sqlite | DatabaseType::DuckDb => unreachable!(),
+                    DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::Redis => unreachable!(),
                 }
                 if config.ssh_enabled && config.ssl_mode.as_deref() == Some("verify-full") {
                     return Err(anyhow!("Verify-full over SSH is not supported because the tunnel uses localhost; use verify-ca or connect directly"));
                 }
-                let has_cert = config
-                    .ssl_cert_path
-                    .as_ref()
-                    .is_some_and(|path| !path.is_empty());
-                let has_key = config
-                    .ssl_key_path
-                    .as_ref()
-                    .is_some_and(|path| !path.is_empty());
-                if has_cert != has_key {
-                    return Err(anyhow!(
-                        "SSL client certificate and key must be set together"
-                    ));
-                }
+                validate_client_certificate(config)?;
             }
-            if config.ssh_enabled {
-                if config
-                    .ssh_host
-                    .as_deref()
-                    .unwrap_or_default()
-                    .trim()
-                    .is_empty()
-                {
-                    return Err(anyhow!("SSH host is required"));
-                }
-                if config.ssh_port == Some(0) {
-                    return Err(anyhow!("SSH port must be between 1 and 65535"));
-                }
-                if config
-                    .ssh_username
-                    .as_deref()
-                    .unwrap_or_default()
-                    .trim()
-                    .is_empty()
-                {
-                    return Err(anyhow!("SSH user is required"));
-                }
-                if config.ssh_auth_method.as_deref() == Some("key")
-                    && config
-                        .ssh_private_key_path
-                        .as_deref()
-                        .unwrap_or_default()
-                        .is_empty()
-                {
-                    return Err(anyhow!("SSH private key path is required"));
-                }
-            }
+            validate_ssh(config)?;
         }
+    }
+    Ok(())
+}
+
+fn validate_client_certificate(config: &ConnectionConfig) -> Result<()> {
+    let has_cert = config
+        .ssl_cert_path
+        .as_ref()
+        .is_some_and(|path| !path.is_empty());
+    let has_key = config
+        .ssl_key_path
+        .as_ref()
+        .is_some_and(|path| !path.is_empty());
+    if has_cert != has_key {
+        return Err(anyhow!(
+            "SSL client certificate and key must be set together"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_ssh(config: &ConnectionConfig) -> Result<()> {
+    if !config.ssh_enabled {
+        return Ok(());
+    }
+    if config
+        .ssh_host
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
+    {
+        return Err(anyhow!("SSH host is required"));
+    }
+    if config.ssh_port == Some(0) {
+        return Err(anyhow!("SSH port must be between 1 and 65535"));
+    }
+    if config
+        .ssh_username
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
+    {
+        return Err(anyhow!("SSH user is required"));
+    }
+    if config.ssh_auth_method.as_deref() == Some("key")
+        && config
+            .ssh_private_key_path
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty()
+    {
+        return Err(anyhow!("SSH private key path is required"));
     }
     Ok(())
 }
@@ -193,6 +224,7 @@ pub struct ConnectionManager {
     sqlite_pools: Arc<Mutex<HashMap<Uuid, SqlitePool>>>,
     duckdb_databases: Mutex<HashMap<Uuid, Arc<DuckDbDatabase>>>,
     clickhouse_sessions: Mutex<HashMap<Uuid, clickhouse_adapter::Session>>,
+    redis_sessions: Mutex<HashMap<Uuid, Arc<redis_adapter::Session>>>,
     configs: Arc<Mutex<HashMap<Uuid, ConnectionConfig>>>,
     passwords: Arc<Mutex<HashMap<Uuid, Option<String>>>>,
     tunnels: Mutex<HashMap<Uuid, SshTunnel>>,
@@ -211,6 +243,7 @@ impl ConnectionManager {
             sqlite_pools: Arc::new(Mutex::new(HashMap::new())),
             duckdb_databases: Mutex::new(HashMap::new()),
             clickhouse_sessions: Mutex::new(HashMap::new()),
+            redis_sessions: Mutex::new(HashMap::new()),
             configs: Arc::new(Mutex::new(HashMap::new())),
             passwords: Arc::new(Mutex::new(HashMap::new())),
             tunnels: Mutex::new(HashMap::new()),
@@ -262,6 +295,10 @@ impl ConnectionManager {
         if let Some(session) = session {
             session.close().await;
         }
+        let redis = self.redis_sessions.lock().await.get(id).cloned();
+        if let Some(redis) = redis {
+            redis.close_console(tab).await;
+        }
     }
 
     async fn close_tab_sessions(&self, id: &Uuid) {
@@ -271,6 +308,15 @@ impl ConnectionManager {
             tabs.iter().filter_map(|key| all.remove(key)).collect()
         };
         futures::future::join_all(sessions.iter().map(|session| session.close())).await;
+    }
+
+    /// Closes the Redis console connections, ending any command still waiting on them. Not on a
+    /// database switch: each console keeps the database it was opened on.
+    async fn close_redis_consoles(&self, id: &Uuid) {
+        let redis = self.redis_sessions.lock().await.get(id).cloned();
+        if let Some(redis) = redis {
+            redis.close_consoles().await;
+        }
     }
 
     async fn require_no_open_transaction(&self, id: &Uuid) -> Result<()> {
@@ -314,6 +360,7 @@ impl ConnectionManager {
         let id = config.id;
         let _guard = self.change_guard(&id).await?;
         self.close_tab_sessions(&id).await;
+        self.close_redis_consoles(&id).await;
         let result = match config.db_type {
             DatabaseType::Postgres => {
                 self.connect_postgres(config.clone(), password.clone())
@@ -331,10 +378,14 @@ impl ConnectionManager {
                 self.clickhouse_sessions.lock().await.insert(id, session);
                 Ok(())
             }
+            DatabaseType::Redis => self.connect_redis(&config, password.as_deref()).await,
         };
         result?;
         if !matches!(config.db_type, DatabaseType::ClickHouse) {
             self.clickhouse_sessions.lock().await.remove(&id);
+        }
+        if !matches!(config.db_type, DatabaseType::Redis) {
+            self.redis_sessions.lock().await.remove(&id);
         }
         if !matches!(config.db_type, DatabaseType::DuckDb) {
             self.close_duckdb(&id).await;
@@ -350,6 +401,15 @@ impl ConnectionManager {
                 let stale_postgres = self.postgres_pools.lock().await.remove(&id);
                 let stale_sqlite = self.sqlite_pools.lock().await.remove(&id);
                 close_pool(stale_postgres).await;
+                close_pool(stale_sqlite).await;
+            }
+            DatabaseType::Redis => {
+                // The tunnel, if any, was replaced while connecting.
+                let stale_postgres = self.postgres_pools.lock().await.remove(&id);
+                let stale_mysql = self.mysql_pools.lock().await.remove(&id);
+                let stale_sqlite = self.sqlite_pools.lock().await.remove(&id);
+                close_pool(stale_postgres).await;
+                close_pool(stale_mysql).await;
                 close_pool(stale_sqlite).await;
             }
             DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::SqlServer | DatabaseType::ClickHouse => {
@@ -376,15 +436,14 @@ impl ConnectionManager {
         let config = configs
             .get(id)
             .ok_or_else(|| anyhow!("Connection not found"))?;
-        let database = config
-            .database
-            .clone()
-            .unwrap_or_else(|| match config.db_type {
+        // Each Redis request names its own database, and approvals are bound to the request.
+        let database = match config.db_type {
+            DatabaseType::Redis => String::new(),
+            _ => config.database.clone().unwrap_or_else(|| match config.db_type {
                 DatabaseType::Postgres => "postgres".to_string(),
-                DatabaseType::MySql => String::new(),
-                DatabaseType::Sqlite => String::new(),
-                DatabaseType::DuckDb | DatabaseType::SqlServer | DatabaseType::ClickHouse => String::new(),
-            });
+                _ => String::new(),
+            }),
+        };
         Ok((database, config.safety_mode))
     }
 
@@ -400,6 +459,7 @@ impl ConnectionManager {
             // Safe mode must not inherit settings or temporary functions from a writable session.
             self.require_no_open_transaction(id).await?;
             self.close_tab_sessions(id).await;
+            self.close_redis_consoles(id).await;
         }
         if reopen {
             // Whether DuckDB can write at all is decided when the file is opened.
@@ -589,6 +649,31 @@ impl ConnectionManager {
         Ok(())
     }
 
+    async fn connect_redis(&self, config: &ConnectionConfig, password: Option<&str>) -> Result<()> {
+        let mut target = config.clone();
+        let tunnel = if config.ssh_enabled {
+            let tunnel = ssh_tunnel::open(config).await?;
+            target.host = Some("127.0.0.1".to_string());
+            Some(tunnel)
+        } else {
+            None
+        };
+        let port = tunnel.as_ref().map(|tunnel| tunnel.local_port).unwrap_or(config.port.unwrap_or(6379));
+        let session = redis_adapter::connect(&target, password, port).await?;
+        self.redis_sessions.lock().await.insert(config.id, Arc::new(session));
+        let mut tunnels = self.tunnels.lock().await;
+        tunnels.remove(&config.id);
+        if let Some(tunnel) = tunnel {
+            tunnels.insert(config.id, tunnel);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn redis_session(&self, id: &Uuid) -> Result<Arc<redis_adapter::Session>> {
+        self.redis_sessions.lock().await.get(id).cloned()
+            .ok_or_else(|| anyhow!("The Redis connection is not open. Connect again."))
+    }
+
     async fn connect_sqlite(&self, config: ConnectionConfig) -> Result<()> {
         let db_path = config
             .database
@@ -668,6 +753,14 @@ impl ConnectionManager {
             DatabaseType::DuckDb => Err(anyhow!("DuckDB file connections cannot switch databases")),
             DatabaseType::SqlServer => Err(anyhow!("Create a separate SQL Server connection for another database")),
             DatabaseType::ClickHouse => Err(anyhow!("Create a separate ClickHouse connection for another database")),
+            // Nothing to reopen: requests name their database. The index is the default for new tabs.
+            DatabaseType::Redis => {
+                let count = self.redis_session(id).await?.database_count;
+                match db_name.parse::<u32>() {
+                    Ok(index) if index < count => Ok(()),
+                    _ => Err(anyhow!("Redis database {db_name} does not exist. This server has databases 0 to {}.", count - 1)),
+                }
+            }
         };
 
         if result.is_ok() {
@@ -704,10 +797,13 @@ impl ConnectionManager {
             passwords.remove(id);
         }
         self.close_tab_sessions(id).await;
+        self.close_redis_consoles(id).await;
         let postgres = self.postgres_pools.lock().await.remove(id);
         let mysql = self.mysql_pools.lock().await.remove(id);
         let sqlite = self.sqlite_pools.lock().await.remove(id);
         self.clickhouse_sessions.lock().await.remove(id);
+        // Dropping the session closes its connections.
+        self.redis_sessions.lock().await.remove(id);
         self.close_duckdb(id).await;
         close_pool(postgres).await;
         close_pool(mysql).await;
@@ -888,6 +984,56 @@ mod connection_tests {
         previous.environment = Some("dev".into());
         revoke_ai_on_production_transition(Some(&previous), &mut new_connection);
         assert!(!new_connection.ai_allowed());
+    }
+
+    fn redis() -> ConnectionConfig {
+        let mut connection = config();
+        connection.db_type = DatabaseType::Redis;
+        connection.port = Some(6379);
+        connection.username = None;
+        connection.database = None;
+        connection.ssl_enabled = false;
+        connection.ssl_mode = None;
+        connection
+    }
+
+    #[test]
+    fn redis_needs_no_user_or_database() {
+        assert!(validate_connection_config(&redis()).is_ok());
+        let mut connection = redis();
+        connection.username = Some(String::new());
+        connection.database = Some("3".into());
+        assert!(validate_connection_config(&connection).is_ok());
+        connection.host = Some(" ".into());
+        assert!(validate_connection_config(&connection).is_err());
+        let mut connection = redis();
+        connection.port = Some(0);
+        assert!(validate_connection_config(&connection).is_err());
+    }
+
+    #[test]
+    fn redis_database_is_a_number() {
+        let mut connection = redis();
+        connection.database = Some("x".into());
+        assert!(validate_connection_config(&connection).unwrap_err().to_string().contains("Database index"));
+    }
+
+    #[test]
+    fn redis_refuses_tls_over_ssh() {
+        let mut connection = redis();
+        connection.ssl_enabled = true;
+        assert!(validate_connection_config(&connection).is_ok());
+        connection.ssh_enabled = true;
+        connection.ssh_host = Some("bastion.example.com".into());
+        connection.ssh_username = Some("user".into());
+        assert_eq!(
+            validate_connection_config(&connection).unwrap_err().to_string(),
+            "TLS over SSH is not supported for Redis yet: the tunnel ends at localhost, so the server certificate cannot be checked. Use one or the other."
+        );
+        connection.ssl_enabled = false;
+        assert!(validate_connection_config(&connection).is_ok());
+        connection.ssh_username = None;
+        assert!(validate_connection_config(&connection).unwrap_err().to_string().contains("SSH user"));
     }
 
     #[test]

@@ -10,10 +10,14 @@ pub mod dialect;
 pub mod drivers;
 pub mod duckdb_database;
 pub mod execution_policy;
+pub mod key_value;
 pub mod postgres_table;
 pub mod query_engine;
 pub mod query_parameters;
 pub mod read_only_sql;
+pub mod redis_adapter;
+pub mod redis_changes;
+pub mod redis_console;
 pub mod relationships;
 pub mod row_commit;
 pub mod schema_snapshot;
@@ -39,6 +43,7 @@ pub enum DatabaseType {
     DuckDb,
     SqlServer,
     ClickHouse,
+    Redis,
 }
 
 impl DatabaseType {

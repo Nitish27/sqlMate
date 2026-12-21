@@ -14,7 +14,7 @@ const { CONNECTION_TYPES, OTHER_DATABASES, defaultConnectionPort, engineCan, fil
 );
 
 test('the chooser offers only supported drivers', () => {
-  assert.deepEqual(CONNECTION_TYPES.map(type => type.id), ['Postgres', 'MySql', 'Sqlite', 'DuckDb', 'SqlServer', 'ClickHouse']);
+  assert.deepEqual(CONNECTION_TYPES.map(type => type.id), ['Postgres', 'MySql', 'Sqlite', 'DuckDb', 'SqlServer', 'ClickHouse', 'Redis']);
 });
 
 test('ClickHouse is an HTTPS driver with locked read-only mode', () => {
@@ -55,8 +55,15 @@ test('keyboard selection wraps and handles an empty search', () => {
   assert.equal(moveConnectionTypeSelection(0, 0, 1), 0);
 });
 
+test('Redis is a server driver that Valkey users can find', () => {
+  assert.deepEqual(filterConnectionTypes('valkey').map(type => type.id), ['Redis']);
+  assert.equal(defaultConnectionPort('Redis'), 6379);
+  assert.equal(isReadOnlyPreview('Redis'), false);
+  assert.deepEqual(filterOtherDatabases('redis'), []);
+});
+
 test('unsupported databases are discoverable but never offered as working drivers', () => {
-  assert.deepEqual(filterOtherDatabases('redis'), ['Redis']);
-  assert.ok(OTHER_DATABASES.includes('Redis'));
+  assert.deepEqual(filterOtherDatabases('mongo'), ['MongoDB']);
+  assert.ok(OTHER_DATABASES.includes('MongoDB'));
   assert.ok(CONNECTION_TYPES.every(type => !OTHER_DATABASES.includes(type.name)));
 });

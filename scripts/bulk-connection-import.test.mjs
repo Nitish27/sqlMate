@@ -61,6 +61,23 @@ test('skips invalid and unsupported input without leaking raw data or silently d
   assert.doesNotMatch(JSON.stringify(rows), /supersecret/);
 });
 
+test('imports Redis URLs with an optional user and a numbered database', () => {
+  const preview = previewBulkConnections([
+    'redis://cache.example.com',
+    'rediss://app:redis-secret@cache.example.com:6380/2',
+    'redis://cache.example.com/x',
+    'redis://cache.example.com/0?timeout=5',
+    'rediss://cache.example.com/0#insecure',
+  ].join('\n'), []);
+  assert.deepEqual(preview.rows.map(row => row.status), ['ready', 'ready', 'invalid', 'invalid', 'invalid']);
+  const [plain, tls] = preview.rows.map(row => row.profile);
+  assert.deepEqual(plain, { type: 'Redis', host: 'cache.example.com', port: 6379, username: '', database: '0', ssl_mode: 'disable' });
+  assert.deepEqual(tls, { type: 'Redis', host: 'cache.example.com', port: 6380, username: 'app', database: '2', ssl_mode: 'verify-full' });
+  assert.doesNotMatch(JSON.stringify(preview), /redis-secret/);
+  const existing = [{ id: 'saved', name: 'Saved', type: 'Redis', host: 'cache.example.com', database: '0' }];
+  assert.equal(previewBulkConnections('redis://cache.example.com', existing).rows[0].status, 'existing');
+});
+
 test('bounds the number of lines and input characters', () => {
   assert.match(previewBulkConnections(' '.repeat(129_000), []).error, /large/i);
   assert.match(previewBulkConnections('mysql://u@db.example.com\n'.repeat(101), []).error, /100/);

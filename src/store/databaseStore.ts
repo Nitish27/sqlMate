@@ -16,7 +16,8 @@ import { isThemePreference, resolveThemePreference, type ResolvedTheme, type The
 import { reorderTabs, type TabDropPosition } from '../utils/tabReordering';
 import type { RecoverySnapshot } from '../utils/workspaceRecovery';
 import { sanitizeConnections, sshSecretToSend } from '../utils/connectionCredentials';
-import { isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
+import { connectionUsesSql, isReadOnlyPreview, isSqlConnection, type ConnectionType } from '../utils/connectionTypes';
+import { databaseLabel, keyDraftChangeCount, setKeyDraft, type Keyspace } from '../utils/redisKeys';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
@@ -35,7 +36,7 @@ import { parseRowDraftContext, waitForRowDraftWrites } from '../utils/rowDrafts'
 const sidebarRequests = new Map<string, Promise<void>>();
 const queuedSidebarRefreshes = new Set<string>();
 
-export type TabType = 'table' | 'query' | 'structure' | 'new_table';
+export type TabType = 'table' | 'query' | 'structure' | 'new_table' | 'keys';
 
 export interface FilterConfig {
   id: string;
@@ -142,6 +143,9 @@ export interface Tab {
   viewMode?: 'data' | 'structure' | 'message' | 'plan' | 'chart';
   tableStructure?: TableStructure;
   originTabId?: string;
+  /** Keys tabs: the `SCAN` pattern and `TYPE` filter. The tab's `database` is the Redis database index. */
+  keyPattern?: string;
+  keyType?: string;
   messages?: string[];
   elapsedTime?: number;
   stats?: {
@@ -268,6 +272,9 @@ interface DatabaseState {
   savedConnections: SavedConnection[];
   sidebarItems: Record<string, SidebarItem[]>;
   sidebarErrors: Record<string, string | undefined>;
+  /** Databases and key counts of each connection with keys and values. */
+  redisKeyspaces: Record<string, Keyspace>;
+  redisKeyspaceErrors: Record<string, string | undefined>;
   sidebarSettings: Record<string, SidebarSettings>;
   pinnedItems: Record<string, string[]>;
   databases: string[];
@@ -318,6 +325,11 @@ interface DatabaseState {
   selectConnection: (id: string) => void;
   closeConnectionFromRail: (id: string, alreadyDisconnected?: boolean) => Promise<void>;
   fetchSidebarItems: (id: string) => Promise<void>;
+  /** Reloads the key counts: on open, on Refresh, and after every change to keys. */
+  fetchRedisKeyspace: (id: string) => Promise<void>;
+  openKeysTab: (connectionId: string, db: number, options?: { newKey?: boolean }) => Promise<void>;
+  /** A keys tab that should open its New key dialog, asked for from the sidebar. */
+  newKeyRequest: string | null;
   toggleSidebarSetting: (connId: string, setting: keyof SidebarSettings) => void;
   togglePinnedItem: (connId: string, itemName: string) => void;
   setShowDbName: (show: boolean) => void;
@@ -440,6 +452,15 @@ async function reviewTabClose(ids: string[]) {
       if (action !== 'discard') return false;
       setStructureDraft(id, null);
     }
+    const keyChanges = keyDraftChangeCount(id);
+    if (tab && keyChanges > 0) {
+      const action = await requestReview({ title: `Close ${tab.title}?`,
+        description: `This tab has ${keyChanges} key change${keyChanges === 1 ? '' : 's'} that ${keyChanges === 1 ? 'is' : 'are'} not saved.`,
+        actions: [{ id: 'discard', label: 'Close and discard changes', destructive: true }],
+      });
+      if (action !== 'discard') return false;
+      setKeyDraft(id, null);
+    }
     if (!tab || !isUnsavedQuery(tab, state.savedQueryStatus === 'ready' ? state.savedQueries : [])) continue;
     const action = await requestReview({ title: `Close ${tab.title}?`,
       description: 'This tab contains SQL that is not saved in the query library.',
@@ -484,6 +505,9 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   savedConnections: loadConnectionsFromStorage(),
   sidebarItems: {},
   sidebarErrors: {},
+  redisKeyspaces: {},
+  redisKeyspaceErrors: {},
+  newKeyRequest: null,
   sidebarSettings: {},
   pinnedItems: {},
   databases: [],
@@ -871,6 +895,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   fetchSidebarItems: async (id) => {
+    // Tables, views and routines exist only on connections with SQL.
+    if (!connectionUsesSql(get().savedConnections, id)) return;
     const existing = sidebarRequests.get(id);
     if (existing) return existing;
     const request = invoke<SidebarItem[]>('get_sidebar_items', { connectionId: id })
@@ -892,6 +918,27 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
       set((state) => ({ sidebarErrors: { ...state.sidebarErrors, [id]: undefined } }));
     }
     return request;
+  },
+
+  fetchRedisKeyspace: async (id) => {
+    set((state) => ({ redisKeyspaceErrors: { ...state.redisKeyspaceErrors, [id]: undefined } }));
+    try {
+      const keyspace = await invoke<Keyspace>('get_redis_keyspace', { connectionId: id });
+      set((state) => ({ redisKeyspaces: { ...state.redisKeyspaces, [id]: keyspace } }));
+    } catch (error) {
+      set((state) => ({ redisKeyspaceErrors: { ...state.redisKeyspaceErrors, [id]: String(error) || 'Unknown error' } }));
+    }
+  },
+
+  // One keys tab per connection and database. It carries its own database, so the switch that follows only moves the toolbar.
+  openKeysTab: async (connectionId, db, options) => {
+    const database = String(db);
+    if (get().activeConnectionId !== connectionId) get().setActiveConnection(connectionId);
+    const existing = get().tabs.find(tab => tab.type === 'keys' && tab.connectionId === connectionId && tab.database === database);
+    if (existing) get().setActiveTabId(existing.id);
+    else get().openTab({ type: 'keys', title: databaseLabel(db), connectionId, database, keyPattern: '*' });
+    if (options?.newKey) set({ newKeyRequest: get().activeTabId });
+    await get().setActiveDatabase(database);
   },
 
   toggleSidebarSetting: (connId, setting) => set((state) => ({
@@ -1007,7 +1054,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     const saved = get().savedConnections;
     const additions = newBulkConnectionProfiles(profiles, saved).map(({ type, host, port, username, database, ssl_mode }): SavedConnection => ({
       id: uuidv4(),
-      name: database ? `${database} @ ${host}` : `${username} @ ${host}`,
+      name: type === 'Redis' ? `Redis @ ${host}` : database ? `${database} @ ${host}` : `${username} @ ${host}`,
       type, host, port, username, database, ssl_mode,
       ssl_enabled: ssl_mode !== 'disable',
       color: 'blue',
@@ -1133,7 +1180,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     if (existing) {
       state.setActiveTabId(existing.id);
     } else {
-      state.openTab({ type: 'query', title: 'SQL Query', connectionId, database: database || undefined, query: '' });
+      const type = state.savedConnections.find(connection => connection.id === connectionId)?.type;
+      state.openTab({ type: 'query', title: isSqlConnection(type) ? 'SQL Query' : 'Console', connectionId, database: database || undefined, query: '' });
     }
     const tabId = get().activeTabId;
     if (tabId) set({ queryEditorFocusRequest: { tabId } });

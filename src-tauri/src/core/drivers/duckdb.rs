@@ -1,4 +1,4 @@
-use super::{explain_statement, sqlx_rows, table_or_view, Driver, Page};
+use super::{explain_statement, sqlx_rows, table_or_view, Driver, Page, SqlDriver};
 use crate::core::dialect::{count_sql, duckdb_table, Browse, Dialect};
 use crate::core::duckdb_database::DuckDbDatabase;
 use crate::core::query_engine::MAX_QUERY_RESULT_ROWS;
@@ -322,6 +322,10 @@ impl Driver for DuckDb {
     async fn databases(&self) -> Result<Vec<String>> {
         Ok(vec![self.path.clone()])
     }
+}
+
+#[async_trait]
+impl SqlDriver for DuckDb {
 
     async fn apply_ddl(&self, statements: &[String]) -> Result<()> {
         let statements = statements.to_vec();

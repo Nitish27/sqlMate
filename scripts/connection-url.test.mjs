@@ -29,3 +29,32 @@ test('URL import retains the requested TLS verification mode', () => {
     ssl_mode: 'verify-full',
   });
 });
+
+test('a Redis URL fills in the default port and database', () => {
+  const parsed = parseConnectionUrl('redis://localhost');
+  assert.equal(parsed?.db_type, 'Redis');
+  assert.equal(parsed.host, 'localhost');
+  assert.equal(parsed.port, 6379);
+  assert.equal(parsed.database, '0');
+  assert.equal(parsed.ssl_enabled, false);
+  assert.equal(parsed.username, undefined);
+  assert.equal(parsed.password, undefined);
+});
+
+test('rediss turns TLS on and decodes the user and password', () => {
+  const parsed = parseConnectionUrl('rediss://u:p%40ss@h:6380/2');
+  assert.equal(parsed?.db_type, 'Redis');
+  assert.equal(parsed.username, 'u');
+  assert.equal(parsed.password, 'p@ss');
+  assert.equal(parsed.port, 6380);
+  assert.equal(parsed.database, '2');
+  assert.equal(parsed.ssl_enabled, true);
+  assert.equal(parsed.ssl_mode, 'verify-full');
+  assert.equal(parseConnectionUrl('redis://:only-secret@h').password, 'only-secret');
+  assert.equal(parseConnectionUrl('redis://:only-secret@h').username, undefined);
+});
+
+test('a Redis database must be a number', () => {
+  assert.equal(parseConnectionUrl('redis://h/x'), null);
+  assert.equal(parseConnectionUrl('redis://h/1/2'), null);
+});

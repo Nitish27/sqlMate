@@ -30,7 +30,8 @@
 
 ## Features
 
-- **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, Microsoft SQL Server, and ClickHouse.
+- **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, Microsoft SQL Server, ClickHouse, and Redis or Valkey.
+- **Redis and Valkey**: Browse the keys of each database with filters by pattern and type, view and edit strings, hashes, lists, sets, and sorted sets, view streams, and run commands in a console. Changes follow the connection's safety setting. See [Redis](#redis).
 - **ClickHouse (read-only preview)**: Use verified HTTPS to browse tables and views, inspect columns, page through rows, and run bounded SELECT queries. Chart and export loaded query results using the existing result tools.
 - **SQL Server (read-only preview)**: Connect to one database per profile using a SQL login with read-only permissions. Browse schema-qualified tables and views, inspect columns, page through rows, and run one bounded T-SQL `SELECT` at a time.
 - **DuckDB**: Open an existing `.duckdb` file to run any SQL, filter and edit rows, inspect query plans, import CSV and SQL files, and export tables as CSV, JSON, SQL, or Parquet. See [DuckDB Files](#duckdb-files).
@@ -48,7 +49,7 @@
   - **Replay**: Instant replay of any historical query into a new editor tab.
 - **Unified Quick Open**: Press `Cmd+P` on macOS or `Ctrl+P` on Windows to find open connections, databases, tables, tabs, saved SQL, and recent history. Opening a query fills an editor for review; it never runs automatically.
 - **Persistence**: Your connection settings and query history are saved on this computer. Query history is encrypted with a key in the OS keychain; you can pause it or clear it at any time.
-- **Bulk Connection Import**: On the welcome screen, paste up to 100 PostgreSQL, MySQL or MariaDB URLs (one per line). Preview new profiles and skipped lines before saving. Passwords are discarded and nothing connects automatically. Imported profiles verify the server identity by default; use `sslmode` to specify a different TLS mode.
+- **Bulk Connection Import**: On the welcome screen, paste up to 100 PostgreSQL, MySQL, MariaDB, or Redis URLs (one per line). Preview new profiles and skipped lines before saving. Passwords are discarded and nothing connects automatically. Imported profiles verify the server identity by default; use `sslmode` to specify a different TLS mode.
 - **Unsaved SQL Protection**: Modified query tabs show a dot and offer to save a library copy before closing. Use `Cmd/Ctrl+W` to close the active tab and `Cmd/Ctrl+Shift+T` to reopen a recently closed tab in the current database during the same session.
 - **Connection Removal Review**: Deleting a saved connection requires confirmation and review of unsaved SQL. It removes the profile and stored credentials, not the database or local database file.
 - **SSH Host Verification**: Verify the server's SHA256 host key fingerprint before SqlMate authenticates. A changed key blocks the connection until it is verified again.
@@ -122,6 +123,18 @@ DuckDB lets only one program write to a file at a time. While SqlMate has a file
 
 Extensions are not downloaded or loaded automatically. Schema Compare, Data Compare, and the Relationship Map do not support DuckDB yet. A result in the editor shows up to 10,000 rows; table exports are complete.
 
+### Redis
+
+Choose **Redis** in the connection picker, or paste a `redis://` or `rediss://` URL (`rediss://` turns on TLS). SqlMate works with Redis 6.0 and later and with Valkey, on a single server. Redis Cluster and Sentinel are not supported.
+
+- **Signing in**: Enter the password, and a username if the server uses ACL users; without a username, SqlMate signs in as `default`. With TLS, the server certificate is always checked, against your own CA file or the certificates your system trusts; add a client certificate and key if the server asks for one. SSH tunnels work, but not together with TLS yet: the tunnel ends on your computer, so the server certificate cannot be checked.
+- **Browsing keys**: The sidebar lists the databases and how many keys each holds. Select one to open its keys tab, which finds keys with `SCAN` a page at a time and never with `KEYS`. Filter by a pattern such as `user:*` and by type. A tab holds up to 50,000 keys; narrow the pattern to find others. Select a key to see its value: strings as text, JSON, or hex; hashes, lists, sets, and sorted sets as tables; streams as entries. Long collections load more items on request, and only the first 512 KB of a string is shown. Other types, such as those added by Redis modules, cannot be viewed yet.
+- **Editing**: Edit strings, hash fields, list items, set members, and sorted-set scores in the value panel, then select **Save**. The edits to a key are saved together, and only if nobody changed the key since you loaded it; otherwise your edits are kept and SqlMate asks you to reload. Create keys with **New key**; rename, delete, or set a time to live from the value panel. Renaming never overwrites an existing key, and deleting always asks first. Streams, binary strings, and strings over 512 KB cannot be edited here; use the console.
+- **Console**: A query tab on a Redis connection is a console. Type one command per line (lines starting with `#` are comments). Press `Cmd+Enter` (`Ctrl+Enter` on Windows) to run the current line or the selection, or `Cmd+Shift+Enter` to run every line. Replies print the way `redis-cli` prints them, and commands are saved in query history. Each console keeps the database it was opened on. `SELECT`, transactions (`MULTI`, `EXEC`, `WATCH`), `SUBSCRIBE` and other streaming commands, `MONITOR`, and commands that change the console's connection (`AUTH`, `HELLO`, `RESET`, `QUIT`) are not available. `KEYS` asks before it runs, because it can stall a large server.
+- **Safety settings**: Commands that only read run in every mode. Commands that change data follow the connection's safety setting: **Read-only** blocks them, **Confirm queries & writes** shows the command first, and **No confirmation** runs it. SqlMate asks the server which commands only read; a command the server does not describe counts as a change.
+
+The AI Assistant, Schema Compare, Data Compare, and the Relationship Map do not support Redis.
+
 ### ClickHouse Preview
 
 Choose **ClickHouse** in the connection picker. Enter the server hostname (not a URL), HTTPS port (default `8443`), database, username, and password. ClickHouse Cloud and self-hosted servers use the HTTPS interface, not the native TCP port. If the server uses a private CA, choose its PEM or DER certificate. TLS verification cannot be disabled.
@@ -150,12 +163,12 @@ Generate, Explain, and Fix always show the exact request body and destination fo
 
 For moderated connection testing, use the [disposable database fixture and session script](usability/README.md).
 
-For automated PostgreSQL, MySQL and MariaDB release checks, use the [cross-engine smoke gate](smoke/README.md).
+For automated PostgreSQL, MySQL, MariaDB, Redis, and Valkey release checks, use the [cross-engine smoke gate](smoke/README.md).
 
 ## Tech Stack
 
 - **Frontend**: React, TypeScript, Tailwind CSS, Monaco Editor, Lucide Icons.
-- **Backend**: Rust (`sqlx` for PostgreSQL, MySQL, and SQLite; `duckdb` for local DuckDB files).
+- **Backend**: Rust (`sqlx` for PostgreSQL, MySQL, and SQLite; `duckdb` for local DuckDB files; `redis` for Redis and Valkey).
 - **Framework**: [Tauri](https://tauri.app/).
 
 ## Recommended IDE Setup

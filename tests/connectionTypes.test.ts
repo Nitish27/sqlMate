@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { CONNECTION_TYPES, connectionUsesSql, engineModel, isSqlConnection } from '../src/utils/connectionTypes.ts';
+
+test('every engine but Redis holds tables and runs SQL', () => {
+  for (const type of CONNECTION_TYPES) {
+    assert.equal(engineModel(type.id), type.id === 'Redis' ? 'keyValue' : 'sql', type.id);
+  }
+});
+
+test('a Redis connection holds keys and values', () => {
+  assert.equal(isSqlConnection('Redis'), false);
+});
+
+test('a PostgreSQL connection is a SQL connection', () => {
+  assert.equal(isSqlConnection('Postgres'), true);
+});
+
+test('a connection without a type is treated as SQL', () => {
+  assert.equal(engineModel(undefined), 'sql');
+});
+
+test('SQL-only loaders skip connections without SQL', () => {
+  const connections = [{ id: 'pg', type: 'Postgres' as const }, { id: 'cache', type: 'Redis' as const }];
+  assert.equal(connectionUsesSql(connections, 'pg'), true);
+  assert.equal(connectionUsesSql(connections, 'cache'), false);
+  // Unknown connections keep today's behaviour.
+  assert.equal(connectionUsesSql(connections, 'missing'), true);
+});
