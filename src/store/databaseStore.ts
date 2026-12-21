@@ -250,6 +250,24 @@ const loadThemePreferenceFromStorage = (): ThemePreference => {
   return DEFAULT_THEME_PRESET;
 };
 
+const SIDEBAR_SCHEMAS_STORAGE_KEY = 'sqlmate_sidebar_schemas';
+
+/** The schema each connection's sidebar shows ('' for all schemas). */
+const loadSidebarSchemasFromStorage = (): Record<string, string> => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SIDEBAR_SCHEMAS_STORAGE_KEY) || '{}');
+    return saved && typeof saved === 'object' && !Array.isArray(saved)
+      ? Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+const saveSidebarSchemasToStorage = (schemas: Record<string, string>) => {
+  localStorage.setItem(SIDEBAR_SCHEMAS_STORAGE_KEY, JSON.stringify(schemas));
+};
+
 const loadAppearanceSettingsFromStorage = (): AppearanceSettings => {
   try {
     const saved = localStorage.getItem(APPEARANCE_SETTINGS_STORAGE_KEY);
@@ -276,6 +294,7 @@ interface DatabaseState {
   redisKeyspaces: Record<string, Keyspace>;
   redisKeyspaceErrors: Record<string, string | undefined>;
   sidebarSettings: Record<string, SidebarSettings>;
+  sidebarSchemas: Record<string, string>;
   pinnedItems: Record<string, string[]>;
   databases: string[];
   showDbName: boolean;
@@ -331,6 +350,7 @@ interface DatabaseState {
   /** A keys tab that should open its New key dialog, asked for from the sidebar. */
   newKeyRequest: string | null;
   toggleSidebarSetting: (connId: string, setting: keyof SidebarSettings) => void;
+  setSidebarSchema: (connId: string, schema: string) => void;
   togglePinnedItem: (connId: string, itemName: string) => void;
   setShowDbName: (show: boolean) => void;
   setShowConnectionName: (show: boolean) => void;
@@ -509,6 +529,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   redisKeyspaceErrors: {},
   newKeyRequest: null,
   sidebarSettings: {},
+  sidebarSchemas: loadSidebarSchemasFromStorage(),
   pinnedItems: {},
   databases: [],
   showDbName: true,
@@ -941,6 +962,12 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     await get().setActiveDatabase(database);
   },
 
+  setSidebarSchema: (connId, schema) => set((state) => {
+    const sidebarSchemas = { ...state.sidebarSchemas, [connId]: schema };
+    saveSidebarSchemasToStorage(sidebarSchemas);
+    return { sidebarSchemas };
+  }),
+
   toggleSidebarSetting: (connId, setting) => set((state) => ({
     sidebarSettings: {
       ...state.sidebarSettings,
@@ -1126,7 +1153,10 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
         saveConnectionsToStorage(savedConnections);
         const activeTabIds = { ...state.activeTabIds };
         delete activeTabIds[id];
-        return { savedConnections, activeTabIds, tabs: state.tabs.filter(tab => tab.connectionId !== id),
+        const sidebarSchemas = { ...state.sidebarSchemas };
+        delete sidebarSchemas[id];
+        saveSidebarSchemasToStorage(sidebarSchemas);
+        return { savedConnections, activeTabIds, sidebarSchemas, tabs: state.tabs.filter(tab => tab.connectionId !== id),
           closedTabs: state.closedTabs.filter(tab => tab.connectionId !== id) };
       });
     } finally { closingTabs = false; }

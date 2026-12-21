@@ -3,6 +3,9 @@ import { engineCan, type ConnectionType } from './connectionTypes.ts';
 export type DatabaseType = ConnectionType;
 
 const defaultSchemas: Partial<Record<DatabaseType, string>> = { Postgres: 'public', DuckDb: 'main', SqlServer: 'dbo' };
+
+/** The schema an engine puts objects in when none is named. */
+export const defaultSchema = (databaseType: DatabaseType): string | undefined => defaultSchemas[databaseType];
 const postgresReference = /^("(?:[^"]|"")+")\.("(?:[^"]|"")+")$/;
 
 export const sidebarTableName = (name: string, schema: string | null | undefined, databaseType: DatabaseType) => {
