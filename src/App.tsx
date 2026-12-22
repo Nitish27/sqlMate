@@ -9,7 +9,8 @@ import { TabContentTable } from "./components/TabContentTable";
 import { TabContentKeys } from "./components/TabContentKeys";
 import { TabContentQuery } from "./components/TabContentQuery";
 import { RedisConsole } from "./components/RedisConsole";
-import { isSqlConnection } from "./utils/connectionTypes";
+import { engineModel } from "./utils/connectionTypes";
+import { queryScreen } from "./utils/engineScreens";
 import { TabContentNewTable } from "./components/TabContentNewTable";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { ConnectionModal } from "./components/ConnectionModal";
@@ -232,15 +233,17 @@ function App() {
                           {/* A running query keeps its tab mounted, so switching tabs does not cancel it. */}
                           {tabs.filter(tab => tab.type === 'query' && (tab.id === activeTab?.id || runningTabs[tab.id])).map(tab => (
                             <div key={tab.id} className={tab.id === activeTab?.id ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-                              {isSqlConnection(savedConnections.find(saved => saved.id === tab.connectionId)?.type) ? (
-                                <TabContentQuery
-                                  id={tab.id}
-                                  initialQuery={tab.query}
-                                  connectionId={tab.connectionId}
-                                />
-                              ) : (
-                                <RedisConsole id={tab.id} connectionId={tab.connectionId} />
-                              )}
+                              {(() => {
+                                switch (queryScreen(engineModel(savedConnections.find(saved => saved.id === tab.connectionId)?.type))) {
+                                  case 'sqlEditor':
+                                    return <TabContentQuery id={tab.id} initialQuery={tab.query} connectionId={tab.connectionId} />;
+                                  case 'redisConsole':
+                                    return <RedisConsole id={tab.id} connectionId={tab.connectionId} />;
+                                  // The MongoDB console arrives later in v0.24.
+                                  case 'mongoConsole':
+                                    return null;
+                                }
+                              })()}
                             </div>
                           ))}
                         </div>
