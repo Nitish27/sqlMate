@@ -9,10 +9,16 @@ export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ??
 export const isReadOnlyPreview = (type?: ConnectionType) => !engineCan(type).writes;
 export const isFileConnection = (type?: ConnectionType) => engineCan(type).file;
 
-export type EngineModel = 'sql' | 'keyValue';
-/** Tables and SQL, or keys and values. Decides which sidebar, tabs and editor a connection gets. */
+export type EngineModel = 'sql' | 'keyValue' | 'document';
+/** Tables and SQL, keys and values, or documents. Decides which sidebar, tabs and editor a connection gets. */
 export const engineModel = (type?: ConnectionType): EngineModel => engineCan(type).model as EngineModel;
 export const isSqlConnection = (type?: ConnectionType) => engineModel(type) === 'sql';
+export const isKeyValueConnection = (type?: ConnectionType) => engineModel(type) === 'keyValue';
+export const isDocumentConnection = (type?: ConnectionType) => engineModel(type) === 'document';
+/** Fails to compile when a model is added and a caller forgets it. */
+export function assertNever(value: never): never {
+  throw new Error(`Unhandled engine model: ${String(value)}`);
+}
 /** False for a saved connection without SQL, so SQL-only loaders skip it. Unknown ids count as SQL. */
 export const connectionUsesSql = (connections: ReadonlyArray<{ id: string; type?: ConnectionType }>, id: string) =>
   isSqlConnection(connections.find(connection => connection.id === id)?.type);

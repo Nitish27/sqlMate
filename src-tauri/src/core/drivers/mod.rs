@@ -32,6 +32,7 @@ use uuid::Uuid;
 pub enum EngineModel {
     Sql,
     KeyValue,
+    Document,
 }
 
 /// What the interface may offer for an engine.
@@ -163,6 +164,7 @@ impl ConnectionManager {
         match config.db_type.capabilities().model {
             EngineModel::Sql => Ok(self.sql_driver(id).await?),
             EngineModel::KeyValue => Ok(self.key_value_driver(id).await?),
+            EngineModel::Document => bail!("This connection holds documents. MongoDB arrives in this release."),
         }
     }
 
@@ -289,6 +291,11 @@ mod tests {
             assert_eq!(engine.is_read_only_preview(), !can.writes, "{}", engine.name());
             assert!(!(can.ssh && can.file), "{}", engine.name());
         }
+    }
+
+    #[test]
+    fn the_document_model_is_named_document() {
+        assert_eq!(serde_json::from_str::<EngineModel>("\"document\"").unwrap(), EngineModel::Document);
     }
 
     #[test]
