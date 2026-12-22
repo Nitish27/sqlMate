@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Bookmark, Database, History, Layout, Loader2, Search, Server, Terminal, X } from 'lucide-react';
+import { Bookmark, Braces, Database, History, Layout, Loader2, Search, Server, Terminal, X } from 'lucide-react';
 import { useDatabaseStore, type SidebarItem } from '../store/databaseStore';
 import { useRecoveryStore } from '../store/recoveryStore';
 import { buildQuickOpenItems, resolveQuickOpenTarget, searchQuickOpenItems, type QuickOpenItem } from '../utils/quickOpen';
@@ -25,6 +25,7 @@ const itemIcons = {
   connection: Server,
   database: Database,
   table: Layout,
+  collection: Braces,
   tab: Terminal,
   saved: Bookmark,
   history: History,
@@ -121,6 +122,8 @@ export function QuickOpenModal({ open, onClose }: QuickOpenModalProps) {
         currentState.selectConnection(target.connectionId);
       } else if (target.kind === 'database') {
         await currentState.setActiveDatabase(target.targetId);
+      } else if (target.kind === 'collection') {
+        await currentState.openCollection(target.connectionId, target.database!, target.targetId);
       } else if (target.kind === 'table') {
         currentState.openTab({ type: 'table', title: target.title, tableName: target.targetId,
           connectionId: target.connectionId, database: target.database, viewMode: 'data' });

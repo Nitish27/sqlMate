@@ -21,6 +21,7 @@ import { queryTabTitle } from '../utils/engineScreens';
 import { databaseLabel, keyDraftChangeCount, setKeyDraft, type Keyspace } from '../utils/redisKeys';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import type { MongoSettings } from '../utils/mongoConnection';
+import type { CollectionInfo } from '../utils/mongoCollections';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
 import { tablePageCache } from '../utils/tablePageCache';
@@ -297,6 +298,14 @@ interface DatabaseState {
   /** Databases and key counts of each connection with keys and values. */
   redisKeyspaces: Record<string, Keyspace>;
   redisKeyspaceErrors: Record<string, string | undefined>;
+  /** The databases of each MongoDB connection, as the sidebar lists them. */
+  mongoDatabases: Record<string, string[]>;
+  mongoDatabaseErrors: Record<string, string | undefined>;
+  /** Collections by connection and database, loaded when a database is opened in the sidebar. */
+  mongoCollections: Record<string, Record<string, CollectionInfo[]>>;
+  mongoCollectionErrors: Record<string, Record<string, string | undefined>>;
+  /** The collection last opened on each MongoDB connection. */
+  mongoSelection: Record<string, { db: string; collection: string } | undefined>;
   sidebarSettings: Record<string, SidebarSettings>;
   sidebarSchemas: Record<string, string>;
   pinnedItems: Record<string, string[]>;
@@ -353,6 +362,10 @@ interface DatabaseState {
   openKeysTab: (connectionId: string, db: number, options?: { newKey?: boolean }) => Promise<void>;
   /** A keys tab that should open its New key dialog, asked for from the sidebar. */
   newKeyRequest: string | null;
+  fetchMongoDatabases: (id: string) => Promise<void>;
+  fetchMongoCollections: (id: string, db: string) => Promise<void>;
+  /** Selects a collection and makes its database the current one. Plan 5 opens it in a documents tab. */
+  openCollection: (connectionId: string, db: string, collection: string) => Promise<void>;
   toggleSidebarSetting: (connId: string, setting: keyof SidebarSettings) => void;
   setSidebarSchema: (connId: string, schema: string) => void;
   togglePinnedItem: (connId: string, itemName: string) => void;
@@ -531,6 +544,11 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   sidebarErrors: {},
   redisKeyspaces: {},
   redisKeyspaceErrors: {},
+  mongoDatabases: {},
+  mongoDatabaseErrors: {},
+  mongoCollections: {},
+  mongoCollectionErrors: {},
+  mongoSelection: {},
   newKeyRequest: null,
   sidebarSettings: {},
   sidebarSchemas: loadSidebarSchemasFromStorage(),
@@ -887,6 +905,10 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     }
     useTransactionStore.getState().forget(tabs.map(tab => tab.id));
     tableStructureCache.invalidate(id);
+    set((state) => {
+      const without = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
+      return { mongoDatabases: without(state.mongoDatabases), mongoCollections: without(state.mongoCollections), mongoSelection: without(state.mongoSelection) };
+    });
     get().tabs.filter(tab => tab.connectionId === id).forEach(tab => tablePageCache.dropTab(tab.id));
     set((state) => {
     const newOpenIds = state.openConnectionIds.filter(oid => oid !== id);
@@ -954,6 +976,35 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     } catch (error) {
       set((state) => ({ redisKeyspaceErrors: { ...state.redisKeyspaceErrors, [id]: String(error) || 'Unknown error' } }));
     }
+  },
+
+  fetchMongoDatabases: async (id) => {
+    set((state) => ({ mongoDatabaseErrors: { ...state.mongoDatabaseErrors, [id]: undefined } }));
+    try {
+      const databases = await invoke<string[]>('get_databases', { connectionId: id });
+      set((state) => ({ mongoDatabases: { ...state.mongoDatabases, [id]: databases } }));
+    } catch (error) {
+      set((state) => ({ mongoDatabaseErrors: { ...state.mongoDatabaseErrors, [id]: String(error) || 'Unknown error' } }));
+    }
+  },
+
+  fetchMongoCollections: async (id, db) => {
+    const setError = (error: string | undefined) => set((state) => ({
+      mongoCollectionErrors: { ...state.mongoCollectionErrors, [id]: { ...state.mongoCollectionErrors[id], [db]: error } },
+    }));
+    setError(undefined);
+    try {
+      const collections = await invoke<CollectionInfo[]>('mongo_collections', { connectionId: id, database: db });
+      set((state) => ({ mongoCollections: { ...state.mongoCollections, [id]: { ...state.mongoCollections[id], [db]: collections } } }));
+    } catch (error) {
+      setError(String(error) || 'Unknown error');
+    }
+  },
+
+  openCollection: async (connectionId, db, collection) => {
+    if (get().activeConnectionId !== connectionId) get().selectConnection(connectionId);
+    set((state) => ({ mongoSelection: { ...state.mongoSelection, [connectionId]: { db, collection } } }));
+    await get().setActiveDatabase(db);
   },
 
   // One keys tab per connection and database. It carries its own database, so the switch that follows only moves the toolbar.

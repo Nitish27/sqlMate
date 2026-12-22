@@ -3,6 +3,7 @@ import { useDatabaseStore } from '../store/databaseStore';
 import { ConnectionRail } from './ConnectionRail';
 import { SidebarTree } from './SidebarTree';
 import { RedisSidebar } from './RedisSidebar';
+import { DocumentSidebar } from './DocumentSidebar';
 import { engineModel } from '../utils/connectionTypes';
 import { sidebarScreen, type SidebarScreen } from '../utils/engineScreens';
 import { SidebarSavedQueries } from './SidebarSavedQueries';
@@ -60,11 +61,11 @@ export const Sidebar = () => {
   );
 };
 
-/** The tree for the connection's kind of data. Documents get their sidebar in v0.24. */
+/** The tree for the connection's kind of data. */
 const ConnectionSidebar = ({ screen }: { screen: SidebarScreen }) => {
   switch (screen) {
     case 'sqlTree': return <SidebarTree />;
     case 'redis': return <RedisSidebar />;
-    case 'documents': return null;
+    case 'documents': return <DocumentSidebar />;
   }
 };

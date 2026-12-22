@@ -119,3 +119,40 @@ test('quick open names a Redis keys tab by its database label', () => {
   assert.equal(tab.detail, 'Open tab | Cache / db3');
   assert.equal(tab.database, '3');
 });
+
+test('quick open lists the loaded collections of a MongoDB connection, buckets once and internals hidden', () => {
+  const mongoState = {
+    ...state,
+    activeConnectionId: 'docs',
+    activeDatabase: 'shop',
+    openConnectionIds: ['docs'],
+    savedConnections: [{ id: 'docs', name: 'Docs', type: 'MongoDb', database: 'shop', host: 'localhost' }],
+    databases: ['shop', 'logs'],
+    sidebarItems: {},
+    tabs: [],
+    savedQueries: [],
+    queryHistory: [],
+    mongoCollections: {
+      docs: {
+        shop: [
+          { name: 'orders', kind: 'collection', capped: false, bucket: null, system: false, encrypted: false, shardKey: null, readOnly: null },
+          { name: 'fs.files', kind: 'collection', capped: false, bucket: 'fs', system: false, encrypted: false, shardKey: null, readOnly: 'x' },
+          { name: 'fs.chunks', kind: 'collection', capped: false, bucket: 'fs', system: false, encrypted: false, shardKey: null, readOnly: 'x' },
+          { name: 'system.buckets.metrics', kind: 'collection', capped: false, bucket: null, system: true, encrypted: false, shardKey: null, readOnly: 'x' },
+        ],
+        logs: [{ name: 'recent', kind: 'view', capped: false, bucket: null, system: false, encrypted: false, shardKey: null, readOnly: 'x' }],
+      },
+      other: { app: [{ name: 'hidden', kind: 'collection', capped: false, bucket: null, system: false, encrypted: false, shardKey: null, readOnly: null }] },
+    },
+  };
+  const collections = buildQuickOpenItems(mongoState).filter(item => item.kind === 'collection');
+  assert.deepEqual(collections.map(item => [item.title, item.database, item.detail]), [
+    ['fs', 'shop', 'Bucket | Docs / shop'],
+    ['orders', 'shop', 'Collection | Docs / shop'],
+    ['recent', 'logs', 'View | Docs / logs'],
+  ]);
+  const orders = collections[1];
+  assert.equal(resolveQuickOpenTarget(orders, mongoState)?.targetId, 'orders');
+  assert.equal(resolveQuickOpenTarget(orders, { ...mongoState, mongoCollections: { docs: { shop: [] } } }), null);
+  assert.equal(searchQuickOpenItems(buildQuickOpenItems(mongoState), 'orders')[0].kind, 'collection');
+});
