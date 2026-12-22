@@ -29,7 +29,7 @@ impl Dialect {
             DatabaseType::SqlServer | DatabaseType::ClickHouse => {
                 bail!("This is not available for a read-only preview connection")
             }
-            DatabaseType::Redis => bail!("This connection does not use SQL."),
+            DatabaseType::Redis | DatabaseType::MongoDb => bail!("This connection does not use SQL."),
         }
     }
 

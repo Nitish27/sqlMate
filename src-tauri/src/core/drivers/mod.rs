@@ -4,6 +4,7 @@
 //! once, in `src/shared/engines.json`, which the interface reads too.
 mod clickhouse;
 pub mod duckdb;
+mod mongodb;
 mod mysql;
 mod postgres;
 mod redis;
@@ -12,6 +13,7 @@ mod sqlite;
 mod sqlx_rows;
 
 use crate::core::dialect::Browse;
+use crate::core::document::ServerInfo;
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::{
     connection_manager::ConnectionManager, read_only_sql::validate_read_only_sql, AiSchemaTable,
@@ -78,6 +80,7 @@ impl DatabaseType {
             Self::SqlServer => "SqlServer",
             Self::ClickHouse => "ClickHouse",
             Self::Redis => "Redis",
+            Self::MongoDb => "MongoDb",
         }
     }
 }
@@ -155,6 +158,13 @@ pub trait KeyValueDriver: Driver {
     async fn act(&self, action: &KeyAction) -> Result<()>;
 }
 
+/// Engines with databases of collections of documents.
+#[async_trait]
+pub trait DocumentDriver: Driver {
+    /// The server signed in to, as found when connecting.
+    fn server(&self) -> ServerInfo;
+}
+
 const NOT_SQL: &str = "This connection does not use SQL.";
 
 impl ConnectionManager {
@@ -164,7 +174,16 @@ impl ConnectionManager {
         match config.db_type.capabilities().model {
             EngineModel::Sql => Ok(self.sql_driver(id).await?),
             EngineModel::KeyValue => Ok(self.key_value_driver(id).await?),
-            EngineModel::Document => bail!("This connection holds documents. MongoDB arrives in this release."),
+            EngineModel::Document => Ok(self.document_driver(id).await?),
+        }
+    }
+
+    /// The driver for a connection with documents. Refuses every other kind.
+    pub async fn document_driver(&self, id: &Uuid) -> Result<Box<dyn DocumentDriver + '_>> {
+        let config = self.get_config(id).await.map_err(|_| anyhow!("Connection not found"))?;
+        match config.db_type {
+            DatabaseType::MongoDb => Ok(Box::new(mongodb::MongoDb { session: self.mongo_session(id).await? })),
+            _ => bail!("This connection does not hold documents."),
         }
     }
 
@@ -208,7 +227,7 @@ impl ConnectionManager {
                 session: self.clickhouse_session(id).await?,
                 database: config.database,
             }),
-            DatabaseType::Redis => bail!(NOT_SQL),
+            DatabaseType::Redis | DatabaseType::MongoDb => bail!(NOT_SQL),
         })
     }
 }
@@ -277,16 +296,20 @@ fn set_foreign_key_actions(
 mod tests {
     use super::*;
 
-    const ENGINES: [DatabaseType; 7] = [
+    const ENGINES: [DatabaseType; 8] = [
         DatabaseType::Postgres, DatabaseType::MySql, DatabaseType::Sqlite, DatabaseType::DuckDb,
-        DatabaseType::SqlServer, DatabaseType::ClickHouse, DatabaseType::Redis,
+        DatabaseType::SqlServer, DatabaseType::ClickHouse, DatabaseType::Redis, DatabaseType::MongoDb,
     ];
 
     #[test]
     fn every_engine_declares_every_capability() {
         for engine in &ENGINES {
             let can = engine.capabilities();
-            let model = if matches!(engine, DatabaseType::Redis) { EngineModel::KeyValue } else { EngineModel::Sql };
+            let model = match engine {
+                DatabaseType::Redis => EngineModel::KeyValue,
+                DatabaseType::MongoDb => EngineModel::Document,
+                _ => EngineModel::Sql,
+            };
             assert_eq!(can.model, model, "{}", engine.name());
             assert_eq!(engine.is_read_only_preview(), !can.writes, "{}", engine.name());
             assert!(!(can.ssh && can.file), "{}", engine.name());

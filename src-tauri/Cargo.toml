@@ -44,6 +44,8 @@ redis = { version = "1.8.5", default-features = false, features = ["tokio-comp",
 # Default features would pull bson 2 (compat-3-0-0), so they are off.
 mongodb = { version = "~3.11", default-features = false, features = ["compat-3-3-0", "bson-3", "rustls-tls", "dns-resolver", "socks5-proxy"] }
 bson = { version = "3.1", features = ["serde", "serde_json-1", "large_dates"] }
+# "System roots" for MongoDB: the driver trusts only its built-in roots or a CA file.
+rustls-native-certs = "0.8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 base64 = "0.22"
 csv = "1.3"

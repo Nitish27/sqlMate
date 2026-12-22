@@ -6791,6 +6791,7 @@ dependencies = [
  "russh",
  "rust_decimal",
  "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sqlparser",

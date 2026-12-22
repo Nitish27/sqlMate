@@ -354,7 +354,8 @@ async fn run_smoke(database_type: DatabaseType, port: u16) {
         | DatabaseType::DuckDb
         | DatabaseType::SqlServer
         | DatabaseType::ClickHouse
-        | DatabaseType::Redis => unreachable!("this smoke test covers PostgreSQL and MariaDB"),
+        | DatabaseType::Redis
+        | DatabaseType::MongoDb => unreachable!("this smoke test covers PostgreSQL and MariaDB"),
     }
     assert!(QueryEngine::execute_read_only_query(
         &manager,

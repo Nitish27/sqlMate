@@ -1470,7 +1470,7 @@ async fn prepare_ai_request(
         DatabaseType::MySql => "MySQL",
         DatabaseType::Sqlite => "SQLite",
         DatabaseType::DuckDb => "DuckDB",
-        DatabaseType::SqlServer | DatabaseType::ClickHouse | DatabaseType::Redis => {
+        DatabaseType::SqlServer | DatabaseType::ClickHouse | DatabaseType::Redis | DatabaseType::MongoDb => {
             return Err("AI assistance is not available for this connection".to_string())
         }
     };
@@ -1643,6 +1643,9 @@ pub fn run() {
         .setup(|app| {
             if let Ok(config_dir) = app.path().app_config_dir() {
                 dotenvy::from_path(config_dir.join(".env")).ok();
+            }
+            if let Ok(cache_dir) = app.path().app_cache_dir() {
+                core::mongo_adapter::set_cache_folder(cache_dir);
             }
             #[cfg(desktop)]
             app.handle()

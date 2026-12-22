@@ -1,7 +1,10 @@
 use crate::core::ssh_tunnel::{self, SshTunnel};
 use crate::core::tab_session::{TabSession, TransactionState};
 use crate::core::duckdb_database::DuckDbDatabase;
-use crate::core::{clickhouse_adapter, execution_policy::SafetyMode, redis_adapter, sql_server_adapter, ConnectionConfig, DatabaseType};
+use crate::core::{
+    clickhouse_adapter, execution_policy::SafetyMode, mongo_adapter, redis_adapter, sql_server_adapter, ConnectionConfig,
+    DatabaseType,
+};
 use anyhow::{anyhow, Result};
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
@@ -70,6 +73,7 @@ fn revoke_ai_on_production_transition(
 
 fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
     match config.db_type {
+        DatabaseType::MongoDb => mongo_adapter::validate(config)?,
         DatabaseType::Redis => {
             // A user is optional: without one, Redis signs in as `default`.
             if config.host.as_deref().unwrap_or_default().trim().is_empty() {
@@ -152,7 +156,7 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
                         mysql_ssl_mode(config)?;
                     }
                     DatabaseType::SqlServer | DatabaseType::ClickHouse => {},
-                    DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::Redis => unreachable!(),
+                    DatabaseType::Sqlite | DatabaseType::DuckDb | DatabaseType::Redis | DatabaseType::MongoDb => unreachable!(),
                 }
                 if config.ssh_enabled && config.ssl_mode.as_deref() == Some("verify-full") {
                     return Err(anyhow!("Verify-full over SSH is not supported because the tunnel uses localhost; use verify-ca or connect directly"));
@@ -235,6 +239,7 @@ pub struct ConnectionManager {
     duckdb_databases: Mutex<HashMap<Uuid, Arc<DuckDbDatabase>>>,
     clickhouse_sessions: Mutex<HashMap<Uuid, clickhouse_adapter::Session>>,
     redis_sessions: Mutex<HashMap<Uuid, Arc<redis_adapter::Session>>>,
+    mongo_sessions: Mutex<HashMap<Uuid, Arc<mongo_adapter::Session>>>,
     configs: Arc<Mutex<HashMap<Uuid, ConnectionConfig>>>,
     passwords: Arc<Mutex<HashMap<Uuid, Option<String>>>>,
     tunnels: Mutex<HashMap<Uuid, SshTunnel>>,
@@ -254,6 +259,7 @@ impl ConnectionManager {
             duckdb_databases: Mutex::new(HashMap::new()),
             clickhouse_sessions: Mutex::new(HashMap::new()),
             redis_sessions: Mutex::new(HashMap::new()),
+            mongo_sessions: Mutex::new(HashMap::new()),
             configs: Arc::new(Mutex::new(HashMap::new())),
             passwords: Arc::new(Mutex::new(HashMap::new())),
             tunnels: Mutex::new(HashMap::new()),
@@ -389,6 +395,7 @@ impl ConnectionManager {
                 Ok(())
             }
             DatabaseType::Redis => self.connect_redis(&config, password.as_deref()).await,
+            DatabaseType::MongoDb => self.connect_mongo(&config, password.as_deref()).await,
         };
         result?;
         if !matches!(config.db_type, DatabaseType::ClickHouse) {
@@ -396,6 +403,9 @@ impl ConnectionManager {
         }
         if !matches!(config.db_type, DatabaseType::Redis) {
             self.redis_sessions.lock().await.remove(&id);
+        }
+        if !matches!(config.db_type, DatabaseType::MongoDb) {
+            self.mongo_sessions.lock().await.remove(&id);
         }
         if !matches!(config.db_type, DatabaseType::DuckDb) {
             self.close_duckdb(&id).await;
@@ -413,7 +423,7 @@ impl ConnectionManager {
                 close_pool(stale_postgres).await;
                 close_pool(stale_sqlite).await;
             }
-            DatabaseType::Redis => {
+            DatabaseType::Redis | DatabaseType::MongoDb => {
                 // The tunnel, if any, was replaced while connecting.
                 let stale_postgres = self.postgres_pools.lock().await.remove(&id);
                 let stale_mysql = self.mysql_pools.lock().await.remove(&id);
@@ -446,9 +456,9 @@ impl ConnectionManager {
         let config = configs
             .get(id)
             .ok_or_else(|| anyhow!("Connection not found"))?;
-        // Each Redis request names its own database, and approvals are bound to the request.
+        // Each Redis and MongoDB request names its own database, and approvals are bound to the request.
         let database = match config.db_type {
-            DatabaseType::Redis => String::new(),
+            DatabaseType::Redis | DatabaseType::MongoDb => String::new(),
             _ => config.database.clone().unwrap_or_else(|| match config.db_type {
                 DatabaseType::Postgres => "postgres".to_string(),
                 _ => String::new(),
@@ -684,6 +694,19 @@ impl ConnectionManager {
             .ok_or_else(|| anyhow!("The Redis connection is not open. Connect again."))
     }
 
+    /// One driver client for the saved connection, shared by its tabs.
+    async fn connect_mongo(&self, config: &ConnectionConfig, password: Option<&str>) -> Result<()> {
+        let session = mongo_adapter::connect(config, password).await?;
+        self.mongo_sessions.lock().await.insert(config.id, Arc::new(session));
+        self.tunnels.lock().await.remove(&config.id);
+        Ok(())
+    }
+
+    pub(super) async fn mongo_session(&self, id: &Uuid) -> Result<Arc<mongo_adapter::Session>> {
+        self.mongo_sessions.lock().await.get(id).cloned()
+            .ok_or_else(|| anyhow!("The MongoDB connection is not open. Connect again."))
+    }
+
     async fn connect_sqlite(&self, config: ConnectionConfig) -> Result<()> {
         let db_path = config
             .database
@@ -771,6 +794,10 @@ impl ConnectionManager {
                     _ => Err(anyhow!("Redis database {db_name} does not exist. This server has databases 0 to {}.", count - 1)),
                 }
             }
+            // As Redis: the name only becomes the default for new tabs.
+            DatabaseType::MongoDb => {
+                self.mongo_session(id).await.and_then(|_| mongo_adapter::check_database_name(db_name))
+            }
         };
 
         if result.is_ok() {
@@ -814,6 +841,7 @@ impl ConnectionManager {
         self.clickhouse_sessions.lock().await.remove(id);
         // Dropping the session closes its connections.
         self.redis_sessions.lock().await.remove(id);
+        self.mongo_sessions.lock().await.remove(id);
         self.close_duckdb(id).await;
         close_pool(postgres).await;
         close_pool(mysql).await;
@@ -994,6 +1022,45 @@ mod connection_tests {
         previous.environment = Some("dev".into());
         revoke_ai_on_production_transition(Some(&previous), &mut new_connection);
         assert!(!new_connection.ai_allowed());
+    }
+
+    fn mongo() -> ConnectionConfig {
+        let mut connection = config();
+        connection.db_type = DatabaseType::MongoDb;
+        connection.port = Some(27017);
+        connection.username = None;
+        connection.database = None;
+        connection.ssl_enabled = false;
+        connection.ssl_mode = None;
+        connection
+    }
+
+    #[test]
+    fn mongodb_is_checked_by_its_own_rules() {
+        assert!(validate_connection_config(&mongo()).is_ok());
+        let mut ldap = mongo();
+        ldap.mongo = Some(crate::core::MongoSettings { auth: crate::core::MongoAuth::Ldap, ..Default::default() });
+        ldap.username = Some("alice".into());
+        assert_eq!(validate_connection_config(&ldap).unwrap_err().to_string(), "LDAP sends the password as plain text. Turn on TLS.");
+    }
+
+    #[tokio::test]
+    async fn each_kind_of_connection_refuses_the_other_kinds_of_driver() {
+        let manager = ConnectionManager::new();
+        let mongo = mongo();
+        let id = mongo.id;
+        manager.configs.lock().await.insert(id, mongo);
+        let message = |error: Option<anyhow::Error>| error.unwrap().to_string();
+        assert_eq!(message(manager.sql_driver(&id).await.err()), "This connection does not use SQL.");
+        assert_eq!(message(manager.key_value_driver(&id).await.err()), "This connection does not hold keys and values.");
+        assert_eq!(message(manager.document_driver(&id).await.err()), "The MongoDB connection is not open. Connect again.");
+        assert_eq!(message(manager.driver(&id).await.err()), "The MongoDB connection is not open. Connect again.");
+        assert_eq!(manager.execution_context(&id).await.unwrap().0, "");
+
+        let redis = redis();
+        let redis_id = redis.id;
+        manager.configs.lock().await.insert(redis_id, redis);
+        assert_eq!(message(manager.document_driver(&redis_id).await.err()), "This connection does not hold documents.");
     }
 
     fn redis() -> ConnectionConfig {

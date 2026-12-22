@@ -7,10 +7,12 @@ mod clickhouse_adapter;
 pub mod connection_manager;
 pub mod data_compare;
 pub mod dialect;
+pub mod document;
 pub mod drivers;
 pub mod duckdb_database;
 pub mod execution_policy;
 pub mod key_value;
+pub mod mongo_adapter;
 pub mod postgres_table;
 pub mod query_engine;
 pub mod query_parameters;
@@ -44,6 +46,7 @@ pub enum DatabaseType {
     SqlServer,
     ClickHouse,
     Redis,
+    MongoDb,
 }
 
 impl DatabaseType {
@@ -85,6 +88,52 @@ pub struct ConnectionConfig {
     pub safety_mode: SafetyMode,
     #[serde(default)]
     pub ai_enabled: Option<bool>,
+    /// MongoDB only. Older saved connections have none.
+    #[serde(default)]
+    pub mongo: Option<MongoSettings>,
+}
+
+/// How a MongoDB connection signs in, finds its servers and which options it adds.
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MongoSettings {
+    /// `mongodb+srv`: `host` is one name whose SRV records list the servers.
+    #[serde(default)]
+    pub srv: bool,
+    #[serde(default)]
+    pub auth: MongoAuth,
+    /// For a user and password: `None` lets the server choose, or `SCRAM-SHA-256`, `SCRAM-SHA-1`.
+    #[serde(default)]
+    pub mechanism: Option<String>,
+    /// For a user and password; `admin` when empty. X.509 and LDAP always use `$external`.
+    #[serde(default)]
+    pub auth_database: Option<String>,
+    /// How SSH reaches the servers.
+    #[serde(default)]
+    pub route: MongoRoute,
+    /// Extra connection-string options, such as `replicaSet=rs0&readPreference=secondaryPreferred`.
+    #[serde(default)]
+    pub options: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MongoAuth {
+    #[default]
+    None,
+    Password,
+    X509,
+    Ldap,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MongoRoute {
+    /// Every server through a SOCKS5 proxy over SSH, so replica sets keep failing over.
+    #[default]
+    ReplicaSet,
+    /// One server through a forwarded port.
+    Direct,
 }
 
 impl ConnectionConfig {

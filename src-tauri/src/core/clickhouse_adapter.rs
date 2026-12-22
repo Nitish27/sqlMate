@@ -517,6 +517,7 @@ mod tests {
             color_tag: None,
             safety_mode: SafetyMode::Silent,
             ai_enabled: Some(true),
+            mongo: None,
         };
         let mut no_ca = config.clone();
         no_ca.ssl_ca_path = None;
