@@ -14,6 +14,7 @@ use crate::core::ai_review::{self, AiAction, AiReviewPreview, FailedAiQuery};
 use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
+use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo};
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation, SafetyMode};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::redis_changes;
@@ -852,6 +853,34 @@ async fn redis_apply_action(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn mongo_collections(state: State<'_, AppState>, connection_id: Uuid, database: String) -> Result<Vec<CollectionInfo>, String> {
+    QueryEngine::mongo_collections(&state.connection_manager, &connection_id, &database).await.map_err(|e| e.to_string())
+}
+
+/// Reads the collections the action touches, so the review shows what will run.
+#[tauri::command]
+async fn mongo_plan_action(state: State<'_, AppState>, connection_id: Uuid, action: CollectionAction) -> Result<ActionPlan, String> {
+    QueryEngine::plan_collection_action(&state.connection_manager, &connection_id, &action).await.map_err(|e| e.to_string())
+}
+
+/// Authorized on the action as the interface sent it, then planned again from what the server says now.
+#[tauri::command]
+async fn mongo_apply_action(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    action: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<(), String> {
+    let (_guard, _) =
+        authorize_execution(&state, connection_id, &expected_database, &Operation::CollectionAction(action.clone()), approval_token).await?;
+    let action: CollectionAction = serde_json::from_value(action).map_err(|e| e.to_string())?;
+    QueryEngine::apply_collection_action(&state.connection_manager, &connection_id, &action)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Read-only: tells the console what to ask before it runs a line. `redis_run_command` decides again.
 #[tauri::command]
 async fn redis_classify(state: State<'_, AppState>, connection_id: Uuid, line: String) -> Result<ConsoleClass, String> {
@@ -1683,6 +1712,9 @@ pub fn run() {
             redis_apply_changes,
             redis_plan_action,
             redis_apply_action,
+            mongo_collections,
+            mongo_plan_action,
+            mongo_apply_action,
             redis_classify,
             redis_run_command,
             redis_command_docs,

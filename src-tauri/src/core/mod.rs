@@ -12,6 +12,7 @@ pub mod drivers;
 pub mod duckdb_database;
 pub mod execution_policy;
 pub mod key_value;
+pub mod mongo_actions;
 pub mod mongo_adapter;
 pub mod postgres_table;
 pub mod query_engine;

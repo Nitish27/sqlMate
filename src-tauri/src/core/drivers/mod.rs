@@ -13,7 +13,7 @@ mod sqlite;
 mod sqlx_rows;
 
 use crate::core::dialect::Browse;
-use crate::core::document::ServerInfo;
+use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, ServerInfo};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::{
     connection_manager::ConnectionManager, read_only_sql::validate_read_only_sql, AiSchemaTable,
@@ -163,6 +163,15 @@ pub trait KeyValueDriver: Driver {
 pub trait DocumentDriver: Driver {
     /// The server signed in to, as found when connecting.
     fn server(&self) -> ServerInfo;
+
+    /// The collections and views of a database, sorted by name.
+    async fn collections(&self, db: &str) -> Result<Vec<CollectionInfo>>;
+
+    /// What `act` would run now, for the review.
+    async fn plan_action(&self, action: &CollectionAction) -> Result<ActionPlan>;
+
+    /// Creates, drops or empties collections, or drops a database.
+    async fn act(&self, action: &CollectionAction) -> Result<()>;
 }
 
 const NOT_SQL: &str = "This connection does not use SQL.";

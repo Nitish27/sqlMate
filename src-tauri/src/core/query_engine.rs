@@ -1,5 +1,6 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
+use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo};
 use crate::core::drivers::Page;
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
@@ -364,6 +365,22 @@ impl QueryEngine {
     }
 
     /// The commands a key action will send, for review: the same plan the driver runs.
+    pub async fn mongo_collections(manager: &ConnectionManager, connection_id: &Uuid, db: &str) -> Result<Vec<CollectionInfo>> {
+        let read = async { manager.document_driver(connection_id).await?.collections(db).await };
+        manager.until_closed(connection_id, read).await
+    }
+
+    /// Reads the collections the action touches, so the review shows what will run.
+    pub async fn plan_collection_action(manager: &ConnectionManager, connection_id: &Uuid, action: &CollectionAction) -> Result<ActionPlan> {
+        let plan = async { manager.document_driver(connection_id).await?.plan_action(action).await };
+        manager.until_closed(connection_id, plan).await
+    }
+
+    /// Not cut short by a disconnect: a step may already be running on the server.
+    pub async fn apply_collection_action(manager: &ConnectionManager, connection_id: &Uuid, action: &CollectionAction) -> Result<()> {
+        manager.document_driver(connection_id).await?.act(action).await
+    }
+
     pub async fn plan_key_action(manager: &ConnectionManager, connection_id: &Uuid, action: &KeyAction) -> Result<KeyPlan> {
         let session = manager.redis_session(connection_id).await?;
         Ok(redis_changes::plan_action_for(action, session.has_unlink())?.display)

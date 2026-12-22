@@ -11,8 +11,9 @@ use mongodb::Client;
 use rustls::crypto::CryptoProvider;
 use serde_json::{json, Value};
 use sqlmate_db_lib::core::connection_manager::ConnectionManager;
-use sqlmate_db_lib::core::document::Topology;
+use sqlmate_db_lib::core::document::{CollectionAction, CollectionKind, Topology};
 use sqlmate_db_lib::core::mongo_adapter;
+use sqlmate_db_lib::core::query_engine::QueryEngine;
 use sqlmate_db_lib::core::ConnectionConfig;
 use std::time::Duration;
 use uuid::Uuid;
@@ -151,4 +152,178 @@ async fn a_server_the_ca_does_not_vouch_for_and_a_plain_connection_are_refused()
     let plain = json!({ "mongo": { "auth": "password", "options": QUICK } });
     let error = connect(&manager, config(TLS_PORT, plain), PASSWORD).await.unwrap_err().to_string();
     assert!(error.ends_with("No server answered within 3 s."), "{error}");
+}
+
+fn admin_uri(port: u16) -> String {
+    format!("mongodb://sqlmate:{PASSWORD}@127.0.0.1:{port}/?replicaSet=rs0")
+}
+
+/// Time series exist from MongoDB 5.0; the 4.4 smoke server has none.
+fn has_time_series(name: &str) -> bool {
+    name != "MongoDB 4.4"
+}
+
+/// A database with one of each kind of collection: `orders` (two documents and an index), a
+/// capped `log` with a compound index, a view `recent`, a GridFS bucket `fs`, and a time-series
+/// `metrics` where the server has them.
+async fn fill(client: &Client, db: &str, time_series: bool) {
+    let database = client.database(db);
+    database.drop().await.unwrap();
+    database.run_command(doc! { "create": "orders" }).await.unwrap();
+    database.collection("orders").insert_many([doc! { "n": 1 }, doc! { "n": 2 }]).await.unwrap();
+    database.run_command(doc! { "createIndexes": "orders", "indexes": [{ "key": { "n": 1 }, "name": "n_1" }] }).await.unwrap();
+    database.run_command(doc! { "create": "log", "capped": true, "size": 8192, "max": 100 }).await.unwrap();
+    database.collection("log").insert_many([doc! { "a": 1, "b": 1 }, doc! { "a": 2, "b": 2 }]).await.unwrap();
+    database.run_command(doc! { "createIndexes": "log", "indexes": [{ "key": { "b": 1, "a": -1 }, "name": "b_1_a_-1" }] }).await.unwrap();
+    database.run_command(doc! { "create": "recent", "viewOn": "orders", "pipeline": [] }).await.unwrap();
+    database.collection("fs.files").insert_one(doc! { "filename": "a.txt", "length": 1 }).await.unwrap();
+    database.collection("fs.chunks").insert_one(doc! { "n": 0, "data": "x" }).await.unwrap();
+    if time_series {
+        database.run_command(doc! { "create": "metrics", "timeseries": { "timeField": "t", "metaField": "m" } }).await.unwrap();
+        database.collection("metrics").insert_one(doc! { "t": mongodb::bson::DateTime::now(), "m": 1, "v": 1 }).await.unwrap();
+    }
+}
+
+async fn count(client: &Client, db: &str, collection: &str) -> u64 {
+    client.database(db).collection::<mongodb::bson::Document>(collection).count_documents(doc! {}).await.unwrap()
+}
+
+async fn index_names(client: &Client, db: &str, collection: &str) -> Vec<String> {
+    let mut names = client.database(db).collection::<mongodb::bson::Document>(collection).list_index_names().await.unwrap();
+    names.sort();
+    names
+}
+
+fn collection_action(value: Value) -> CollectionAction {
+    serde_json::from_value(value).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn collections_get_their_badges_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_badges";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        fill(&client, db, has_time_series(name)).await;
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let found = QueryEngine::mongo_collections(&manager, &id, db).await.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let get = |collection: &str| found.iter().find(|info| info.name == collection).unwrap_or_else(|| panic!("{name}: no {collection} in {found:?}"));
+        assert_eq!((get("orders").kind, get("orders").read_only.as_deref()), (CollectionKind::Collection, None), "{name}");
+        assert!(get("log").capped, "{name}");
+        assert_eq!(get("recent").kind, CollectionKind::View, "{name}");
+        assert_eq!(get("recent").read_only.as_deref(), Some("Views are read-only."), "{name}");
+        assert_eq!(get("fs.files").bucket.as_deref(), Some("fs"), "{name}");
+        assert_eq!(get("fs.chunks").bucket.as_deref(), Some("fs"), "{name}");
+        if has_time_series(name) {
+            assert_eq!(get("metrics").kind, CollectionKind::TimeSeries, "{name}");
+        }
+        assert!(found.iter().all(|info| info.shard_key.is_none()), "{name}: a replica set has no shard keys");
+        assert!(found.iter().filter(|info| info.name.starts_with("system.")).all(|info| info.system && info.read_only.is_some()), "{name}");
+        client.database(db).drop().await.unwrap();
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn collections_are_created_emptied_and_dropped_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_actions";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        fill(&client, db, has_time_series(name)).await;
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let run = |value: Value| {
+            let action = collection_action(value);
+            let manager = &manager;
+            async move { QueryEngine::apply_collection_action(manager, &id, &action).await }
+        };
+
+        run(json!({ "action": "create", "db": db, "collection": "fresh" })).await.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let names: Vec<String> = QueryEngine::mongo_collections(&manager, &id, db).await.unwrap().into_iter().map(|info| info.name).collect();
+        assert!(names.contains(&"fresh".to_string()), "{name}: {names:?}");
+        let again = run(json!({ "action": "create", "db": db, "collection": "fresh" })).await.unwrap_err().to_string();
+        assert_eq!(again, format!("There is already a collection \"fresh\" in {db}."), "{name}");
+
+        run(json!({ "action": "truncate", "db": db, "collection": "orders" })).await.unwrap();
+        assert_eq!(count(&client, db, "orders").await, 0, "{name}");
+        assert_eq!(index_names(&client, db, "orders").await, ["_id_", "n_1"], "{name}");
+
+        // 4.4 cannot delete from a capped collection: the plan creates it again, options and index included.
+        let truncate_log = collection_action(json!({ "action": "truncate", "db": db, "collection": "log" }));
+        let plan = QueryEngine::plan_collection_action(&manager, &id, &truncate_log).await.unwrap();
+        let recreated = plan.statements.iter().any(|statement| statement.starts_with("db.createCollection(\"log\""));
+        assert_eq!(recreated, name == "MongoDB 4.4", "{name}: {plan:?}");
+        QueryEngine::apply_collection_action(&manager, &id, &truncate_log).await.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(count(&client, db, "log").await, 0, "{name}");
+        assert_eq!(index_names(&client, db, "log").await, ["_id_", "b_1_a_-1"], "{name}");
+        let log = QueryEngine::mongo_collections(&manager, &id, db).await.unwrap().into_iter().find(|info| info.name == "log").unwrap();
+        assert!(log.capped, "{name}");
+        let options = client.database(db).run_command(doc! { "listCollections": 1, "filter": { "name": "log" } }).await.unwrap();
+        let options = options.get_document("cursor").unwrap().get_array("firstBatch").unwrap()[0].as_document().unwrap().get_document("options").unwrap().clone();
+        assert_eq!(options.get("max").and_then(|max| max.as_i64().or(max.as_i32().map(i64::from))), Some(100), "{name}: {options}");
+
+        if has_time_series(name) {
+            run(json!({ "action": "truncate", "db": db, "collection": "metrics" })).await.unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(count(&client, db, "metrics").await, 0, "{name}");
+        }
+        let view = run(json!({ "action": "truncate", "db": db, "collection": "recent" })).await.unwrap_err().to_string();
+        assert_eq!(view, "A view holds no documents of its own.", "{name}");
+
+        run(json!({ "action": "truncate", "db": db, "collection": "fs", "bucket": true })).await.unwrap();
+        assert_eq!((count(&client, db, "fs.files").await, count(&client, db, "fs.chunks").await), (0, 0), "{name}");
+        run(json!({ "action": "drop", "db": db, "collection": "fs", "bucket": true })).await.unwrap();
+        run(json!({ "action": "drop", "db": db, "collection": "recent" })).await.unwrap();
+        run(json!({ "action": "drop", "db": db, "collection": "orders" })).await.unwrap();
+        let names: Vec<String> = QueryEngine::mongo_collections(&manager, &id, db).await.unwrap().into_iter().map(|info| info.name).collect();
+        for gone in ["fs.files", "fs.chunks", "recent", "orders"] {
+            assert!(!names.contains(&gone.to_string()), "{name}: {gone} in {names:?}");
+        }
+        let missing = run(json!({ "action": "drop", "db": db, "collection": "orders" })).await.unwrap_err().to_string();
+        assert_eq!(missing, format!("There is no collection \"orders\" in {db}. Refresh the list."), "{name}");
+
+        for own in ["admin", "local", "config"] {
+            let refused = run(json!({ "action": "drop_database", "db": own })).await.unwrap_err().to_string();
+            assert_eq!(refused, "SQLMate does not change MongoDB's own databases.", "{name}");
+        }
+        run(json!({ "action": "drop_database", "db": db })).await.unwrap();
+        let databases = QueryEngine::get_databases(&manager, &id).await.unwrap();
+        assert!(!databases.iter().any(|database| database == db), "{name}: {databases:?}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+/// A user who may read documents but not list collections sees collection names only.
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn a_user_who_may_not_list_collections_still_sees_their_names() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_limited";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        database.collection("orders").insert_one(doc! { "n": 1 }).await.unwrap();
+        database.collection("fs.files").insert_one(doc! { "n": 1 }).await.unwrap();
+        database.collection("fs.chunks").insert_one(doc! { "n": 1 }).await.unwrap();
+        database
+            .run_command(doc! { "createRole": "findOnly", "privileges": [{ "resource": { "db": db, "collection": "" }, "actions": ["find"] }], "roles": [] })
+            .await
+            .unwrap();
+        database.run_command(doc! { "createUser": "limited", "pwd": PASSWORD, "roles": ["findOnly"] }).await.unwrap();
+
+        let limited = json!({ "username": "limited", "database": db, "mongo": { "auth": "password", "authDatabase": db, "options": "replicaSet=rs0" } });
+        let id = connect(&manager, config(port, limited), PASSWORD).await.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let found = QueryEngine::mongo_collections(&manager, &id, db).await.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let names: Vec<&str> = found.iter().map(|info| info.name.as_str()).collect();
+        assert_eq!(names, ["fs.chunks", "fs.files", "orders"], "{name}");
+        assert_eq!(found[0].bucket.as_deref(), Some("fs"), "{name}");
+        let databases = QueryEngine::get_databases(&manager, &id).await.unwrap();
+        assert_eq!(databases, [db], "{name}");
+        manager.disconnect(&id).await.unwrap();
+        database.run_command(doc! { "dropAllUsersFromDatabase": 1 }).await.unwrap();
+        database.run_command(doc! { "dropAllRolesFromDatabase": 1 }).await.unwrap();
+        database.drop().await.unwrap();
+    }
 }
