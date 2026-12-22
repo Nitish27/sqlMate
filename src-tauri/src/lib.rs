@@ -1596,6 +1596,8 @@ fn workspace_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tau
 
 /// Picks ring for TLS. The app also builds aws-lc (for the updater), and rustls refuses to choose
 /// between two providers on its own: without a default, building a client config panics.
+/// An engine that brings its own provider must pass it explicitly and never install a default;
+/// MongoDB's driver passes aws-lc-rs for its own sockets.
 pub fn install_crypto_provider() {
     // Deprecated in rustls 0.23.48 for its lack of post-quantum key exchange, but it is the provider
     // sqlx and russh use, and the one the updater installs when none is set.

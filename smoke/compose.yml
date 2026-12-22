@@ -1,5 +1,17 @@
 name: sqlmate-smoke
 
+x-mongo: &mongo
+  entrypoint: ["sh", "/smoke/start.sh"]
+  volumes:
+    - ./mongo:/smoke:ro
+  tmpfs:
+    - /data/db
+  healthcheck:
+    test: ["CMD", "sh", "/smoke/init.sh"]
+    interval: 2s
+    timeout: 20s
+    retries: 60
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -152,3 +164,58 @@ services:
       interval: 2s
       timeout: 2s
       retries: 45
+
+  # MongoDB: single-member replica sets with user sqlmate / sqlmate-smoke-only (root). See
+  # smoke/mongo/start.sh and init.sh; each listens inside the container on its published port.
+  mongo44:
+    <<: *mongo
+    image: mongo:4.4
+    environment:
+      PORT: "27044"
+    ports:
+      - "127.0.0.1:27044:27044"
+
+  mongo7:
+    <<: *mongo
+    image: mongo:7.0
+    environment:
+      PORT: "27070"
+    ports:
+      - "127.0.0.1:27070:27070"
+
+  mongo8:
+    <<: *mongo
+    image: mongo:8.0
+    environment:
+      PORT: "27080"
+    ports:
+      - "127.0.0.1:27080:27080"
+
+  mongo9:
+    <<: *mongo
+    image: mongo:9.0
+    environment:
+      PORT: "27090"
+    ports:
+      - "127.0.0.1:27090:27090"
+
+  # TLS only, with SCRAM and X.509 sign-in. The tests read smoke/mongo-tls/ca.crt and client.pem.
+  mongo-tls:
+    <<: *mongo
+    image: mongo:9.0
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        sh /certs/make-certs.sh /certs &&
+        exec sh /smoke/start.sh --tlsMode requireTLS --tlsCertificateKeyFile /certs/server.pem
+        --tlsCAFile /certs/ca.crt --tlsAllowConnectionsWithoutCertificates
+    environment:
+      PORT: "27091"
+      SHELL_TLS: "--tls --tlsCAFile /certs/ca.crt --host localhost"
+      X509_USER: "CN=sqlmate-x509,OU=smoke,O=SQLMate Client"
+    volumes:
+      - ./mongo:/smoke:ro
+      - ./mongo-tls:/certs
+    ports:
+      - "127.0.0.1:27091:27091"

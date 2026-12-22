@@ -58,3 +58,11 @@ smoke/redis-tls/*.key
 smoke/redis-tls/*.srl
 smoke/redis-tls/*.csr
 smoke/redis-tls/*.cnf
+# and by smoke/mongo-tls/make-certs.sh
+smoke/mongo-tls/*.crt
+smoke/mongo-tls/*.key
+smoke/mongo-tls/*.pem
+smoke/mongo-tls/*.srl
+smoke/mongo-tls/*.csr
+smoke/mongo-tls/*.cnf
+smoke/mongo-tls/san.txt
