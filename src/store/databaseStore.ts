@@ -20,6 +20,7 @@ import { connectionUsesSql, engineModel, isReadOnlyPreview, type ConnectionType 
 import { queryTabTitle } from '../utils/engineScreens';
 import { databaseLabel, keyDraftChangeCount, setKeyDraft, type Keyspace } from '../utils/redisKeys';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
+import type { MongoSettings } from '../utils/mongoConnection';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
 import { tablePageCache } from '../utils/tablePageCache';
@@ -192,6 +193,8 @@ export interface SavedConnection {
   safetyMode?: 'Silent' | 'Alert' | 'Safe';
   aiEnabled?: boolean;
   rememberCredentials?: boolean;
+  /** MongoDB only. */
+  mongo?: MongoSettings;
 }
 
 export interface ConnectionCredentials {
@@ -819,6 +822,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
         color_tag: conn.color || 'blue',
         safety_mode: isReadOnlyPreview(conn.type) ? 'Safe' : conn.safetyMode || 'Silent',
         ai_enabled: isReadOnlyPreview(conn.type) ? false : conn.aiEnabled ?? null,
+        mongo: conn.type === 'MongoDb' ? conn.mongo ?? null : null,
       };
       await invoke('connect', {
         config,
@@ -1080,10 +1084,13 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
 
   importConnections: (profiles) => {
     const saved = get().savedConnections;
-    const additions = newBulkConnectionProfiles(profiles, saved).map(({ type, host, port, username, database, ssl_mode }): SavedConnection => ({
+    const additions = newBulkConnectionProfiles(profiles, saved).map(({ type, host, port, username, database, ssl_mode, mongo, ssl_ca_path, ssl_cert_path }): SavedConnection => ({
       id: uuidv4(),
-      name: type === 'Redis' ? `Redis @ ${host}` : database ? `${database} @ ${host}` : `${username} @ ${host}`,
+      name: type === 'Redis' ? `Redis @ ${host}` : type === 'MongoDb' ? `MongoDB @ ${host}` : database ? `${database} @ ${host}` : `${username} @ ${host}`,
       type, host, port, username, database, ssl_mode,
+      ...(mongo ? { mongo } : {}),
+      ...(ssl_ca_path ? { ssl_ca_path } : {}),
+      ...(ssl_cert_path ? { ssl_cert_path } : {}),
       ssl_enabled: ssl_mode !== 'disable',
       color: 'blue',
       safetyMode: 'Alert',

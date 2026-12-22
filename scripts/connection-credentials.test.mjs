@@ -38,6 +38,16 @@ test('unremembered connections still request credentials', () => {
   assert.equal(needsCredentialPrompt({ type: 'DuckDb' }, null), false);
 });
 
+test('MongoDB asks for a password only when it signs in with one', () => {
+  for (const auth of ['none', 'x509']) {
+    assert.equal(needsCredentialPrompt({ type: 'MongoDb', mongo: { auth } }, null), false, auth);
+  }
+  for (const auth of ['password', 'ldap']) {
+    assert.equal(needsCredentialPrompt({ type: 'MongoDb', mongo: { auth } }, null), true, auth);
+  }
+  assert.equal(needsCredentialPrompt({ type: 'MongoDb' }, null), false);
+});
+
 test('only SSH sign-ins that need a secret ask for one', () => {
   assert.equal(sshSecretLabel({ ssh_enabled: false, ssh_auth_method: 'password' }), null);
   assert.equal(sshSecretLabel({ ssh_enabled: true, ssh_auth_method: 'agent' }), null);

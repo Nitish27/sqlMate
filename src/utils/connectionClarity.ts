@@ -15,6 +15,7 @@ type ConnectionIdentityInput = {
   host?: string;
   port?: number;
   database?: string;
+  mongo?: { srv?: boolean } | null;
 };
 
 export function connectionIdentity(connection: ConnectionIdentityInput) {
@@ -25,9 +26,18 @@ export function connectionIdentity(connection: ConnectionIdentityInput) {
   const host = connection.host?.trim() || 'No host';
   const target = isFileConnection(connection.type)
     ? database
-    : `${database} @ ${host}${connection.port ? `:${connection.port}` : ''}`;
+    : connection.type === 'MongoDb'
+      ? mongoTarget(connection, host)
+      : `${database} @ ${host}${connection.port ? `:${connection.port}` : ''}`;
   const description = `${connection.name?.trim() || 'New connection'} | ${environment} tag | ${target}`;
   return { environment, target, description };
+}
+
+/** SRV names and host lists carry their own ports; a default database is optional. */
+function mongoTarget(connection: ConnectionIdentityInput, host: string) {
+  const ownPorts = connection.mongo?.srv || host.includes(',') || /:\d+$/.test(host);
+  const where = ownPorts || !connection.port ? host : `${host}:${connection.port}`;
+  return `${connection.database?.trim() || 'MongoDB'} @ ${where}`;
 }
 
 export function safetyModeDescription(mode: SafetyMode, type?: ConnectionType): string {

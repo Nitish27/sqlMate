@@ -15,10 +15,13 @@ export const sanitizeConnections = (connections: SavedConnection[]): SavedConnec
   });
 
 export const needsCredentialPrompt = (
-  connection: Pick<SavedConnection, 'type' | 'rememberCredentials' | 'ssh_enabled' | 'ssh_auth_method'>,
+  connection: Pick<SavedConnection, 'type' | 'rememberCredentials' | 'ssh_enabled' | 'ssh_auth_method' | 'mongo'>,
   status: CredentialStatus | null,
 ): boolean => {
   if (isFileConnection(connection.type)) return false;
+  // MongoDB without a password (None or X.509) has nothing to ask for, until it can use SSH.
+  const mongoAuth = connection.mongo?.auth ?? 'none';
+  if (connection.type === 'MongoDb' && mongoAuth !== 'password' && mongoAuth !== 'ldap' && !connection.ssh_enabled) return false;
   if (!connection.rememberCredentials || !status?.database) return true;
   return Boolean(connection.ssh_enabled && (connection.ssh_auth_method ?? 'password') === 'password' && !status.ssh);
 };

@@ -1,0 +1,25 @@
+{
+  "allowed": [
+    "replicaSet", "readPreference", "readPreferenceTags", "maxStalenessSeconds", "appName",
+    "retryWrites", "retryReads", "w", "journal", "wtimeoutMS", "readConcernLevel",
+    "connectTimeoutMS", "serverSelectionTimeoutMS", "maxPoolSize", "minPoolSize", "maxIdleTimeMS",
+    "heartbeatFrequencyMS", "localThresholdMS", "directConnection", "loadBalanced", "srvMaxHosts",
+    "srvServiceName"
+  ],
+  "refused": [
+    {
+      "names": ["tlsAllowInvalidCertificates", "tlsAllowInvalidHostnames", "tlsInsecure", "tlsDisableOCSPEndpointCheck", "tlsDisableCertificateRevocationCheck"],
+      "reason": "SQLMate always checks the server's certificate and host name."
+    },
+    { "names": ["proxyHost", "proxyPort", "proxyUsername", "proxyPassword"], "reason": "SQLMate sets the proxy itself when the connection uses SSH." },
+    { "names": ["authSource"], "reason": "Set it in the Auth database field." },
+    { "names": ["authMechanism"], "reason": "Choose it under Authentication." },
+    { "names": ["authMechanismProperties"], "reason": "The sign-in methods that need it (AWS, OIDC, Kerberos) are not supported yet." },
+    { "names": ["tls", "ssl"], "reason": "Turn TLS on or off with the TLS switch." },
+    { "names": ["tlsCAFile"], "reason": "Choose the CA file under TLS." },
+    { "names": ["tlsCertificateKeyFile"], "reason": "Choose the client certificate under TLS." },
+    { "names": ["tlsCertificateKeyFilePassword"], "reason": "Encrypted client keys are not supported yet." },
+    { "names": ["compressors", "zlibCompressionLevel"], "reason": "Compression is not available in SQLMate." }
+  ],
+  "valueCharacters": "._~:,%-"
+}

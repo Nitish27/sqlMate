@@ -1,6 +1,6 @@
 import engines from '../shared/engines.json' with { type: 'json' };
 
-export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer' | 'ClickHouse' | 'Redis';
+export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer' | 'ClickHouse' | 'Redis' | 'MongoDb';
 
 /** What each engine can do. The backend reads the same file. */
 export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ?? engines.Postgres;
@@ -23,7 +23,7 @@ export function assertNever(value: never): never {
 export const connectionUsesSql = (connections: ReadonlyArray<{ id: string; type?: ConnectionType }>, id: string) =>
   isSqlConnection(connections.find(connection => connection.id === id)?.type);
 
-export const defaultConnectionPort = (type?: ConnectionType) => type === 'Redis' ? 6379 : type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
+export const defaultConnectionPort = (type?: ConnectionType) => type === 'MongoDb' ? 27017 : type === 'Redis' ? 6379 : type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 
 export const CONNECTION_TYPES: ReadonlyArray<{
   id: ConnectionType;
@@ -39,6 +39,7 @@ export const CONNECTION_TYPES: ReadonlyArray<{
   { id: 'SqlServer', name: 'Microsoft SQL Server', description: 'Connect with SQL authentication and verified TLS, read-only preview', kind: 'server', keywords: 'mssql sql server tsql t-sql' },
   { id: 'ClickHouse', name: 'ClickHouse', description: 'Connect over HTTPS with a read-only account, preview', kind: 'server', keywords: 'clickhouse cloud analytics' },
   { id: 'Redis', name: 'Redis', description: 'Connect to a Redis or Valkey server', kind: 'server', keywords: 'redis valkey cache key value' },
+  { id: 'MongoDb', name: 'MongoDB', description: 'Connect to a MongoDB server, replica set or Atlas cluster', kind: 'server', keywords: 'mongodb mongo atlas document nosql' },
 ];
 
 export const filterConnectionTypes = (query: string) => {
@@ -51,7 +52,7 @@ export const filterConnectionTypes = (query: string) => {
 export const OTHER_DATABASES = [
   'Amazon Redshift', 'Cassandra',
   'BigQuery', 'DynamoDB', 'Elasticsearch', 'libSQL', 'Cloudflare D1',
-  'MongoDB', 'Snowflake', 'Oracle', 'CockroachDB',
+  'Snowflake', 'Oracle', 'CockroachDB',
   'Greenplum', 'Vertica', 'SingleStore',
 ] as const;
 

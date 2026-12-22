@@ -50,6 +50,13 @@ test('a Redis target names its numbered database', () => {
   assert.equal(connectionIdentity({ type: 'Redis', host: 'cache.example.com', port: 6379 }).target, 'db0 @ cache.example.com:6379');
 });
 
+test('a MongoDB target names its default database, or MongoDB, and its hosts', () => {
+  assert.equal(connectionIdentity({ type: 'MongoDb', host: 'db.example.com', port: 27017, database: 'shop' }).target, 'shop @ db.example.com:27017');
+  assert.equal(connectionIdentity({ type: 'MongoDb', host: 'db.example.com', port: 27017 }).target, 'MongoDB @ db.example.com:27017');
+  assert.equal(connectionIdentity({ type: 'MongoDb', host: 'h1:27017,h2:27018', port: 27017 }).target, 'MongoDB @ h1:27017,h2:27018');
+  assert.equal(connectionIdentity({ type: 'MongoDb', host: 'cluster0.x.mongodb.net', port: 27017, mongo: { srv: true } }).target, 'MongoDB @ cluster0.x.mongodb.net');
+});
+
 test('Redis safety modes describe commands, and Alert asks only before changes', () => {
   assert.match(safetyModeDescription('Alert', 'Redis'), /reads run at once/i);
   assert.match(safetyModeDescription('Safe', 'Redis'), /changes are blocked/i);

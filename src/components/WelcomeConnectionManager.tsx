@@ -142,6 +142,7 @@ export const WelcomeConnectionManager = () => {
         safety_mode: contextMenu.connection.safetyMode,
         ai_enabled: contextMenu.connection.aiEnabled,
         rememberCredentials: contextMenu.connection.rememberCredentials,
+        mongo: contextMenu.connection.mongo,
       });
       setShowConnectionModal(true);
     }

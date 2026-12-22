@@ -11,9 +11,10 @@ use mongodb::error::{CommandError, ErrorKind};
 use mongodb::options::{AuthMechanism, ClientOptions, Credential, Tls, TlsOptions};
 use mongodb::Client;
 use rustls::pki_types::CertificateDer;
+use serde::Deserialize;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 pub const DEFAULT_PORT: u16 = 27017;
@@ -26,35 +27,34 @@ const SYSTEM_ROOTS: &str = "mongodb-system-roots.pem";
 pub const OLD_SERVER: &str = "This server is older than MongoDB 4.4 (or is Amazon DocumentDB 3.6/4.0). SQLMate supports MongoDB 4.4 and newer.";
 pub const NEW_SERVER: &str = "This server is newer than this version of SQLMate can talk to. Update SQLMate.";
 
-/// Connection-string options the Options field may hold. Everything the form has a field for,
-/// and everything that would weaken TLS, is refused instead.
-const ALLOWED_OPTIONS: &[&str] = &[
-    "replicaSet", "readPreference", "readPreferenceTags", "maxStalenessSeconds", "appName",
-    "retryWrites", "retryReads", "w", "journal", "wtimeoutMS", "readConcernLevel",
-    "connectTimeoutMS", "serverSelectionTimeoutMS", "maxPoolSize", "minPoolSize", "maxIdleTimeMS",
-    "heartbeatFrequencyMS", "localThresholdMS", "directConnection", "loadBalanced", "srvMaxHosts",
-    "srvServiceName",
-];
+/// Which connection-string options the Options field may hold, and why the others are refused.
+/// The connect form reads the same file, so it can say the same before connecting.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OptionRules {
+    allowed: Vec<String>,
+    refused: Vec<Refusal>,
+    /// Besides letters and digits.
+    value_characters: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Refusal {
+    names: Vec<String>,
+    reason: String,
+}
+
+static RULES: LazyLock<OptionRules> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../src/shared/mongoOptions.json")).expect("checked by a test")
+});
 
 fn refusal(option: &str) -> Option<&'static str> {
-    Some(match option.to_ascii_lowercase().as_str() {
-        "tlsallowinvalidcertificates" | "tlsallowinvalidhostnames" | "tlsinsecure"
-        | "tlsdisableocspendpointcheck" | "tlsdisablecertificaterevocationcheck" => {
-            "SQLMate always checks the server's certificate and host name."
-        }
-        "proxyhost" | "proxyport" | "proxyusername" | "proxypassword" => {
-            "SQLMate sets the proxy itself when the connection uses SSH."
-        }
-        "authsource" => "Set it in the Auth database field.",
-        "authmechanism" => "Choose it under Authentication.",
-        "authmechanismproperties" => "The sign-in methods that need it (AWS, OIDC, Kerberos) are not supported yet.",
-        "tls" | "ssl" => "Turn TLS on or off with the TLS switch.",
-        "tlscafile" => "Choose the CA file under TLS.",
-        "tlscertificatekeyfile" => "Choose the client certificate under TLS.",
-        "tlscertificatekeyfilepassword" => "Encrypted client keys are not supported yet.",
-        "compressors" | "zlibcompressionlevel" => "Compression is not available in SQLMate.",
-        _ => return None,
-    })
+    RULES
+        .refused
+        .iter()
+        .find(|rule| rule.names.iter().any(|name| name.eq_ignore_ascii_case(option)))
+        .map(|rule| rule.reason.as_str())
 }
 
 /// One driver client, which pools its own connections, for one saved connection.
@@ -211,11 +211,12 @@ fn check_options(options: &str) -> Result<Vec<String>> {
             if let Some(reason) = refusal(key) {
                 bail!("The option {key} cannot be used here. {reason}");
             }
-            if !ALLOWED_OPTIONS.iter().any(|allowed| allowed.eq_ignore_ascii_case(key)) {
+            if !RULES.allowed.iter().any(|allowed| allowed.eq_ignore_ascii_case(key)) {
                 bail!("The option {key} is unknown or not supported by SQLMate.");
             }
-            if !value.chars().all(|c| c.is_ascii_alphanumeric() || "._~:,%-".contains(c)) {
-                bail!("The value of {key} may hold letters, digits and . _ ~ : , % -. Percent-encode other characters.");
+            if !value.chars().all(|c| c.is_ascii_alphanumeric() || RULES.value_characters.contains(c)) {
+                let characters: Vec<String> = RULES.value_characters.chars().map(String::from).collect();
+                bail!("The value of {key} may hold letters, digits and {}. Percent-encode other characters.", characters.join(" "));
             }
             Ok(pair.to_string())
         })
@@ -546,6 +547,15 @@ mod tests {
         for (option, reason) in refused {
             let name = option.split('=').next().unwrap();
             assert_eq!(error(&with_options(option)), format!("The option {name} cannot be used here. {reason}"), "{option}");
+        }
+    }
+
+    #[test]
+    fn the_shared_option_rules_parse_and_do_not_overlap() {
+        for rule in &RULES.refused {
+            for name in &rule.names {
+                assert!(!RULES.allowed.iter().any(|allowed| allowed.eq_ignore_ascii_case(name)), "{name}");
+            }
         }
     }
 
