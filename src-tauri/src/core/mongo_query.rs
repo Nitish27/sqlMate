@@ -226,7 +226,8 @@ fn double_text(value: f64) -> String {
     } else if value.is_infinite() {
         if value > 0.0 { "Infinity" } else { "-Infinity" }.into()
     } else if value != 0.0 && (value.abs() >= 1e21 || value.abs() < 1e-6) {
-        format!("{value:e}")
+        // JavaScript's form, as the interface prints it: `1e+21`, `1.5e-7`.
+        format!("{value:e}").replacen("e", if value.abs() >= 1.0 { "e+" } else { "e" }, 1)
     } else {
         value.to_string()
     }
@@ -591,7 +592,7 @@ mod tests {
         let doc = raw(doc! {
             "_id": id,
             "s": "x".repeat(250),
-            "i": 3, "l": 9_007_199_254_740_993_i64, "d": 2.0, "big": 1e300, "nan": f64::NAN,
+            "i": 3, "l": 9_007_199_254_740_993_i64, "d": 2.0, "big": 1e300, "tiny": -1.5e-7, "nan": f64::NAN,
             "dec": "1234.5600".parse::<Decimal128>().unwrap(),
             "b": true, "n": Bson::Null,
             "when": DateTime::from_millis(1_700_000_000_123),
@@ -619,7 +620,8 @@ mod tests {
         assert_eq!(cell(&row, "i"), ("Int32".into(), "3".into(), None));
         assert_eq!(cell(&row, "l"), ("Int64".into(), "9007199254740993".into(), None));
         assert_eq!(cell(&row, "d"), ("Double".into(), "2".into(), None));
-        assert_eq!(cell(&row, "big").1, "1e300");
+        assert_eq!(cell(&row, "big").1, "1e+300");
+        assert_eq!(cell(&row, "tiny").1, "-1.5e-7");
         assert_eq!(cell(&row, "nan").1, "NaN");
         assert_eq!(cell(&row, "dec"), ("Decimal128".into(), "1234.5600".into(), None));
         assert_eq!(cell(&row, "b"), ("Boolean".into(), "true".into(), None));
@@ -762,5 +764,28 @@ mod tests {
         assert!(needs_count_command(&doc! { "loc": { "$near": [0, 0] } }));
         assert!(needs_count_command(&doc! { "$or": [{ "a": 1 }, { "loc": { "$nearSphere": [0, 0] } }] }));
         assert!(needs_count_command(&doc! { "$and": [{ "$nor": [{ "$where": "false" }] }] }));
+    }
+
+    #[test]
+    fn requests_arrive_as_the_documents_tab_sends_them() {
+        use crate::core::document::{CountRequest, FindRequest};
+        let filter = pack(&raw(doc! { "a": 1 })).0;
+        let find: FindRequest = serde_json::from_value(serde_json::json!({
+            "db": "shop", "collection": "orders", "filter": filter, "sort": null, "projection": null, "pageSize": 50,
+            "after": null, "skip": 100, "allowDiskUse": false, "queryId": "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b",
+        }))
+        .unwrap();
+        assert_eq!((find.page_size, find.skip, unpack(&find.filter, "filter").unwrap()), (50, Some(100), doc! { "a": 1 }));
+        let typo = serde_json::json!({ "db": "shop", "collection": "orders", "filter": filter, "pagesize": 50, "allowDiskUse": false, "queryId": uuid::Uuid::nil() });
+        assert!(serde_json::from_value::<FindRequest>(typo).is_err());
+        let count: CountRequest = serde_json::from_value(serde_json::json!({
+            "db": "shop", "collection": "orders", "filter": filter, "capped": true, "queryId": uuid::Uuid::nil(),
+        }))
+        .unwrap();
+        assert!(count.capped);
+        let row = view_row(&raw(doc! { "_id": 1, "n": "x" }));
+        let sent = serde_json::to_value(&row).unwrap();
+        assert_eq!(sent["fields"][1], serde_json::json!({ "name": "n", "kind": "String", "text": "x", "children": null }));
+        assert!(sent["id"].is_string() && sent.get("omitted").is_some());
     }
 }

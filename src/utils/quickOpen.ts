@@ -2,7 +2,7 @@ import type { HistoryItem, SavedConnection, SidebarItem, Tab } from '../store/da
 import type { SavedQuery } from './savedQueries';
 import { connectionIdentity } from './connectionClarity';
 import { sidebarTableName, tableDisplayName } from './sqlIdentifiers';
-import { collectionRows, type CollectionInfo } from './mongoCollections';
+import { collectionRows, collectionToOpen, type CollectionInfo } from './mongoCollections';
 
 export type QuickOpenKind = 'connection' | 'database' | 'table' | 'collection' | 'tab' | 'saved' | 'history';
 
@@ -71,7 +71,7 @@ export function buildQuickOpenItems(state: QuickOpenState): QuickOpenItem[] {
         const what = row.bucket ? 'Bucket' : row.kind === 'view' ? 'View' : row.kind === 'timeSeries' ? 'Time series' : 'Collection';
         items.push({ id: `collection:${activeId}:${row.id}`, kind: 'collection', title: row.name,
           detail: `${what} | ${activeConnection.name} / ${database}`, searchText: `${row.name} ${database} ${activeConnection.name}`,
-          connectionId: activeId, targetId: row.name, database });
+          connectionId: activeId, targetId: collectionToOpen(row), database });
       }
     }
   }

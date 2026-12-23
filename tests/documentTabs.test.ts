@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  DEFAULT_DOC_QUERY, cellDisplay, countText, currentPage, documentsTab, findDocumentsTab, firstPage, gridColumns, goToPage, nextPage,
+  pageCursor, previousPage, wasStopped, type Paging, type ViewCell,
+} from '../src/utils/documentTabs.ts';
+import { captureWorkspace, restoreWorkspace } from '../src/utils/workspaceRecovery.ts';
+import type { Tab } from '../src/store/databaseStore.ts';
+
+const tab = (id: string, extra: Partial<Tab>): Tab => ({ id, type: 'documents', title: 'orders', connectionId: 'c1', ...extra });
+
+test('each collection has one documents tab per connection and database', () => {
+  const opened = documentsTab('c1', 'shop', 'orders');
+  assert.deepEqual(opened, { type: 'documents', title: 'orders', connectionId: 'c1', database: 'shop', collection: 'orders', docQuery: DEFAULT_DOC_QUERY });
+  assert.notEqual(opened.docQuery, DEFAULT_DOC_QUERY);
+  const tabs = [
+    tab('a', { database: 'shop', collection: 'orders' }),
+    tab('b', { database: 'audit', collection: 'orders' }),
+    tab('c', { type: 'table', tableName: 'orders', database: 'shop' }),
+  ];
+  assert.equal(findDocumentsTab(tabs, 'c1', 'shop', 'orders')?.id, 'a');
+  assert.equal(findDocumentsTab(tabs, 'c1', 'audit', 'orders')?.id, 'b');
+  assert.equal(findDocumentsTab(tabs, 'c2', 'shop', 'orders'), undefined);
+  assert.equal(findDocumentsTab(tabs, 'c1', 'shop', 'Orders'), undefined);
+});
+
+test('recovery restores the collection, its query, page size and view', () => {
+  const docQuery = { filter: '{"status": "open"}', sort: '{"total": -1}', projection: '{"items": 0}', pageSize: 100 as const, view: 'json' as const };
+  const saved = captureWorkspace({ tabs: [tab('a', { database: 'shop', collection: 'orders', docQuery })], activeDatabases: { c1: 'shop' } });
+  const restored = restoreWorkspace(JSON.parse(JSON.stringify(saved)), ['c1']);
+  assert.deepEqual(restored.tabs, [{ id: 'a', type: 'documents', title: 'orders', connectionId: 'c1', database: 'shop', collection: 'orders', docQuery }]);
+});
+
+test('recovery repairs a bad query and drops a tab without its collection', () => {
+  const broken = {
+    version: 1,
+    tabs: [
+      { id: 'a', type: 'documents', title: 'orders', connectionId: 'c1', database: 'shop', collection: 'orders', docQuery: { filter: 5, pageSize: 30, view: 'chart' } },
+      { id: 'b', type: 'documents', title: 'x', connectionId: 'c1', database: 'shop' },
+      { id: 'c', type: 'documents', title: 'x', connectionId: 'c1', collection: 'orders' },
+      { id: 'd', type: 'documents', title: 'x', connectionId: 'c1', database: 'shop', collection: 'a\u0000b' },
+    ],
+    activeDatabases: {},
+  };
+  const restored = restoreWorkspace(broken, ['c1']);
+  assert.deepEqual(restored.tabs.map(item => item.id), ['a']);
+  assert.deepEqual(restored.tabs[0].docQuery, DEFAULT_DOC_QUERY);
+});
+
+test('key paging keeps the ids it came from, so Previous goes back exactly', () => {
+  let paging: Paging = firstPage();
+  assert.deepEqual(pageCursor(paging), { after: null, skip: 0 });
+  paging = nextPage(paging, { lastId: 'id50', keyed: true, pageSize: 50 });
+  paging = nextPage(paging, { lastId: 'id100', keyed: true, pageSize: 50 });
+  assert.equal(currentPage(paging), 3);
+  assert.deepEqual(pageCursor(paging), { after: 'id100', skip: 0 });
+  paging = previousPage(paging, 50);
+  assert.deepEqual(pageCursor(paging), { after: 'id50', skip: 0 });
+  paging = previousPage(paging, 50);
+  assert.deepEqual(pageCursor(paging), { after: null, skip: 0 });
+  assert.equal(previousPage(paging, 50), paging);
+});
+
+test('other sorts and rows without _id page with skip', () => {
+  let paging = nextPage(firstPage(), { lastId: 'id25', keyed: false, pageSize: 25 });
+  assert.deepEqual(pageCursor(paging), { after: null, skip: 25 });
+  paging = nextPage(paging, { lastId: null, keyed: true, pageSize: 25 });
+  assert.deepEqual(pageCursor(paging), { after: null, skip: 50 });
+  assert.equal(currentPage(paging), 3);
+});
+
+test('going to a page skips there, then pages on from its last id', () => {
+  let paging = goToPage(5, 50);
+  assert.deepEqual(pageCursor(paging), { after: null, skip: 200 });
+  assert.equal(currentPage(paging), 5);
+  paging = nextPage(paging, { lastId: 'id250', keyed: true, pageSize: 50 });
+  assert.deepEqual(pageCursor(paging), { after: 'id250', skip: 0 });
+  assert.equal(currentPage(paging), 6);
+  paging = previousPage(previousPage(paging, 50), 50);
+  assert.deepEqual(pageCursor(paging), { after: null, skip: 150 });
+  assert.equal(currentPage(paging), 4);
+  assert.equal(currentPage(goToPage(0, 50)), 1);
+});
+
+test('the footer shows the estimate first, then the exact count', () => {
+  assert.equal(countText({ estimated: 1_234_567, exact: 'running' }), '≈ 1.2M documents');
+  assert.equal(countText({ estimated: null, exact: 'running' }), 'Counting…');
+  assert.equal(countText({ estimated: 1_234_567, exact: 1_234_890 }), '1,234,890 documents');
+  assert.equal(countText({ estimated: null, exact: 1 }), '1 document');
+  assert.equal(countText({ estimated: 900, exact: 'timeout' }), 'Count not available (over 5 s).');
+  assert.equal(countText({ estimated: null, exact: 'error' }), 'Count failed.');
+  assert.equal(countText({ estimated: 5, exact: 'stopped' }), 'Count stopped.');
+});
+
+test('grid columns are the page fields in first-seen order with _id first', () => {
+  const rows = [
+    { fields: [{ name: 'name' }, { name: '_id' }, { name: 'age' }] },
+    { fields: [{ name: '_id' }, { name: 'email' }, { name: 'name' }] },
+  ];
+  assert.deepEqual(gridColumns(rows), ['_id', 'name', 'age', 'email']);
+  assert.deepEqual(gridColumns([{ fields: [{ name: 'v' }] }]), ['v']);
+});
+
+const cell = (kind: string, text: string, children: number | null = null): ViewCell => ({ name: 'f', kind, text, children });
+
+test('cells show their text, with a tag where the number type would not show', () => {
+  assert.deepEqual(cellDisplay(undefined), { text: 'No field', tag: null, tone: 'missing' });
+  assert.deepEqual(cellDisplay(cell('Null', 'null')), { text: 'null', tag: null, tone: 'null' });
+  assert.deepEqual(cellDisplay(cell('String', 'hello')), { text: 'hello', tag: null, tone: 'string' });
+  assert.deepEqual(cellDisplay(cell('Int32', '3')), { text: '3', tag: null, tone: 'number' });
+  assert.deepEqual(cellDisplay(cell('Int64', '3')), { text: '3', tag: 'Long', tone: 'number' });
+  assert.deepEqual(cellDisplay(cell('Decimal128', '1.50')), { text: '1.50', tag: 'Dec', tone: 'number' });
+  assert.deepEqual(cellDisplay(cell('Double', '2')), { text: '2', tag: 'Dbl', tone: 'number' });
+  assert.deepEqual(cellDisplay(cell('Double', '-1e+21')), { text: '-1e+21', tag: 'Dbl', tone: 'number' });
+  assert.deepEqual(cellDisplay(cell('Double', '2.5')), { text: '2.5', tag: null, tone: 'number' });
+  assert.deepEqual(cellDisplay(cell('Object', '', 1)), { text: '{} 1 field', tag: null, tone: 'structure' });
+  assert.deepEqual(cellDisplay(cell('Array', '', 3)), { text: '[] 3 items', tag: null, tone: 'structure' });
+  assert.deepEqual(cellDisplay(cell('Array', '', 0)), { text: '[] empty', tag: null, tone: 'structure' });
+  assert.deepEqual(cellDisplay(cell('ObjectId', '65a1')), { text: '65a1', tag: null, tone: 'id' });
+  assert.equal(cellDisplay(cell('Date', '2023-11-14T22:13:20.123Z')).tone, 'date');
+  assert.equal(cellDisplay(cell('Boolean', 'true')).tone, 'boolean');
+  assert.equal(cellDisplay(cell('Binary', '12 bytes')).tone, 'other');
+});
+
+test('Stop is told apart from other errors', () => {
+  assert.equal(wasStopped('Cancelled'), true);
+  assert.equal(wasStopped(new Error('Cancelled')), true);
+  assert.equal(wasStopped('Execution cancelled by the user'), false);
+  assert.equal(wasStopped('The connection was closed'), false);
+});

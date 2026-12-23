@@ -41,6 +41,9 @@ export interface CollectionRow {
   title: string | undefined;
 }
 
+/** The collection a row opens: a GridFS bucket opens its `.files`, which list the files. */
+export const collectionToOpen = (row: Pick<CollectionRow, 'name' | 'bucket'>): string => (row.bucket ? `${row.name}.files` : row.name);
+
 export const OWN_DATABASES_MESSAGE = 'SQLMate does not change MongoDB\'s own databases.';
 const SYSTEM_MESSAGE = 'SQLMate does not change system collections.';
 const VIEW_TRUNCATE_MESSAGE = 'A view holds no documents of its own.';

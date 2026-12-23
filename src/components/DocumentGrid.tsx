@@ -1,0 +1,146 @@
+import { useMemo, useRef, type ReactNode } from 'react';
+import { createColumnHelper, getCoreRowModel, useReactTable, type VisibilityState } from '@tanstack/react-table';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { useDatabaseStore } from '../store/databaseStore';
+import { cellDisplay, type CellTone, type ViewCell, type ViewRow } from '../utils/documentTabs';
+
+const HEADER_HEIGHT = 26;
+const ROW_HEIGHT = 24;
+const ID_WIDTH = 220;
+const COLUMN_WIDTH = 180;
+
+const TONES: Record<CellTone, string> = {
+  missing: 'italic text-text-muted opacity-70',
+  null: 'text-text-muted',
+  string: 'text-text-primary',
+  number: 'tabular-nums text-warning-text',
+  boolean: 'text-accent',
+  date: 'tabular-nums text-success-text',
+  id: 'text-text-secondary',
+  structure: 'text-text-secondary',
+  other: 'text-text-secondary',
+};
+
+interface GridRow {
+  index: number;
+  cells: Map<string, ViewCell>;
+}
+
+interface DocumentGridProps {
+  label: string;
+  rows: ViewRow[];
+  columns: string[];
+  hiddenColumns: string[];
+  selected: number | null;
+  onSelect: (index: number) => void;
+  /** Double-click on an object or array: the tree view opens on that document. */
+  onOpenNested?: (index: number, field: string) => void;
+  /** Shown after a column's name: the sampler's badge. */
+  headerBadge?: (field: string) => ReactNode;
+}
+
+const columnHelper = createColumnHelper<GridRow>();
+
+const Cell = ({ cell }: { cell: ViewCell | undefined }) => {
+  const display = cellDisplay(cell);
+  return (
+    <>
+      <span className={`min-w-0 truncate ${TONES[display.tone]}`}>{display.text}</span>
+      {display.tag && <span className="shrink-0 rounded border border-border-strong px-1 text-[9px] leading-[13px] text-text-muted">{display.tag}</span>}
+    </>
+  );
+};
+
+/** One page of documents: a column per top-level field, `_id` pinned left, virtualized both ways. */
+export const DocumentGrid = ({ label, rows, columns, hiddenColumns, selected, onSelect, onOpenNested, headerBadge }: DocumentGridProps) => {
+  const appearance = useDatabaseStore(state => state.appearanceSettings.dataTable);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const data = useMemo<GridRow[]>(() => rows.map((row, index) => ({ index, cells: new Map(row.fields.map(cell => [cell.name, cell])) })), [rows]);
+  const definitions = useMemo(() => columns.map(name => columnHelper.accessor(row => row.cells.get(name), { id: name, header: name })), [columns]);
+  const columnVisibility = useMemo<VisibilityState>(() => Object.fromEntries(hiddenColumns.map(name => [name, false])), [hiddenColumns]);
+  const table = useReactTable({
+    data,
+    columns: definitions,
+    state: { columnVisibility, columnPinning: { left: columns.includes('_id') ? ['_id'] : [] } },
+    getCoreRowModel: getCoreRowModel(),
+  });
+  const pinned = table.getLeftVisibleLeafColumns().map(column => column.id);
+  const center = table.getCenterVisibleLeafColumns().map(column => column.id);
+  const pinnedWidth = pinned.length * ID_WIDTH;
+
+  const rowVirtualizer = useVirtualizer({
+    count: data.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 12,
+  });
+  const columnVirtualizer = useVirtualizer({
+    horizontal: true,
+    count: center.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => COLUMN_WIDTH,
+    overscan: 4,
+    paddingStart: pinnedWidth,
+  });
+  const width = columnVirtualizer.getTotalSize();
+  const visibleColumns = columnVirtualizer.getVirtualItems();
+
+  const header = (name: string) => (
+    <>
+      <span className="min-w-0 truncate">{name}</span>
+      {headerBadge?.(name)}
+    </>
+  );
+
+  return (
+    <div ref={scrollRef} role="grid" aria-label={label} aria-rowcount={data.length + 1} aria-colcount={pinned.length + center.length}
+      className="min-h-0 flex-1 overflow-auto focus:outline-none"
+      style={{ fontFamily: appearance.fontFamily, fontSize: `${appearance.fontSize}px` }}>
+      <div className="relative" style={{ width, height: HEADER_HEIGHT + rowVirtualizer.getTotalSize() }}>
+        <div role="row" aria-rowindex={1} className="workspace-grid-header sticky top-0 z-20 border-b border-border font-semibold text-text-primary"
+          style={{ height: HEADER_HEIGHT, width }}>
+          {pinned.map(name => (
+            <div key={name} role="columnheader" className="workspace-grid-header sticky left-0 z-30 flex items-center gap-1.5 border-r border-border px-3"
+              style={{ width: ID_WIDTH, height: HEADER_HEIGHT }}>{header(name)}</div>
+          ))}
+          {visibleColumns.map(item => (
+            <div key={center[item.index]} role="columnheader" className="absolute top-0 flex items-center gap-1.5 border-r border-border px-3"
+              style={{ left: item.start, width: item.size, height: HEADER_HEIGHT }}>{header(center[item.index])}</div>
+          ))}
+        </div>
+        {rowVirtualizer.getVirtualItems().map(item => {
+          const row = data[item.index];
+          const isSelected = selected === row.index;
+          const open = (name: string) => {
+            const kind = row.cells.get(name)?.kind;
+            if (onOpenNested && (kind === 'Object' || kind === 'Array')) onOpenNested(row.index, name);
+          };
+          return (
+            <div key={item.key} role="row" aria-rowindex={item.index + 2} aria-selected={isSelected} onClick={() => onSelect(row.index)}
+              className={`absolute left-0 cursor-default border-b border-border ${isSelected ? 'bg-accent/20' : 'hover:bg-accent/5'}`}
+              style={{ top: HEADER_HEIGHT + item.start, height: ROW_HEIGHT, width }}>
+              {pinned.map(name => (
+                <div key={name} role="gridcell" onDoubleClick={() => open(name)}
+                  className={`sticky left-0 z-10 flex h-full items-center gap-1.5 border-r border-border px-3 ${isSelected ? 'bg-surface-elevated' : 'bg-background'}`}
+                  style={{ width: ID_WIDTH }}>
+                  <Cell cell={row.cells.get(name)} />
+                </div>
+              ))}
+              {visibleColumns.map(column => {
+                const name = center[column.index];
+                return (
+                  <div key={name} role="gridcell" onDoubleClick={() => open(name)}
+                    className="absolute top-0 flex h-full items-center gap-1.5 border-r border-border px-3"
+                    style={{ left: column.start, width: column.size }}>
+                    <Cell cell={row.cells.get(name)} />
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

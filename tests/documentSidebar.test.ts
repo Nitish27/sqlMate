@@ -4,6 +4,7 @@ import {
   badges,
   collectionAction,
   collectionRows,
+  collectionToOpen,
   confirmReview,
   filterTree,
   planReview,
@@ -89,4 +90,10 @@ test('row actions name the bucket, and every review shows the backend\'s own sta
   const dropDatabase = confirmReview({ action: 'drop_database', db: 'app' }, plan, 'database');
   assert.equal(dropDatabase.title, 'Drop database app?');
   assert.equal(dropDatabase.label, 'Drop database');
+});
+
+test('a GridFS bucket opens its files collection; other rows open themselves', () => {
+  const rows = collectionRows('app', listing);
+  assert.equal(collectionToOpen(rows.find(row => row.name === 'fs')!), 'fs.files');
+  assert.equal(collectionToOpen(rows.find(row => row.name === 'orders')!), 'orders');
 });

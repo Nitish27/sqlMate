@@ -22,6 +22,7 @@ import { databaseLabel, keyDraftChangeCount, setKeyDraft, type Keyspace } from '
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import type { MongoSettings } from '../utils/mongoConnection';
 import type { CollectionInfo } from '../utils/mongoCollections';
+import { documentsTab, findDocumentsTab } from '../utils/documentTabs';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
 import { tablePageCache } from '../utils/tablePageCache';
@@ -39,7 +40,7 @@ import { parseRowDraftContext, waitForRowDraftWrites } from '../utils/rowDrafts'
 const sidebarRequests = new Map<string, Promise<void>>();
 const queuedSidebarRefreshes = new Set<string>();
 
-export type TabType = 'table' | 'query' | 'structure' | 'new_table' | 'keys';
+export type TabType = 'table' | 'query' | 'structure' | 'new_table' | 'keys' | 'documents';
 
 export interface FilterConfig {
   id: string;
@@ -149,6 +150,9 @@ export interface Tab {
   /** Keys tabs: the `SCAN` pattern and `TYPE` filter. The tab's `database` is the Redis database index. */
   keyPattern?: string;
   keyType?: string;
+  /** Documents tabs: the collection. The tab's `database` is the MongoDB database. */
+  collection?: string;
+  docQuery?: import('../utils/documentTabs').DocQuery;
   messages?: string[];
   elapsedTime?: number;
   stats?: {
@@ -364,7 +368,7 @@ interface DatabaseState {
   newKeyRequest: string | null;
   fetchMongoDatabases: (id: string) => Promise<void>;
   fetchMongoCollections: (id: string, db: string) => Promise<void>;
-  /** Selects a collection and makes its database the current one. Plan 5 opens it in a documents tab. */
+  /** Opens the collection's documents tab, or focuses it, and makes its database the current one. */
   openCollection: (connectionId: string, db: string, collection: string) => Promise<void>;
   toggleSidebarSetting: (connId: string, setting: keyof SidebarSettings) => void;
   setSidebarSchema: (connId: string, schema: string) => void;
@@ -1001,9 +1005,13 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     }
   },
 
+  // One documents tab per collection. It carries its own database, so the switch that follows only moves the toolbar.
   openCollection: async (connectionId, db, collection) => {
     if (get().activeConnectionId !== connectionId) get().selectConnection(connectionId);
     set((state) => ({ mongoSelection: { ...state.mongoSelection, [connectionId]: { db, collection } } }));
+    const existing = findDocumentsTab(get().tabs, connectionId, db, collection);
+    if (existing) get().setActiveTabId(existing.id);
+    else get().openTab(documentsTab(connectionId, db, collection));
     await get().setActiveDatabase(db);
   },
 

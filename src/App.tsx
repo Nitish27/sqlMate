@@ -7,6 +7,7 @@ import { TabManager } from "./components/TabManager";
 import { RecoveryBar } from "./components/RecoveryBar";
 import { TabContentTable } from "./components/TabContentTable";
 import { TabContentKeys } from "./components/TabContentKeys";
+import { TabContentDocuments } from "./components/TabContentDocuments";
 import { TabContentQuery } from "./components/TabContentQuery";
 import { RedisConsole } from "./components/RedisConsole";
 import { engineModel } from "./utils/connectionTypes";
@@ -226,6 +227,9 @@ function App() {
                           )}
                           {activeTab?.type === 'keys' && (
                             <TabContentKeys key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />
+                          )}
+                          {activeTab?.type === 'documents' && (
+                            <TabContentDocuments key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />
                           )}
                           {activeTab?.type === 'new_table' && (
                             <TabContentNewTable key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />

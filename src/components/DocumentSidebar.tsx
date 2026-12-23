@@ -4,7 +4,7 @@ import { Braces, ChevronRight, Clock, Database, Eraser, Eye, FolderOpen, Layers,
 import { useDatabaseStore } from '../store/databaseStore';
 import { requestReview } from '../utils/actionReview';
 import {
-  collectionAction, confirmReview, filterTree, rowBlocks, rowNoun, writeBlock,
+  collectionAction, collectionToOpen, confirmReview, filterTree, rowBlocks, rowNoun, writeBlock,
   type CollectionAction, type CollectionRow,
 } from '../utils/mongoCollections';
 import { planCollectionAction, runCollectionAction, wasCancelled } from '../utils/mongoWrites';
@@ -219,12 +219,12 @@ export const DocumentSidebar = () => {
                     const Icon = rowIcon(row);
                     const blocks = rowBlocks(row, readOnly);
                     const noun = rowNoun(row);
-                    const selected = selection?.db === row.db && selection.collection === row.name;
+                    const selected = selection?.db === row.db && selection.collection === collectionToOpen(row);
                     return (
                       <ContextMenu.Root key={row.id}>
                         <ContextMenu.Trigger asChild>
                           <button type="button" role="treeitem" aria-selected={selected} title={row.title}
-                            onClick={() => void openCollection(connectionId, row.db, row.name)}
+                            onClick={() => void openCollection(connectionId, row.db, collectionToOpen(row))}
                             className={`${rowClass} mx-2 w-[calc(100%-1rem)] pl-7 ${selected ? 'bg-accent/20 font-medium text-accent' : 'text-text-secondary hover:bg-border'}`}>
                             <Icon size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
                             <span className="min-w-0 flex-1 truncate">{row.name}</span>
@@ -235,7 +235,7 @@ export const DocumentSidebar = () => {
                         </ContextMenu.Trigger>
                         <ContextMenu.Portal>
                           <ContextMenu.Content className={menuClass}>
-                            <MenuItem icon={FolderOpen} label="Open" onSelect={() => void openCollection(connectionId, row.db, row.name)} />
+                            <MenuItem icon={FolderOpen} label="Open" onSelect={() => void openCollection(connectionId, row.db, collectionToOpen(row))} />
                             <MenuItem icon={TerminalSquare} label="Open console" onSelect={() => openConsole(row.db)} />
                             <ContextMenu.Separator className="my-1 h-px bg-[#454545]" />
                             <MenuItem icon={Eraser} label={`Truncate ${noun}…`} blocked={blocks.truncate} destructive
