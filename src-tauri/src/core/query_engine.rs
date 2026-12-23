@@ -1,6 +1,7 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
-use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo};
+use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, CountRequest, FindPage, FindRequest, Packed, SampleResult};
+use crate::core::drivers::DocumentDriver;
 use crate::core::drivers::Page;
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
@@ -18,7 +19,8 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use sqlx::postgres::types::Oid;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::future::Future;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -364,7 +366,6 @@ impl QueryEngine {
         Ok(ConsoleReply { text, truncated, elapsed_ms })
     }
 
-    /// The commands a key action will send, for review: the same plan the driver runs.
     pub async fn mongo_collections(manager: &ConnectionManager, connection_id: &Uuid, db: &str) -> Result<Vec<CollectionInfo>> {
         let read = async { manager.document_driver(connection_id).await?.collections(db).await };
         manager.until_closed(connection_id, read).await
@@ -374,6 +375,68 @@ impl QueryEngine {
     pub async fn plan_collection_action(manager: &ConnectionManager, connection_id: &Uuid, action: &CollectionAction) -> Result<ActionPlan> {
         let plan = async { manager.document_driver(connection_id).await?.plan_action(action).await };
         manager.until_closed(connection_id, plan).await
+    }
+
+    /// One page of a collection tab. Stop goes through `cancel_query` and ends the find on the
+    /// server too.
+    pub async fn mongo_find(
+        manager: &ConnectionManager,
+        active_queries: &Mutex<HashMap<Uuid, CancellationToken>>,
+        connection_id: Uuid,
+        request: &FindRequest,
+    ) -> std::result::Result<FindPage, String> {
+        let driver = manager.document_driver(&connection_id).await.map_err(|e| e.to_string())?;
+        Self::stoppable(manager, active_queries, connection_id, request.query_id, &*driver, driver.find(request)).await
+    }
+
+    /// Stop goes through `cancel_query`, as for a page: an uncapped count can run for minutes.
+    pub async fn mongo_count(
+        manager: &ConnectionManager,
+        active_queries: &Mutex<HashMap<Uuid, CancellationToken>>,
+        connection_id: Uuid,
+        request: &CountRequest,
+    ) -> std::result::Result<Option<u64>, String> {
+        let driver = manager.document_driver(&connection_id).await.map_err(|e| e.to_string())?;
+        Self::stoppable(manager, active_queries, connection_id, request.query_id, &*driver, driver.count(request)).await
+    }
+
+    pub async fn mongo_documents(manager: &ConnectionManager, connection_id: &Uuid, db: &str, collection: &str, ids: &[Packed]) -> Result<Vec<u8>> {
+        let read = async { manager.document_driver(connection_id).await?.documents(db, collection, ids).await };
+        manager.until_closed(connection_id, read).await
+    }
+
+    pub async fn mongo_sample(manager: &ConnectionManager, connection_id: &Uuid, db: &str, collection: &str) -> Result<SampleResult> {
+        let read = async { manager.document_driver(connection_id).await?.sample(db, collection).await };
+        manager.until_closed(connection_id, read).await
+    }
+
+    /// Runs a read that Stop or closing the connection ends. Stop also asks the server to end
+    /// what the read started: dropping the request alone may leave it running there.
+    async fn stoppable<T>(
+        manager: &ConnectionManager,
+        active_queries: &Mutex<HashMap<Uuid, CancellationToken>>,
+        connection_id: Uuid,
+        query_id: Uuid,
+        driver: &dyn DocumentDriver,
+        read: impl Future<Output = Result<T>>,
+    ) -> std::result::Result<T, String> {
+        const KILL_TIME: Duration = Duration::from_secs(5);
+        let token = manager.query_token(&connection_id).await;
+        active_queries.lock().await.insert(query_id, token.clone());
+        let result = tokio::select! {
+            result = read => Some(result),
+            _ = token.cancelled() => None,
+        };
+        // `cancel_query` takes the id out before it cancels; closing the connection leaves it in.
+        let stopped = active_queries.lock().await.remove(&query_id).is_none();
+        match result {
+            Some(result) => result.map_err(|e| e.to_string()),
+            None if stopped => {
+                let _ = tokio::time::timeout(KILL_TIME, driver.kill(query_id)).await;
+                Err("Cancelled".into())
+            }
+            None => Err("The connection was closed".into()),
+        }
     }
 
     /// Not cut short by a disconnect: a step may already be running on the server.

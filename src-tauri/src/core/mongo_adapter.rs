@@ -466,6 +466,11 @@ pub fn is_unauthorized(error: &mongodb::error::Error) -> bool {
     command_code(error) == Some(13)
 }
 
+/// Error 50: the command ran out of its `maxTimeMS`.
+pub fn is_timeout(error: &mongodb::error::Error) -> bool {
+    command_code(error) == Some(50)
+}
+
 fn server_info(hello: &Document, build: &Document) -> ServerInfo {
     let topology = if hello.get_str("msg").ok() == Some("isdbgrid") {
         Topology::Sharded

@@ -5,19 +5,25 @@
 //! on 27091 (CA and client certificate in `smoke/mongo-tls`, X.509 user
 //! `CN=sqlmate-x509,OU=smoke,O=SQLMate Client`). Tests run at the same time, so each one that
 //! writes uses a database of its own, named `sqlmate_<test>`.
-use mongodb::bson::doc;
+use futures::TryStreamExt;
+use mongodb::bson::oid::ObjectId;
+use mongodb::bson::{doc, Bson, DateTime, Document, RawDocumentBuf};
 use mongodb::options::{ClientOptions, Socks5Proxy, Tls, TlsOptions};
 use mongodb::Client;
 use rustls::crypto::CryptoProvider;
 use serde_json::{json, Value};
 use sqlmate_db_lib::core::connection_manager::ConnectionManager;
-use sqlmate_db_lib::core::document::{CollectionAction, CollectionKind, Topology};
+use sqlmate_db_lib::core::document::{CollectionAction, CollectionKind, CountRequest, FindRequest, Packed, Topology};
 use sqlmate_db_lib::core::mongo_adapter;
+use sqlmate_db_lib::core::mongo_query;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
 use sqlmate_db_lib::core::socks_bridge::{self, SocksBridge};
 use sqlmate_db_lib::core::ssh_tunnel::{inspect_host_key, SshSession};
 use sqlmate_db_lib::core::ConnectionConfig;
+use std::collections::HashMap;
 use std::time::Duration;
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const PASSWORD: &str = "sqlmate-smoke-only";
@@ -489,4 +495,359 @@ async fn the_direct_route_reaches_the_first_member_only_and_refuses_tls() {
     let tls = json!({ "ssl_enabled": true, "ssl_ca_path": RS_CA, "mongo": { "auth": "password", "route": "direct" } });
     let error = connect(&manager, replica_set_over_ssh(tls).await, PASSWORD).await.unwrap_err().to_string();
     assert_eq!(error, mongo_adapter::TLS_OVER_FORWARD);
+}
+
+// Reading documents (Plan 5).
+
+fn packed(doc: Document) -> Packed {
+    mongo_query::pack(&RawDocumentBuf::try_from(&doc).unwrap())
+}
+
+fn find_request(db: &str, collection: &str, filter: Document, sort: Option<Document>, page_size: u32) -> FindRequest {
+    FindRequest {
+        db: db.into(),
+        collection: collection.into(),
+        filter: packed(filter),
+        sort: sort.map(packed),
+        projection: None,
+        page_size,
+        after: None,
+        skip: None,
+        allow_disk_use: false,
+        query_id: Uuid::new_v4(),
+    }
+}
+
+type Queries = Mutex<HashMap<Uuid, CancellationToken>>;
+
+/// Every page in turn, as the tab's Next does: from the last row's id, or with skip.
+async fn page_all(manager: &ConnectionManager, id: Uuid, mut request: FindRequest, keyed: bool) -> Vec<Packed> {
+    let queries = Queries::default();
+    let mut ids = Vec::new();
+    loop {
+        request.query_id = Uuid::new_v4();
+        let page = QueryEngine::mongo_find(manager, &queries, id, &request).await.unwrap();
+        assert!(page.rows.len() <= request.page_size as usize);
+        ids.extend(page.rows.iter().map(|row| row.id.clone().unwrap()));
+        if !page.more {
+            return ids;
+        }
+        if keyed {
+            request.after = page.rows.last().unwrap().id.clone();
+        } else {
+            request.skip = Some(request.skip.unwrap_or(0) + u64::from(request.page_size));
+        }
+    }
+}
+
+/// What one find without paging returns, in the server's own order.
+async fn every_id(client: &Client, db: &str, collection: &str, sort: Document) -> Vec<Packed> {
+    let docs: Vec<RawDocumentBuf> =
+        client.database(db).collection(collection).find(doc! {}).sort(sort).await.unwrap().try_collect().await.unwrap();
+    docs.iter().map(|doc| mongo_query::pack_id(doc).unwrap()).collect()
+}
+
+/// 10,000 documents whose `_id`s are Int32 and Int64 numbers that interleave, strings,
+/// ObjectIds and dates.
+async fn fill_mixed(client: &Client, db: &str) {
+    let database = client.database(db);
+    database.drop().await.unwrap();
+    let mut docs = Vec::new();
+    for i in 0..2_000_i64 {
+        docs.push(doc! { "_id": (2 * i) as i32, "n": i });
+        docs.push(doc! { "_id": 2 * i + 1, "n": i });
+        docs.push(doc! { "_id": format!("k{i:05}"), "n": i });
+        docs.push(doc! { "_id": ObjectId::new(), "n": i });
+        docs.push(doc! { "_id": DateTime::from_millis(1_700_000_000_000 + i), "n": i });
+    }
+    database.collection::<Document>("mixed").insert_many(docs).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn mixed_ids_page_completely_in_both_directions_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_paging";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        fill_mixed(&client, db).await;
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        for (sort, direction) in [(None, 1), (Some(doc! { "_id": -1 }), -1)] {
+            let paged = page_all(&manager, id, find_request(db, "mixed", doc! {}, sort, 200), true).await;
+            let all = every_id(&client, db, "mixed", doc! { "_id": direction }).await;
+            assert_eq!(paged.len(), 10_000, "{name} {direction}");
+            assert!(paged == all, "{name} {direction}: the pages differ from one sorted find");
+        }
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+/// Every `stage` and `indexName` in an explain reply, however the server nests its plan.
+fn plan_parts(value: &Bson, stages: &mut Vec<String>, indexes: &mut Vec<String>) {
+    match value {
+        Bson::Document(doc) => {
+            for (key, value) in doc {
+                match (key.as_str(), value) {
+                    ("stage", Bson::String(stage)) => stages.push(stage.clone()),
+                    ("indexName", Bson::String(index)) => indexes.push(index.clone()),
+                    // Plans the server considered and rejected say nothing of the chosen one.
+                    ("rejectedPlans", _) => {}
+                    _ => plan_parts(value, stages, indexes),
+                }
+            }
+        }
+        Bson::Array(items) => items.iter().for_each(|item| plan_parts(item, stages, indexes)),
+        _ => {}
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn key_paging_reads_the_id_index_without_sorting_on_every_server() {
+    let db = "sqlmate_explain";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        let ids: Vec<ObjectId> = (0..1_000).map(|_| ObjectId::new()).collect();
+        database.collection::<Document>("oids").insert_many(ids.iter().map(|id| doc! { "_id": id })).await.unwrap();
+        fill_mixed(&client, db).await;
+        database.collection::<Document>("oids").insert_many(ids.iter().map(|id| doc! { "_id": id })).await.unwrap();
+        for (collection, after) in [("oids", Bson::ObjectId(ids[500])), ("mixed", Bson::Int32(500))] {
+            for descending in [false, true] {
+                let filter = mongo_query::page_filter(&doc! {}, descending, Some(&after));
+                let find = doc! { "find": collection, "filter": filter, "sort": { "_id": if descending { -1 } else { 1 } }, "limit": 51 };
+                let explain = database.run_command(doc! { "explain": find, "verbosity": "queryPlanner" }).await.unwrap();
+                let (mut stages, mut indexes) = (Vec::new(), Vec::new());
+                plan_parts(&Bson::Document(explain.get_document("queryPlanner").unwrap().clone()), &mut stages, &mut indexes);
+                eprintln!("{name} {collection} descending={descending}: stages {stages:?}, indexes {indexes:?}");
+                assert!(!stages.iter().any(|stage| stage == "COLLSCAN" || stage == "SORT"), "{name} {collection}: {stages:?}");
+                assert!(indexes.iter().all(|index| index == "_id_") && !indexes.is_empty(), "{name} {collection}: {indexes:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn other_sorts_page_with_skip_and_keep_one_order_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_skip";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        // Three values of `g` among 300 documents, inserted out of `_id` order.
+        let docs = (0..300).map(|i| doc! { "_id": (i * 7) % 300, "g": i % 3 });
+        database.collection::<Document>("grouped").insert_many(docs).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        for direction in [1, -1] {
+            let request = find_request(db, "grouped", doc! {}, Some(doc! { "g": direction }), 50);
+            let paged = page_all(&manager, id, request, false).await;
+            let all = every_id(&client, db, "grouped", doc! { "g": direction, "_id": 1 }).await;
+            assert_eq!(paged.len(), 300, "{name}");
+            assert!(paged == all, "{name} {direction}: skip pages differ from one sorted find");
+        }
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+fn count_request(db: &str, collection: &str, filter: Document, capped: bool) -> CountRequest {
+    CountRequest { db: db.into(), collection: collection.into(), filter: packed(filter), capped, query_id: Uuid::new_v4() }
+}
+
+/// About 10 ms of server-side JavaScript per document.
+fn slow() -> Document {
+    doc! { "$where": "sleep(10) || true" }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn counts_are_estimated_then_exact_and_a_slow_one_gives_up_on_every_server() {
+    let db = "sqlmate_counts";
+    let checks = SERVERS.map(|(name, port)| async move {
+        let manager = ConnectionManager::new();
+        let queries = Queries::default();
+        let client = client(&admin_uri(port), None).await;
+        fill_mixed(&client, db).await;
+        let database = client.database(db);
+        database.run_command(doc! { "create": "mixed_view", "viewOn": "mixed", "pipeline": [] }).await.unwrap();
+        database.run_command(doc! { "create": "log", "capped": true, "size": 8192 }).await.unwrap();
+        database.collection::<Document>("log").insert_many([doc! { "a": 1 }, doc! { "a": 2 }, doc! { "a": 3 }]).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+
+        let first = QueryEngine::mongo_find(&manager, &queries, id, &find_request(db, "mixed", doc! {}, None, 25)).await.unwrap();
+        assert_eq!(first.estimated, Some(10_000), "{name}");
+        let filtered = find_request(db, "mixed", doc! { "n": { "$lt": 10 } }, None, 25);
+        assert_eq!(QueryEngine::mongo_find(&manager, &queries, id, &filtered).await.unwrap().estimated, None, "{name}");
+        let mut second = find_request(db, "mixed", doc! {}, None, 25);
+        second.after = first.rows.last().unwrap().id.clone();
+        assert_eq!(QueryEngine::mongo_find(&manager, &queries, id, &second).await.unwrap().estimated, None, "{name}");
+        let view = find_request(db, "mixed_view", doc! {}, None, 25);
+        assert_eq!(QueryEngine::mongo_find(&manager, &queries, id, &view).await.unwrap().estimated, None, "{name}");
+
+        let count = |collection: &str, filter: Document, capped: bool| {
+            let request = count_request(db, collection, filter, capped);
+            let (manager, queries) = (&manager, &queries);
+            async move { QueryEngine::mongo_count(manager, queries, id, &request).await }
+        };
+        assert_eq!(count("mixed", doc! {}, true).await, Ok(Some(10_000)), "{name}");
+        assert_eq!(count("mixed", doc! { "n": { "$lt": 10 } }, true).await, Ok(Some(50)), "{name}");
+        assert_eq!(count("mixed_view", doc! {}, true).await, Ok(Some(10_000)), "{name}");
+        assert_eq!(count("log", doc! {}, true).await, Ok(Some(3)), "{name}");
+        // The aggregation `countDocuments` uses refuses `$where`; the `count` command takes it.
+        assert_eq!(count("log", doc! { "$where": "this.a > 1" }, true).await, Ok(Some(2)), "{name}");
+        let started = std::time::Instant::now();
+        assert_eq!(count("mixed", slow(), true).await, Ok(None), "{name}");
+        assert!(started.elapsed() < Duration::from_secs(15), "{name}: {:?}", started.elapsed());
+        manager.disconnect(&id).await.unwrap();
+    });
+    futures::future::join_all(checks).await;
+}
+
+/// The header and documents of a `mongo_documents` reply.
+fn frames(bytes: &[u8]) -> Vec<Document> {
+    let mut docs = Vec::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let len = i32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+        docs.push(Document::try_from(mongodb::bson::RawDocument::from_bytes(&rest[..len]).unwrap()).unwrap());
+        rest = &rest[len..];
+    }
+    docs
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn whole_documents_load_in_order_with_stubs_past_16_mib_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_documents";
+    let six_mib = "x".repeat(6 * 1024 * 1024);
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        let docs = [
+            doc! { "_id": "a", "small": true },
+            doc! { "_id": "b", "pad": &six_mib },
+            doc! { "_id": "c", "pad": &six_mib },
+            doc! { "_id": "d", "pad": &six_mib },
+        ];
+        for doc in docs {
+            database.collection::<Document>("big").insert_one(doc).await.unwrap();
+        }
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let ids: Vec<Packed> = ["c", "a", "b", "d", "gone"].iter().map(|key| packed(doc! { "_id": *key })).collect();
+        let reply = frames(&QueryEngine::mongo_documents(&manager, &id, db, "big", &ids).await.unwrap());
+        let header = &reply[0];
+        assert_eq!(header.get_array("docs").unwrap(), &vec![Bson::Int32(0), Bson::Int32(1), Bson::Int32(2)], "{name}");
+        let stub = header.get_array("stubs").unwrap()[0].as_document().unwrap();
+        assert_eq!(stub.get_i32("index").unwrap(), 3, "{name}");
+        assert!(stub.get_i64("size").unwrap() > 6 * 1024 * 1024, "{name}");
+        assert_eq!(header.get_array("missing").unwrap(), &vec![Bson::Int32(4)], "{name}");
+        let keys: Vec<&str> = reply[1..].iter().map(|doc| doc.get_str("_id").unwrap()).collect();
+        assert_eq!(keys, ["c", "a", "b"], "{name}");
+        // A stub loads alone.
+        let alone = frames(&QueryEngine::mongo_documents(&manager, &id, db, "big", &ids[3..4]).await.unwrap());
+        assert_eq!(alone[1].get_str("_id").unwrap(), "d", "{name}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn the_sampler_reads_collections_views_and_time_series_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_sample";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        fill_mixed(&client, db).await;
+        let database = client.database(db);
+        database.run_command(doc! { "create": "mixed_view", "viewOn": "mixed", "pipeline": [] }).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+
+        let sample = QueryEngine::mongo_sample(&manager, &id, db, "mixed").await.unwrap();
+        assert_eq!(sample.sampled, 1_000, "{name}");
+        let field = |path: &str| sample.fields.iter().find(|field| field.path == [path]).unwrap().clone();
+        let id_types: Vec<String> = field("_id").types.into_iter().map(|(kind, _)| kind).collect();
+        assert!(id_types.len() >= 4, "{name}: {id_types:?}");
+        assert_eq!(field("n").present, 1_000, "{name}");
+        let view = QueryEngine::mongo_sample(&manager, &id, db, "mixed_view").await.unwrap();
+        assert_eq!(view.sampled, 100, "{name}");
+        if has_time_series(name) {
+            database.run_command(doc! { "create": "metrics", "timeseries": { "timeField": "t", "metaField": "m" } }).await.unwrap();
+            let docs = (0..150).map(|i| doc! { "t": DateTime::from_millis(1_700_000_000_000 + i * 1_000), "m": "a", "v": i });
+            database.collection::<Document>("metrics").insert_many(docs).await.unwrap();
+            let series = QueryEngine::mongo_sample(&manager, &id, db, "metrics").await.unwrap();
+            assert_eq!(series.sampled, 100, "{name}");
+            let t = series.fields.iter().find(|field| field.path == ["t"]).unwrap();
+            assert_eq!(t.types, vec![("Date".to_string(), 100)], "{name}");
+        }
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+/// This user's operations on the server that carry the request's comment.
+async fn running(client: &Client, query_id: Uuid) -> usize {
+    let pipeline = [doc! { "$currentOp": {} }, doc! { "$match": { "command.comment": format!("sqlmate:{query_id}") } }];
+    let ops: Vec<Document> = client.database("admin").aggregate(pipeline).await.unwrap().try_collect().await.unwrap();
+    ops.len()
+}
+
+async fn until_running(client: &Client, query_id: Uuid) {
+    for _ in 0..100 {
+        if running(client, query_id).await > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the find never showed in $currentOp");
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn stop_ends_a_slow_find_on_the_server_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_stop";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        database.collection::<Document>("slow").insert_many((0..500).map(|i| doc! { "_id": i })).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+
+        // killOp alone, from SQLMate's connection, ends a find sent on another one.
+        let query_id = Uuid::new_v4();
+        let other = client.clone();
+        let find = tokio::spawn(async move {
+            let slow_docs = other.database(db).collection::<Document>("slow");
+            slow_docs.find(slow()).comment(format!("sqlmate:{query_id}")).await?.try_collect::<Vec<_>>().await
+        });
+        until_running(&client, query_id).await;
+        manager.document_driver(&id).await.unwrap().kill(query_id).await.unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(5), find).await.expect("killOp ended the find").unwrap();
+        let error = ended.unwrap_err().to_string();
+        assert!(error.contains("11601"), "{name}: {error}");
+
+        // Stop in the tab: `cancel_query` takes the id out and cancels its token.
+        let queries = Queries::default();
+        let request = find_request(db, "slow", slow(), None, 25);
+        let stop = async {
+            until_running(&client, request.query_id).await;
+            queries.lock().await.remove(&request.query_id).unwrap().cancel();
+        };
+        let (result, ()) = tokio::join!(QueryEngine::mongo_find(&manager, &queries, id, &request), stop);
+        assert_eq!(result.unwrap_err(), "Cancelled", "{name}");
+        // killOp marks the find; it ends at its next check for interruption.
+        let mut left = running(&client, request.query_id).await;
+        for _ in 0..60 {
+            if left == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            left = running(&client, request.query_id).await;
+        }
+        assert_eq!(left, 0, "{name}: the find still runs on the server");
+        manager.disconnect(&id).await.unwrap();
+    }
 }

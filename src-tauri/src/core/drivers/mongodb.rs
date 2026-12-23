@@ -1,14 +1,28 @@
 use super::{DocumentDriver, Driver};
-use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, ServerInfo, Topology};
+use crate::core::document::{
+    ActionPlan, CollectionAction, CollectionInfo, CollectionKind, CountRequest, FindPage, FindRequest, Packed, SampleResult, ServerInfo, Topology,
+};
 use crate::core::mongo_actions::{self, Facts, Found, Plan, Step};
-use crate::core::mongo_adapter::{check_database_name, is_unauthorized, Session};
-use anyhow::{anyhow, Result};
+use crate::core::mongo_adapter::{check_database_name, is_timeout, is_unauthorized, Session};
+use crate::core::mongo_query::{self, Frames, DOCUMENTS_BUDGET};
+use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use futures::TryStreamExt;
-use mongodb::bson::{doc, Document};
-use mongodb::Database;
+use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
+use mongodb::options::Hint;
+use mongodb::{Collection, Database};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
+
+/// A page of the grid; the tab's Stop ends it sooner.
+const PAGE_TIME: Duration = Duration::from_secs(60);
+/// The first count, and the sampler: after this the tab says "Count not available".
+const QUICK_TIME: Duration = Duration::from_secs(5);
+const SAMPLE_SIZE: i64 = 1_000;
+/// Views and time series: `$sample` would run their whole pipeline first.
+const SAMPLE_FIRST: i64 = 100;
 
 pub struct MongoDb {
     pub session: Arc<Session>,
@@ -16,6 +30,20 @@ pub struct MongoDb {
 
 fn failed(error: mongodb::error::Error) -> anyhow::Error {
     anyhow!("{}", error.kind)
+}
+
+/// Marks the operations of one request, so Stop can find them in `$currentOp`.
+fn comment(query_id: Uuid) -> String {
+    format!("sqlmate:{query_id}")
+}
+
+/// Reading may use any collection name the server holds, such as `oplog.$main`.
+fn check_names(db: &str, collection: &str) -> Result<()> {
+    check_database_name(db)?;
+    if collection.is_empty() || collection.contains('\0') {
+        bail!("Enter a collection name.");
+    }
+    Ok(())
 }
 
 /// Every document of a command's cursor, such as `listCollections`.
@@ -57,6 +85,36 @@ impl MongoDb {
             }
         }
         Ok(Facts { listed: true, found, wire_max })
+    }
+
+    fn raw(&self, db: &str, collection: &str) -> Collection<RawDocumentBuf> {
+        self.session.client.database(db).collection(collection)
+    }
+
+    /// What `listCollections` says of one collection. None when it is missing or the user may
+    /// not list collections: reads then do without what the listing would allow.
+    async fn listed(&self, db: &str, collection: &str) -> Option<Found> {
+        let database = self.session.client.database(db);
+        let listing = all(&database, doc! { "listCollections": 1, "filter": { "name": collection } }).await.ok()?;
+        listing.iter().find_map(Found::from_listing).map(|(_, found)| found)
+    }
+
+    /// The `count` command, for filters with `$where`, `$near` or `$nearSphere`.
+    async fn count_command(&self, request: &CountRequest, filter: Document) -> Result<Option<u64>> {
+        let mut command = doc! { "count": &request.collection, "query": filter, "comment": comment(request.query_id) };
+        if request.capped {
+            command.insert("maxTimeMS", QUICK_TIME.as_millis() as i64);
+        }
+        match self.session.client.database(&request.db).run_command(command).await {
+            Ok(reply) => match reply.get("n") {
+                Some(Bson::Int32(n)) => Ok(Some(*n as u64)),
+                Some(Bson::Int64(n)) => Ok(Some(*n as u64)),
+                Some(Bson::Double(n)) => Ok(Some(*n as u64)),
+                _ => bail!("The server's count reply has no number."),
+            },
+            Err(error) if request.capped && is_timeout(&error) => Ok(None),
+            Err(error) => Err(failed(error)),
+        }
     }
 
     async fn plan(&self, action: &CollectionAction) -> Result<Plan> {
@@ -127,6 +185,126 @@ impl DocumentDriver for MongoDb {
     async fn act(&self, action: &CollectionAction) -> Result<()> {
         for step in self.plan(action).await?.steps {
             self.run(step).await?;
+        }
+        Ok(())
+    }
+
+    async fn find(&self, request: &FindRequest) -> Result<FindPage> {
+        check_names(&request.db, &request.collection)?;
+        let filter = mongo_query::unpack(&request.filter, "filter")?;
+        let sort = request.sort.as_ref().map(|sort| mongo_query::unpack(sort, "sort")).transpose()?;
+        let projection = request.projection.as_ref().map(|projection| mongo_query::unpack(projection, "projection")).transpose()?;
+        mongo_query::check_projection(projection.as_ref())?;
+        let after = request.after.as_ref().map(mongo_query::unpack_id).transpose()?;
+        let first = after.is_none() && request.skip.unwrap_or(0) == 0;
+        let unfiltered = filter.is_empty();
+        let plan = mongo_query::find_plan(filter, sort, after, request.skip, request.page_size)?;
+        let collection = self.raw(&request.db, &request.collection);
+        let mut find = collection
+            .find(plan.filter)
+            .sort(plan.sort)
+            .limit(plan.limit)
+            .max_time(PAGE_TIME)
+            .comment(comment(request.query_id))
+            .allow_disk_use(request.allow_disk_use);
+        if let Some(projection) = projection {
+            find = find.projection(projection);
+        }
+        if let Some(skip) = plan.skip.filter(|skip| *skip > 0) {
+            find = find.skip(skip);
+        }
+        let mut cursor = find.await.map_err(failed)?;
+        let mut rows = Vec::new();
+        let mut more = false;
+        while let Some(doc) = cursor.try_next().await.map_err(failed)? {
+            if rows.len() == request.page_size as usize {
+                more = true;
+                break;
+            }
+            rows.push(mongo_query::view_row(&doc));
+        }
+        let mut estimated = None;
+        if first && unfiltered {
+            let found = self.listed(&request.db, &request.collection).await;
+            if found.is_some_and(|found| found.kind == CollectionKind::Collection) {
+                estimated = collection.estimated_document_count().max_time(QUICK_TIME).await.ok();
+            }
+        }
+        Ok(FindPage { rows, more, estimated })
+    }
+
+    async fn count(&self, request: &CountRequest) -> Result<Option<u64>> {
+        check_names(&request.db, &request.collection)?;
+        let filter = mongo_query::unpack(&request.filter, "filter")?;
+        // Counting every document reads the smaller `_id` index instead of the documents. Capped
+        // collections from old servers may have no `_id` index, and clustered ones have none.
+        let by_id = filter.is_empty()
+            && self.listed(&request.db, &request.collection).await.is_some_and(|found| {
+                found.kind == CollectionKind::Collection && !found.options.get_bool("capped").unwrap_or(false) && !found.options.contains_key("clusteredIndex")
+            });
+        if mongo_query::needs_count_command(&filter) {
+            return self.count_command(request, filter).await;
+        }
+        let collection = self.raw(&request.db, &request.collection);
+        let count = |hint: bool| {
+            let mut count = collection.count_documents(filter.clone()).comment(comment(request.query_id));
+            if request.capped {
+                count = count.max_time(QUICK_TIME);
+            }
+            if hint {
+                count = count.hint(Hint::Keys(doc! { "_id": 1 }));
+            }
+            count
+        };
+        let mut result = count(by_id).await;
+        if by_id && result.as_ref().is_err_and(|error| error.to_string().contains("hint")) {
+            result = count(false).await;
+        }
+        match result {
+            Ok(count) => Ok(Some(count)),
+            Err(error) if request.capped && is_timeout(&error) => Ok(None),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
+    async fn documents(&self, db: &str, collection: &str, ids: &[Packed]) -> Result<Vec<u8>> {
+        check_names(db, collection)?;
+        let (mut frames, values) = Frames::new(ids, DOCUMENTS_BUDGET)?;
+        if !values.is_empty() {
+            let coll = self.raw(db, collection);
+            let mut cursor = coll.find(doc! { "_id": { "$in": values } }).max_time(PAGE_TIME).await.map_err(failed)?;
+            while let Some(doc) = cursor.try_next().await.map_err(failed)? {
+                frames.add(doc);
+            }
+        }
+        Ok(frames.finish())
+    }
+
+    async fn sample(&self, db: &str, collection: &str) -> Result<SampleResult> {
+        check_names(db, collection)?;
+        let coll = self.raw(db, collection);
+        let plain = self.listed(db, collection).await.is_some_and(|found| found.kind == CollectionKind::Collection);
+        let docs: Vec<RawDocumentBuf> = if plain {
+            let pipeline = [doc! { "$sample": { "size": SAMPLE_SIZE } }];
+            let cursor = coll.aggregate(pipeline).with_type::<RawDocumentBuf>().max_time(QUICK_TIME).allow_disk_use(true).await;
+            cursor.map_err(failed)?.try_collect().await.map_err(failed)?
+        } else {
+            let cursor = coll.find(doc! {}).limit(SAMPLE_FIRST).max_time(QUICK_TIME).await;
+            cursor.map_err(failed)?.try_collect().await.map_err(failed)?
+        };
+        Ok(mongo_query::sample_stats(&docs))
+    }
+
+    /// `killOp` on this user's operations that carry the request's comment. A find's later
+    /// batches carry it too.
+    async fn kill(&self, query_id: Uuid) -> Result<()> {
+        let admin = self.session.client.database("admin");
+        let pipeline = [doc! { "$currentOp": {} }, doc! { "$match": { "command.comment": comment(query_id) } }];
+        let running: Vec<Document> = admin.aggregate(pipeline).await.map_err(failed)?.try_collect().await.map_err(failed)?;
+        for operation in running {
+            if let Some(opid) = operation.get("opid") {
+                admin.run_command(doc! { "killOp": 1, "op": opid.clone() }).await.map_err(failed)?;
+            }
         }
         Ok(())
     }

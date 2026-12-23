@@ -14,7 +14,7 @@ use crate::core::ai_review::{self, AiAction, AiReviewPreview, FailedAiQuery};
 use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
-use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo};
+use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, CountRequest, FindPage, FindRequest, Packed, SampleResult};
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation, SafetyMode};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::redis_changes;
@@ -856,6 +856,38 @@ async fn redis_apply_action(
 #[tauri::command]
 async fn mongo_collections(state: State<'_, AppState>, connection_id: Uuid, database: String) -> Result<Vec<CollectionInfo>, String> {
     QueryEngine::mongo_collections(&state.connection_manager, &connection_id, &database).await.map_err(|e| e.to_string())
+}
+
+/// One page of a collection tab. Stop goes through `cancel_query` with the request's `query_id`.
+#[tauri::command]
+async fn mongo_find(state: State<'_, AppState>, connection_id: Uuid, request: FindRequest) -> Result<FindPage, String> {
+    QueryEngine::mongo_find(&state.connection_manager, &state.active_queries, connection_id, &request).await
+}
+
+/// None when a capped count ran out of its 5 s. Stop goes through `cancel_query`.
+#[tauri::command]
+async fn mongo_count(state: State<'_, AppState>, connection_id: Uuid, request: CountRequest) -> Result<Option<u64>, String> {
+    QueryEngine::mongo_count(&state.connection_manager, &state.active_queries, connection_id, &request).await
+}
+
+/// Whole documents as framed BSON bytes, which reach the interface as an ArrayBuffer.
+#[tauri::command]
+async fn mongo_documents(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    database: String,
+    collection: String,
+    ids: Vec<Packed>,
+) -> Result<tauri::ipc::Response, String> {
+    QueryEngine::mongo_documents(&state.connection_manager, &connection_id, &database, &collection, &ids)
+        .await
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn mongo_sample(state: State<'_, AppState>, connection_id: Uuid, database: String, collection: String) -> Result<SampleResult, String> {
+    QueryEngine::mongo_sample(&state.connection_manager, &connection_id, &database, &collection).await.map_err(|e| e.to_string())
 }
 
 /// Reads the collections the action touches, so the review shows what will run.
@@ -1713,6 +1745,10 @@ pub fn run() {
             redis_plan_action,
             redis_apply_action,
             mongo_collections,
+            mongo_find,
+            mongo_count,
+            mongo_documents,
+            mongo_sample,
             mongo_plan_action,
             mongo_apply_action,
             redis_classify,

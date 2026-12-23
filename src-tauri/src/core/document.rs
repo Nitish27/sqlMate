@@ -89,3 +89,94 @@ impl CollectionAction {
         }
     }
 }
+
+/// A BSON document as base64 text, both ways over IPC. It keeps every type and the order of
+/// fields exactly. A JSON object would not: serde_json sorts keys in this app, and `{a: 1, b: -1}`
+/// and `{b: -1, a: 1}` are different sorts, as `{x, y}` and `{y, x}` are different `_id`s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Packed(pub String);
+
+/// One page of a collection tab.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindRequest {
+    pub db: String,
+    pub collection: String,
+    pub filter: Packed,
+    pub sort: Option<Packed>,
+    pub projection: Option<Packed>,
+    /// 25, 50, 100 or 200.
+    pub page_size: u32,
+    /// The last row's `id`, for key paging on `_id`.
+    pub after: Option<Packed>,
+    /// Other sorts, rows without `_id`, and "Go to page".
+    pub skip: Option<u64>,
+    pub allow_disk_use: bool,
+    pub query_id: uuid::Uuid,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindPage {
+    pub rows: Vec<ViewRow>,
+    pub more: bool,
+    /// From collection metadata: first page, no filter, plain collections only.
+    pub estimated: Option<u64>,
+}
+
+/// What the grid shows of one document, built from its raw bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewRow {
+    /// `{_id: value}`, for paging and for loading the whole document. None when a view's
+    /// documents have no `_id`.
+    pub id: Option<Packed>,
+    /// The document's size in bytes.
+    pub size: u32,
+    pub fields: Vec<ViewCell>,
+    /// Top-level fields past the first 1,000, which the grid does not get.
+    pub omitted: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewCell {
+    pub name: String,
+    pub kind: String,
+    /// Cut at 200 characters. Empty for objects and arrays, which have `children`.
+    pub text: String,
+    pub children: Option<u32>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CountRequest {
+    pub db: String,
+    pub collection: String,
+    pub filter: Packed,
+    /// Stop after 5 s; "Count again" sends false and can be stopped instead.
+    pub capped: bool,
+    pub query_id: uuid::Uuid,
+}
+
+/// What a sample of documents says about a collection's fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SampleResult {
+    pub sampled: u32,
+    pub fields: Vec<FieldStats>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldStats {
+    /// Kept as parts: a field name may itself hold a dot.
+    pub path: Vec<String>,
+    /// Documents that have the field.
+    pub present: u32,
+    /// Documents per type of the field's value, most first.
+    pub types: Vec<(String, u32)>,
+    /// For arrays: documents per type of their elements, most first.
+    pub items: Vec<(String, u32)>,
+}

@@ -13,7 +13,7 @@ mod sqlite;
 mod sqlx_rows;
 
 use crate::core::dialect::Browse;
-use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, ServerInfo};
+use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, CountRequest, FindPage, FindRequest, Packed, SampleResult, ServerInfo};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::{
     connection_manager::ConnectionManager, read_only_sql::validate_read_only_sql, AiSchemaTable,
@@ -172,6 +172,21 @@ pub trait DocumentDriver: Driver {
 
     /// Creates, drops or empties collections, or drops a database.
     async fn act(&self, action: &CollectionAction) -> Result<()>;
+
+    /// One page of a collection tab, as the grid shows it.
+    async fn find(&self, request: &FindRequest) -> Result<FindPage>;
+
+    /// How many documents match. None when a capped count ran out of time.
+    async fn count(&self, request: &CountRequest) -> Result<Option<u64>>;
+
+    /// Whole documents by `_id`, framed as `mongo_query::Frames` describes.
+    async fn documents(&self, db: &str, collection: &str, ids: &[Packed]) -> Result<Vec<u8>>;
+
+    /// What up to 1,000 documents say about the collection's fields.
+    async fn sample(&self, db: &str, collection: &str) -> Result<SampleResult>;
+
+    /// Stops on the server what the request with this id started.
+    async fn kill(&self, query_id: Uuid) -> Result<()>;
 }
 
 const NOT_SQL: &str = "This connection does not use SQL.";
