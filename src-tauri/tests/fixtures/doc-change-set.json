@@ -1,0 +1,62 @@
+{
+  "db": "shop",
+  "collection": "items",
+  "edits": [
+    {
+      "id": "FgAAAAdfaWQAZaGyw9Tl9gcYKTpLAA==",
+      "shardKey": "FAAAAAJyZWdpb24AAwAAAGV1AAA=",
+      "changes": [
+        {
+          "op": "set",
+          "path": [
+            "name"
+          ],
+          "value": "EQAAAAJ2AAUAAABEZXNrAAA=",
+          "original": "EQAAAAJ2AAUAAABMYW1wAAA="
+        },
+        {
+          "op": "set",
+          "path": [
+            "color"
+          ],
+          "value": "EAAAAAJ2AAQAAAByZWQAAA=="
+        },
+        {
+          "op": "unset",
+          "path": [
+            "qty"
+          ],
+          "original": "DAAAABB2AAMAAAAA"
+        },
+        {
+          "op": "rename",
+          "path": [
+            "old"
+          ],
+          "to": "legacy",
+          "original": "CQAAAAh2AAEA"
+        },
+        {
+          "op": "set",
+          "path": [
+            "tags",
+            1
+          ],
+          "value": "DgAAAAJ2AAIAAAB6AAA=",
+          "original": "DgAAAAJ2AAIAAABiAAA="
+        }
+      ]
+    }
+  ],
+  "inserts": [
+    "EwAAAAJuYW1lAAQAAABOZXcAAA=="
+  ],
+  "deletes": [
+    {
+      "id": "DgAAABBfaWQABwAAAAA=",
+      "shardKey": "FAAAAAJyZWdpb24AAwAAAHVzAAA="
+    }
+  ],
+  "overwrite": false,
+  "attempt": false
+}

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Check, Clipboard, LoaderCircle } from 'lucide-react';
 import { useDatabaseStore } from '../store/databaseStore';
@@ -29,9 +29,12 @@ interface DocumentJsonViewProps {
   first: number;
   opening: ReadonlySet<number>;
   onOpenStub: (index: number) => void;
+  /** Edit, Clone and Delete for one card, when documents can be edited. */
+  cardActions?: (index: number) => ReactNode;
+  cardState?: (index: number) => 'edited' | 'deleted' | null;
 }
 
-const smallButton = 'inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] text-text-secondary hover:bg-surface hover:text-text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40';
+export const smallButton = 'inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] text-text-secondary hover:bg-surface hover:text-text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40';
 
 /** What a card shows in place of a document it does not have. */
 export function Placeholder({ row, documents, opening, onOpenStub, index }: {
@@ -54,8 +57,9 @@ export function Placeholder({ row, documents, opening, onOpenStub, index }: {
   return <p className="text-text-muted">Loading…</p>;
 }
 
-const Card = ({ row, index, number, documents, opening, onOpenStub }: {
+const Card = ({ row, index, number, documents, opening, onOpenStub, actions, state }: {
   row: ViewRow; index: number; number: number; documents: PageDocuments | null; opening: ReadonlySet<number>; onOpenStub: (index: number) => void;
+  actions?: ReactNode; state: 'edited' | 'deleted' | null;
 }) => {
   const [whole, setWhole] = useState(false);
   const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
@@ -75,11 +79,15 @@ const Card = ({ row, index, number, documents, opening, onOpenStub }: {
   };
 
   return (
-    <article aria-label={`Document ${number.toLocaleString('en-US')}`} className="rounded border border-border bg-surface">
+    <article aria-label={`Document ${number.toLocaleString('en-US')}`}
+      className={`rounded border bg-surface ${state === 'deleted' ? 'border-red-500/40 opacity-60' : state === 'edited' ? 'border-amber-500/50' : 'border-border'}`}>
       <header className="flex items-center gap-2 border-b border-border px-3 py-1 text-[11px] text-text-muted">
         <span className="tabular-nums">#{number.toLocaleString('en-US')}</span>
         <span>{sizeText(row.size)}</span>
+        {state === 'edited' && <span className="rounded border border-amber-500/50 px-1 text-[10px] text-warning-text">Unsaved changes</span>}
+        {state === 'deleted' && <span className="rounded border border-red-500/40 px-1 text-[10px] text-red-400">Deleted when you save</span>}
         <span className="ml-auto" role="status">{copied === 'yes' ? 'Copied.' : copied === 'failed' ? 'Could not copy.' : ''}</span>
+        {actions}
         <button type="button" className={smallButton} disabled={!text} onClick={() => void copy()} aria-label={`Copy document ${number}`}>
           {copied === 'yes' ? <Check size={11} /> : <Clipboard size={11} />}Copy
         </button>
@@ -103,7 +111,7 @@ const Card = ({ row, index, number, documents, opening, onOpenStub }: {
 };
 
 /** The page's documents as mongosh would print them, one card each, virtualized. */
-export const DocumentJsonView = ({ label, rows, documents, first, opening, onOpenStub }: DocumentJsonViewProps) => {
+export const DocumentJsonView = ({ label, rows, documents, first, opening, onOpenStub, cardActions, cardState }: DocumentJsonViewProps) => {
   const appearance = useDatabaseStore(state => state.appearanceSettings.dataTable);
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
@@ -121,7 +129,8 @@ export const DocumentJsonView = ({ label, rows, documents, first, opening, onOpe
         {virtualizer.getVirtualItems().map(item => (
           <div key={`${item.index}:${rows[item.index].id ?? ''}`} data-index={item.index} ref={virtualizer.measureElement} className="absolute left-0 top-0 w-full"
             style={{ transform: `translateY(${item.start}px)` }}>
-            <Card row={rows[item.index]} index={item.index} number={first + item.index} documents={documents} opening={opening} onOpenStub={onOpenStub} />
+            <Card row={rows[item.index]} index={item.index} number={first + item.index} documents={documents} opening={opening} onOpenStub={onOpenStub}
+              actions={cardActions?.(item.index)} state={cardState?.(item.index) ?? null} />
           </div>
         ))}
       </div>

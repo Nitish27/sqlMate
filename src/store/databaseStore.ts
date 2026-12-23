@@ -19,6 +19,7 @@ import { sanitizeConnections, sshSecretToSend } from '../utils/connectionCredent
 import { connectionUsesSql, engineModel, isReadOnlyPreview, type ConnectionType } from '../utils/connectionTypes';
 import { queryTabTitle } from '../utils/engineScreens';
 import { databaseLabel, keyDraftChangeCount, setKeyDraft, type Keyspace } from '../utils/redisKeys';
+import { documentDraftCount, setDocumentDrafts } from '../utils/documentDrafts';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import type { MongoSettings } from '../utils/mongoConnection';
 import type { CollectionInfo } from '../utils/mongoCollections';
@@ -501,6 +502,15 @@ async function reviewTabClose(ids: string[]) {
       });
       if (action !== 'discard') return false;
       setKeyDraft(id, null);
+    }
+    const documentChanges = documentDraftCount(id);
+    if (tab && documentChanges > 0) {
+      const action = await requestReview({ title: `Close ${tab.title}?`,
+        description: `This tab has ${documentChanges} document change${documentChanges === 1 ? '' : 's'} that ${documentChanges === 1 ? 'is' : 'are'} not saved.`,
+        actions: [{ id: 'discard', label: 'Close and discard changes', destructive: true }],
+      });
+      if (action !== 'discard') return false;
+      setDocumentDrafts(id, null);
     }
     if (!tab || !isUnsavedQuery(tab, state.savedQueryStatus === 'ready' ? state.savedQueries : [])) continue;
     const action = await requestReview({ title: `Close ${tab.title}?`,

@@ -895,4 +895,31 @@ mod tests {
         let unknown = serde_json::json!({ "db": "shop", "collection": "orders", "replace": true });
         assert!(serde_json::from_value::<DocChangeSet>(unknown).is_err());
     }
+
+    /// The interface writes this file's change set (tests/documentDrafts.test.ts checks it), so the
+    /// two sides agree on its shape.
+    #[test]
+    fn the_change_set_the_interface_sends_reads_and_plans() {
+        let set: DocChangeSet = serde_json::from_str(include_str!("../../tests/fixtures/doc-change-set.json")).unwrap();
+        let changes = &set.edits[0].changes;
+        assert_eq!(changes.len(), 5);
+        assert!(matches!(&changes[1], DocChange::Set { original: None, .. }));
+        assert!(matches!(&changes[4], DocChange::Set { path, original: Some(_), .. } if *path == vec![key("tags"), PathPart::Index(1)]));
+        assert!(matches!(&changes[3], DocChange::Rename { to, .. } if to == "legacy"));
+        let sharded = CollectionInfo { name: "items".into(), shard_key: Some(vec!["region".into()]), ..info() };
+        let (steps, review) = plan(&set, &sharded, &server(25)).unwrap();
+        assert_eq!(steps.len(), 3);
+        let all = review.statements.iter().map(|statement| text(statement)).collect::<Vec<_>>().join("\n");
+        for part in [
+            r#"db.getCollection("items").updateOne("#,
+            r#"region: "eu", name: "Lamp", color: { $exists: false }"#,
+            r#"$rename: { old: "legacy" }"#,
+            r#""tags.1": "z""#,
+            r#"db.getCollection("items").insertMany("#,
+            r#"{ _id: Int32(7), region: "us" }"#,
+        ] {
+            assert!(all.contains(part), "{part} in {all}");
+        }
+    }
+
 }

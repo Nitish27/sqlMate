@@ -1,8 +1,11 @@
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import * as ContextMenu from '@radix-ui/react-context-menu';
 import { createColumnHelper, getCoreRowModel, useReactTable, type VisibilityState } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useDatabaseStore } from '../store/databaseStore';
 import { cellDisplay, type CellTone, type ViewCell, type ViewRow } from '../utils/documentTabs';
+import type { TypeTag } from '../utils/bsonView';
+import { DocumentValueInput } from './DocumentValueInput';
 
 const HEADER_HEIGHT = 26;
 const ROW_HEIGHT = 24;
@@ -26,13 +29,42 @@ interface GridRow {
   cells: Map<string, ViewCell>;
 }
 
+/** A row's unsaved state. */
+export interface GridRowState {
+  deleted: boolean;
+  /** Top-level fields with unsaved values. */
+  changed: ReadonlySet<string>;
+}
+
+/** The cell being edited in place. */
+export interface GridEdit {
+  index: number;
+  field: string;
+  value: unknown;
+  type: TypeTag;
+}
+
+export type SelectMode = 'only' | 'toggle' | 'range';
+
 interface DocumentGridProps {
   label: string;
   rows: ViewRow[];
   columns: string[];
   hiddenColumns: string[];
-  selected: number | null;
-  onSelect: (index: number) => void;
+  selected: ReadonlySet<number>;
+  onSelect: (index: number, mode: SelectMode) => void;
+  rowState?: (index: number) => GridRowState | undefined;
+  /** Double-click on a value when the documents can be edited: edit it in place. */
+  onEdit?: (index: number, field: string) => void;
+  editing?: GridEdit | null;
+  onCommitEdit?: (value: unknown) => void;
+  onCancelEdit?: () => void;
+  /** A right-click: the cell the menu acts on. */
+  onCellMenu?: (index: number, field: string) => void;
+  /** The context menu's items. */
+  menu?: ReactNode;
+  /** Delete or Backspace on the grid. */
+  onDeleteKey?: () => void;
   /** Double-click on an object or array: the tree view opens on that document. */
   onOpenNested?: (index: number, field: string) => void;
   /** Double-click on any other value: the inspector shows it whole. */
@@ -54,7 +86,12 @@ const Cell = ({ cell }: { cell: ViewCell | undefined }) => {
 };
 
 /** One page of documents: a column per top-level field, `_id` pinned left, virtualized both ways. */
-export const DocumentGrid = ({ label, rows, columns, hiddenColumns, selected, onSelect, onOpenNested, onInspect, headerBadge }: DocumentGridProps) => {
+const menuClass = 'min-w-[200px] bg-[#252526] border border-[#454545] rounded-md overflow-hidden p-1 shadow-xl z-[100] animate-in fade-in zoom-in duration-100';
+
+export const DocumentGrid = ({
+  label, rows, columns, hiddenColumns, selected, onSelect, onOpenNested, onInspect, headerBadge,
+  rowState, onEdit, editing = null, onCommitEdit, onCancelEdit, onCellMenu, menu, onDeleteKey,
+}: DocumentGridProps) => {
   const appearance = useDatabaseStore(state => state.appearanceSettings.dataTable);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -95,8 +132,16 @@ export const DocumentGrid = ({ label, rows, columns, hiddenColumns, selected, on
     </>
   );
 
-  return (
+  const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.key === 'Delete' || event.key === 'Backspace') && event.target === event.currentTarget && onDeleteKey) {
+      event.preventDefault();
+      onDeleteKey();
+    }
+  };
+
+  const grid = (
     <div ref={scrollRef} role="grid" aria-label={label} aria-rowcount={data.length + 1} aria-colcount={pinned.length + center.length}
+      aria-multiselectable tabIndex={0} onKeyDown={keyDown}
       className="min-h-0 flex-1 overflow-auto focus:outline-none"
       style={{ fontFamily: appearance.fontFamily, fontSize: `${appearance.fontSize}px` }}>
       <div className="relative" style={{ width, height: HEADER_HEIGHT + rowVirtualizer.getTotalSize() }}>
@@ -113,31 +158,42 @@ export const DocumentGrid = ({ label, rows, columns, hiddenColumns, selected, on
         </div>
         {rowVirtualizer.getVirtualItems().map(item => {
           const row = data[item.index];
-          const isSelected = selected === row.index;
+          const isSelected = selected.has(row.index);
+          const state = rowState?.(row.index);
           const open = (name: string) => {
             const kind = row.cells.get(name)?.kind;
-            if (kind === undefined) return;
             if (kind === 'Object' || kind === 'Array') onOpenNested?.(row.index, name);
-            else onInspect?.(row.index, name);
+            else if (onEdit && !state?.deleted) onEdit(row.index, name);
+            else if (kind !== undefined) onInspect?.(row.index, name);
           };
+          const click = (event: MouseEvent) => onSelect(row.index, event.shiftKey ? 'range' : event.metaKey || event.ctrlKey ? 'toggle' : 'only');
+          const contextMenu = (name: string) => {
+            if (!isSelected) onSelect(row.index, 'only');
+            onCellMenu?.(row.index, name);
+          };
+          const content = (name: string) => (editing && editing.index === row.index && editing.field === name && onCommitEdit && onCancelEdit
+            ? <DocumentValueInput value={editing.value} type={editing.type} label={`${name} of document ${row.index + 1}`} onCommit={onCommitEdit} onCancel={onCancelEdit} />
+            : <Cell cell={row.cells.get(name)} />);
+          const changed = (name: string) => (state?.changed.has(name) ? 'bg-amber-500/15' : '');
           return (
-            <div key={item.key} role="row" aria-rowindex={item.index + 2} aria-selected={isSelected} onClick={() => onSelect(row.index)}
-              className={`absolute left-0 cursor-default border-b border-border ${isSelected ? 'bg-accent/20' : 'hover:bg-accent/5'}`}
+            <div key={item.key} role="row" aria-rowindex={item.index + 2} aria-selected={isSelected} onClick={click}
+              className={`absolute left-0 cursor-default border-b border-border ${isSelected ? 'bg-accent/20' : 'hover:bg-accent/5'} ${state?.deleted ? 'bg-red-500/10 line-through opacity-60' : ''}`}
+              title={state?.deleted ? 'Deleted when you save' : undefined}
               style={{ top: HEADER_HEIGHT + item.start, height: ROW_HEIGHT, width }}>
               {pinned.map(name => (
-                <div key={name} role="gridcell" onDoubleClick={() => open(name)}
+                <div key={name} role="gridcell" onDoubleClick={() => open(name)} onContextMenu={() => contextMenu(name)}
                   className={`sticky left-0 z-10 flex h-full items-center gap-1.5 border-r border-border px-3 ${isSelected ? 'bg-surface-elevated' : 'bg-background'}`}
                   style={{ width: ID_WIDTH }}>
-                  <Cell cell={row.cells.get(name)} />
+                  {content(name)}
                 </div>
               ))}
               {visibleColumns.map(column => {
                 const name = center[column.index];
                 return (
-                  <div key={name} role="gridcell" onDoubleClick={() => open(name)}
-                    className="absolute top-0 flex h-full items-center gap-1.5 border-r border-border px-3"
+                  <div key={name} role="gridcell" onDoubleClick={() => open(name)} onContextMenu={() => contextMenu(name)}
+                    className={`absolute top-0 flex h-full items-center gap-1.5 border-r border-border px-3 ${changed(name)}`}
                     style={{ left: column.start, width: column.size }}>
-                    <Cell cell={row.cells.get(name)} />
+                    {content(name)}
                   </div>
                 );
               })}
@@ -146,5 +202,15 @@ export const DocumentGrid = ({ label, rows, columns, hiddenColumns, selected, on
         })}
       </div>
     </div>
+  );
+
+  if (!menu) return grid;
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{grid}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content className={menuClass}>{menu}</ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   );
 };
