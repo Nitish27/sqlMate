@@ -35,6 +35,8 @@ interface DocumentGridProps {
   onSelect: (index: number) => void;
   /** Double-click on an object or array: the tree view opens on that document. */
   onOpenNested?: (index: number, field: string) => void;
+  /** Double-click on any other value: the inspector shows it whole. */
+  onInspect?: (index: number, field: string) => void;
   /** Shown after a column's name: the sampler's badge. */
   headerBadge?: (field: string) => ReactNode;
 }
@@ -52,7 +54,7 @@ const Cell = ({ cell }: { cell: ViewCell | undefined }) => {
 };
 
 /** One page of documents: a column per top-level field, `_id` pinned left, virtualized both ways. */
-export const DocumentGrid = ({ label, rows, columns, hiddenColumns, selected, onSelect, onOpenNested, headerBadge }: DocumentGridProps) => {
+export const DocumentGrid = ({ label, rows, columns, hiddenColumns, selected, onSelect, onOpenNested, onInspect, headerBadge }: DocumentGridProps) => {
   const appearance = useDatabaseStore(state => state.appearanceSettings.dataTable);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -114,7 +116,9 @@ export const DocumentGrid = ({ label, rows, columns, hiddenColumns, selected, on
           const isSelected = selected === row.index;
           const open = (name: string) => {
             const kind = row.cells.get(name)?.kind;
-            if (onOpenNested && (kind === 'Object' || kind === 'Array')) onOpenNested(row.index, name);
+            if (kind === undefined) return;
+            if (kind === 'Object' || kind === 'Array') onOpenNested?.(row.index, name);
+            else onInspect?.(row.index, name);
           };
           return (
             <div key={item.key} role="row" aria-rowindex={item.index + 2} aria-selected={isSelected} onClick={() => onSelect(row.index)}

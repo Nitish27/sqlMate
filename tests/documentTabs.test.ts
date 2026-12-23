@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_DOC_QUERY, cellDisplay, countText, currentPage, documentsTab, findDocumentsTab, firstPage, gridColumns, goToPage, nextPage,
-  pageCursor, previousPage, wasStopped, type Paging, type ViewCell,
+  DEFAULT_DOC_QUERY, badgeText, cellDisplay, countText, currentPage, documentsTab, findDocumentsTab, firstPage, gridColumns, goToPage, nextPage,
+  pageCursor, previousPage, sizeText, wasStopped, type Paging, type SampleResult, type ViewCell,
 } from '../src/utils/documentTabs.ts';
 import { captureWorkspace, restoreWorkspace } from '../src/utils/workspaceRecovery.ts';
 import type { Tab } from '../src/store/databaseStore.ts';
@@ -127,4 +127,31 @@ test('Stop is told apart from other errors', () => {
   assert.equal(wasStopped(new Error('Cancelled')), true);
   assert.equal(wasStopped('Execution cancelled by the user'), false);
   assert.equal(wasStopped('The connection was closed'), false);
+});
+
+test('a column badge names the sampled type and how many documents have the field', () => {
+  const sample: SampleResult = {
+    sampled: 200,
+    fields: [
+      { path: ['name'], present: 184, types: [['String', 184]], items: [] },
+      { path: ['price'], present: 200, types: [['Double', 150], ['Int32', 50]], items: [] },
+      { path: ['tags'], present: 1, types: [['Array', 1]], items: [['String', 3]] },
+      { path: ['address', 'city'], present: 200, types: [['String', 200]], items: [] },
+    ],
+  };
+  assert.equal(badgeText(sample, 'name'), 'String · 92%');
+  assert.equal(badgeText(sample, 'price'), 'mixed · 100%');
+  assert.equal(badgeText(sample, 'tags'), 'Array · <1%');
+  assert.equal(badgeText({ sampled: 1000, fields: [{ path: ['a'], present: 999, types: [['Int32', 999]], items: [] }] }, 'a'), 'Int32 · >99%');
+  assert.equal(badgeText(sample, 'city'), null);
+  assert.equal(badgeText(sample, 'missing'), null);
+  assert.equal(badgeText({ sampled: 0, fields: [] }, 'name'), null);
+  assert.equal(badgeText(undefined, 'name'), null);
+});
+
+test('document sizes read in bytes, KB or MB', () => {
+  assert.equal(sizeText(512), '512 B');
+  assert.equal(sizeText(2_048), '2 KB');
+  assert.equal(sizeText(13_002_342), '12.4 MB');
+  assert.equal(sizeText(16 * 1024 * 1024), '16 MB');
 });

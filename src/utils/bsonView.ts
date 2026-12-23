@@ -60,6 +60,37 @@ export function decodeDocuments(bytes: ArrayBuffer | Uint8Array): DocumentsReply
   return { documents, stubs, missing: (header.missing as unknown[]).map(asNumber) };
 }
 
+/** A page's whole documents by grid row. */
+export interface PageDocuments {
+  documents: ReadonlyMap<number, BsonDocument>;
+  /** Rows whose document is past the reply's budget, with its size in bytes. */
+  stubs: ReadonlyMap<number, number>;
+  /** Rows whose document is no longer in the collection. */
+  missing: ReadonlySet<number>;
+}
+
+/** A reply by grid row: `rows[i]` is the row whose id was sent i-th. */
+export function pageDocuments(reply: DocumentsReply, rows: number[]): PageDocuments {
+  const row = (index: number) => rows[index] ?? -1;
+  return {
+    documents: new Map([...reply.documents].map(([index, doc]) => [row(index), doc])),
+    stubs: new Map(reply.stubs.map(stub => [row(stub.index), stub.size])),
+    missing: new Set(reply.missing.map(row)),
+  };
+}
+
+/** The page with one row's document loaded alone, as asked for from its stub. */
+export function withDocument(page: PageDocuments, row: number, reply: DocumentsReply): PageDocuments {
+  const doc = reply.documents.get(0);
+  const documents = new Map(page.documents);
+  const stubs = new Map(page.stubs);
+  const missing = new Set(page.missing);
+  stubs.delete(row);
+  if (doc) documents.set(row, doc);
+  else missing.add(row);
+  return { documents, stubs, missing };
+}
+
 const bsonType = (value: unknown): string | undefined =>
   value !== null && typeof value === 'object' ? (value as { _bsontype?: string })._bsontype : undefined;
 
@@ -239,4 +270,79 @@ export function fromBase64(text: string): Uint8Array {
 /** A document for the backend: BSON as base64, which keeps field order and every type. */
 export function packDocument(doc: BsonDocument): string {
   return toBase64(BSON.serialize(doc));
+}
+
+export const TREE_FIRST = 25;
+export const TREE_STEP = 500;
+export const TREE_STRING = 2_000;
+export const TREE_BINARY = 100;
+
+/** What the user opened in a tree: expanded paths, fields shown per level, and values shown whole. */
+export interface TreeState {
+  expanded: ReadonlySet<string>;
+  shown: ReadonlyMap<string, number>;
+  full: ReadonlySet<string>;
+}
+
+export type TreeRow =
+  | {
+    type: 'field'; key: string; path: string[]; depth: number; name: string; kind: TypeTag; text: string;
+    expandable: boolean; expanded: boolean;
+    /** The text is cut; Show all adds the path to `full`. */
+    cut: boolean;
+  }
+  /** "Show N more" under a level, whose path is `key`. */
+  | { type: 'more'; key: string; depth: number; remaining: number; next: number };
+
+export const pathKey = (path: string[]) => JSON.stringify(path);
+
+const count = (amount: number, one: string, many: string) => `${amount.toLocaleString('en-US')} ${amount === 1 ? one : many}`;
+
+/** The first `length` code units, without leaving half of a character at the end. */
+function head(text: string, length: number): string {
+  const cut = text.slice(0, length);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
+/** Documents and arrays open in the tree; DBRef and Code print on one line. */
+const isContainer = (value: unknown) => Array.isArray(value) || (typeTag(value) === 'Object' && bsonType(value) !== 'DBRef');
+
+function treeText(value: unknown, whole: boolean): { text: string; cut: boolean } {
+  if (typeof value === 'string' && value.length > TREE_STRING && !whole) return { text: `${quote(head(value, TREE_STRING))}…`, cut: true };
+  if (bsonType(value) === 'Binary' && !isUuid(value as Binary)) {
+    const binary = value as Binary;
+    const base64 = binary.toString('base64');
+    if (base64.length > TREE_BINARY && !whole) return { text: `BinData(${binary.sub_type}, "${base64.slice(0, TREE_BINARY)}…")`, cut: true };
+  }
+  if (Array.isArray(value)) return { text: `[] ${count(value.length, 'item', 'items')}`, cut: false };
+  if (isContainer(value)) return { text: `{} ${count(Object.keys(value as BsonDocument).length, 'field', 'fields')}`, cut: false };
+  return { text: shellText(value), cut: false };
+}
+
+/**
+ * The rows a tree shows of a document or array: each level's first fields (25, then 500 more at a
+ * time), and under each expanded object or array, its own rows.
+ */
+export function treeRows(value: BsonDocument | unknown[], state: TreeState, base: string[] = [], depth = 0): TreeRow[] {
+  const entries: [string, unknown][] = Array.isArray(value) ? value.map((item, index) => [String(index), item]) : Object.entries(value);
+  const levelKey = pathKey(base);
+  const limit = state.shown.get(levelKey) ?? TREE_FIRST;
+  const rows: TreeRow[] = [];
+  for (const [name, item] of entries.slice(0, limit)) {
+    const path = [...base, name];
+    const key = pathKey(path);
+    const container = isContainer(item);
+    const size = container ? (Array.isArray(item) ? item.length : Object.keys(item as BsonDocument).length) : 0;
+    const expandable = container && size > 0;
+    const expanded = expandable && state.expanded.has(key);
+    const { text, cut } = treeText(item, state.full.has(key));
+    rows.push({ type: 'field', key, path, depth, name, kind: typeTag(item), text, expandable, expanded, cut });
+    if (expanded) rows.push(...treeRows(item as BsonDocument | unknown[], state, path, depth + 1));
+  }
+  if (entries.length > limit) {
+    const remaining = entries.length - limit;
+    rows.push({ type: 'more', key: levelKey, depth, remaining, next: Math.min(TREE_STEP, remaining) });
+  }
+  return rows;
 }

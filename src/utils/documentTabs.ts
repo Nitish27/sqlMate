@@ -122,6 +122,27 @@ export function gridColumns(rows: { fields: { name: string }[] }[]): string[] {
   return seen.has('_id') ? ['_id', ...columns.filter(name => name !== '_id')] : columns;
 }
 
+/**
+ * The badge after a top-level column's name: the type most sampled documents hold there, or
+ * "mixed", and the share of sampled documents that have the field. Null when nothing was sampled.
+ */
+export function badgeText(sample: SampleResult | undefined, field: string): string | null {
+  const stats = sample?.fields.find(entry => entry.path.length === 1 && entry.path[0] === field);
+  if (!sample || sample.sampled === 0 || !stats) return null;
+  const type = stats.types.length > 1 ? 'mixed' : stats.types[0]?.[0] ?? 'mixed';
+  const share = (stats.present / sample.sampled) * 100;
+  const percent = share > 0 && share < 1 ? '<1' : share < 100 && share > 99 ? '>99' : String(Math.round(share));
+  return `${type} · ${percent}%`;
+}
+
+const one = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+
+export function sizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${one.format(bytes / (1024 * 1024))} MB`;
+}
+
 /** Stop in the tab: the backend ends the read and answers "Cancelled". */
 export const wasStopped = (error: unknown) => String(error).replace(/^Error: /, '') === 'Cancelled';
 

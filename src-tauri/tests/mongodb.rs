@@ -738,7 +738,7 @@ async fn whole_documents_load_in_order_with_stubs_past_16_mib_on_every_server() 
         }
         let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
         let ids: Vec<Packed> = ["c", "a", "b", "d", "gone"].iter().map(|key| packed(doc! { "_id": *key })).collect();
-        let reply = frames(&QueryEngine::mongo_documents(&manager, &id, db, "big", &ids).await.unwrap());
+        let reply = frames(&QueryEngine::mongo_documents(&manager, &id, db, "big", &ids, None).await.unwrap());
         let header = &reply[0];
         assert_eq!(header.get_array("docs").unwrap(), &vec![Bson::Int32(0), Bson::Int32(1), Bson::Int32(2)], "{name}");
         let stub = header.get_array("stubs").unwrap()[0].as_document().unwrap();
@@ -748,8 +748,15 @@ async fn whole_documents_load_in_order_with_stubs_past_16_mib_on_every_server() 
         let keys: Vec<&str> = reply[1..].iter().map(|doc| doc.get_str("_id").unwrap()).collect();
         assert_eq!(keys, ["c", "a", "b"], "{name}");
         // A stub loads alone.
-        let alone = frames(&QueryEngine::mongo_documents(&manager, &id, db, "big", &ids[3..4]).await.unwrap());
+        let alone = frames(&QueryEngine::mongo_documents(&manager, &id, db, "big", &ids[3..4], None).await.unwrap());
         assert_eq!(alone[1].get_str("_id").unwrap(), "d", "{name}");
+        // With the tab's projection, what the grid shows; `_id: 0` is refused as for a page.
+        let small = packed(doc! { "small": 1 });
+        let projected = frames(&QueryEngine::mongo_documents(&manager, &id, db, "big", &ids[1..2], Some(&small)).await.unwrap());
+        assert_eq!(projected[1], doc! { "_id": "a", "small": true }, "{name}");
+        let hidden = packed(doc! { "_id": 0 });
+        let refused = QueryEngine::mongo_documents(&manager, &id, db, "big", &ids[1..2], Some(&hidden)).await.unwrap_err();
+        assert_eq!(refused.to_string(), mongo_query::NO_ID, "{name}");
         manager.disconnect(&id).await.unwrap();
     }
 }

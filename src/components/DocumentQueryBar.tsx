@@ -1,5 +1,5 @@
 import { type KeyboardEvent } from 'react';
-import { Play, RotateCcw, Square } from 'lucide-react';
+import { ListFilter, Play, RotateCcw, Square } from 'lucide-react';
 import { PAGE_SIZES, type PageSize } from '../utils/documentTabs';
 
 export interface QueryDraft {
@@ -13,6 +13,8 @@ interface DocumentQueryBarProps {
   pageSize: PageSize;
   busy: boolean;
   error: string | null;
+  conditionsOpen: boolean;
+  onToggleConditions: () => void;
   onChange: (draft: QueryDraft) => void;
   onPageSize: (size: PageSize) => void;
   onFind: () => void;
@@ -30,7 +32,7 @@ const FIELDS: { key: keyof QueryDraft; label: string; placeholder: string; class
 ];
 
 /** Filter, Sort and Projection as Extended JSON, the page size, and Find. Enter in a box finds. */
-export const DocumentQueryBar = ({ draft, pageSize, busy, error, onChange, onPageSize, onFind, onStop, onReset }: DocumentQueryBarProps) => {
+export const DocumentQueryBar = ({ draft, pageSize, busy, error, conditionsOpen, onToggleConditions, onChange, onPageSize, onFind, onStop, onReset }: DocumentQueryBarProps) => {
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -41,6 +43,10 @@ export const DocumentQueryBar = ({ draft, pageSize, busy, error, onChange, onPag
   return (
     <div className="border-b border-border bg-sidebar px-3 py-2">
       <div className="flex items-center gap-2">
+        <button type="button" className={`${button} ${conditionsOpen ? 'border-accent/60 text-accent' : ''}`} aria-pressed={conditionsOpen}
+          onClick={onToggleConditions} title="Build the filter from conditions">
+          <ListFilter size={11} /><span>Conditions</span>
+        </button>
         {FIELDS.map(field => (
           <label key={field.key} className={`flex min-w-0 items-center gap-1.5 ${field.className}`}>
             <span className="shrink-0 text-[11px] text-text-secondary">{field.label}</span>

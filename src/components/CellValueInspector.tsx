@@ -7,6 +7,8 @@ export interface InspectedCell {
   column: string;
   value: unknown;
   masked: boolean;
+  /** Shown as the value instead of formatting `value`, such as a BSON value in mongosh syntax. No JSON tree then. */
+  text?: string;
 }
 
 interface CellValueInspectorProps {
@@ -73,9 +75,9 @@ export function CellValueInspector({ cell, onClose }: CellValueInspectorProps) {
   const [view, setView] = useState<'text' | 'tree'>('text');
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
-  const raw = useMemo(() => formatCellValue(cell.value), [cell.value]);
+  const raw = useMemo(() => cell.text ?? formatCellValue(cell.value), [cell.text, cell.value]);
   const visible = !cell.masked || revealed || unlocked;
-  const json = useMemo(() => visible ? parseJsonCellValue(cell.value) : null, [cell.value, visible]);
+  const json = useMemo(() => visible && cell.text === undefined ? parseJsonCellValue(cell.value) : null, [cell.text, cell.value, visible]);
   const result = useMemo(() => json && search ? searchJsonPaths(json, search) : null, [json, search]);
 
   const copyRaw = async () => {

@@ -267,12 +267,18 @@ impl DocumentDriver for MongoDb {
         }
     }
 
-    async fn documents(&self, db: &str, collection: &str, ids: &[Packed]) -> Result<Vec<u8>> {
+    async fn documents(&self, db: &str, collection: &str, ids: &[Packed], projection: Option<&Packed>) -> Result<Vec<u8>> {
         check_names(db, collection)?;
+        let projection = projection.map(|projection| mongo_query::unpack(projection, "projection")).transpose()?;
+        mongo_query::check_projection(projection.as_ref())?;
         let (mut frames, values) = Frames::new(ids, DOCUMENTS_BUDGET)?;
         if !values.is_empty() {
             let coll = self.raw(db, collection);
-            let mut cursor = coll.find(doc! { "_id": { "$in": values } }).max_time(PAGE_TIME).await.map_err(failed)?;
+            let mut find = coll.find(doc! { "_id": { "$in": values } }).max_time(PAGE_TIME);
+            if let Some(projection) = projection {
+                find = find.projection(projection);
+            }
+            let mut cursor = find.await.map_err(failed)?;
             while let Some(doc) = cursor.try_next().await.map_err(failed)? {
                 frames.add(doc);
             }

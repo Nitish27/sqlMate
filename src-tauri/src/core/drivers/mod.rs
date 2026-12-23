@@ -179,8 +179,8 @@ pub trait DocumentDriver: Driver {
     /// How many documents match. None when a capped count ran out of time.
     async fn count(&self, request: &CountRequest) -> Result<Option<u64>>;
 
-    /// Whole documents by `_id`, framed as `mongo_query::Frames` describes.
-    async fn documents(&self, db: &str, collection: &str, ids: &[Packed]) -> Result<Vec<u8>>;
+    /// Documents by `_id`, whole or with the tab's projection, framed as `mongo_query::Frames` describes.
+    async fn documents(&self, db: &str, collection: &str, ids: &[Packed], projection: Option<&Packed>) -> Result<Vec<u8>>;
 
     /// What up to 1,000 documents say about the collection's fields.
     async fn sample(&self, db: &str, collection: &str) -> Result<SampleResult>;

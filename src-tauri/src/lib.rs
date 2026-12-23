@@ -870,7 +870,8 @@ async fn mongo_count(state: State<'_, AppState>, connection_id: Uuid, request: C
     QueryEngine::mongo_count(&state.connection_manager, &state.active_queries, connection_id, &request).await
 }
 
-/// Whole documents as framed BSON bytes, which reach the interface as an ArrayBuffer.
+/// Documents as framed BSON bytes, which reach the interface as an ArrayBuffer. With the tab's
+/// projection the JSON and tree views show what the grid shows.
 #[tauri::command]
 async fn mongo_documents(
     state: State<'_, AppState>,
@@ -878,8 +879,9 @@ async fn mongo_documents(
     database: String,
     collection: String,
     ids: Vec<Packed>,
+    projection: Option<Packed>,
 ) -> Result<tauri::ipc::Response, String> {
-    QueryEngine::mongo_documents(&state.connection_manager, &connection_id, &database, &collection, &ids)
+    QueryEngine::mongo_documents(&state.connection_manager, &connection_id, &database, &collection, &ids, projection.as_ref())
         .await
         .map(tauri::ipc::Response::new)
         .map_err(|e| e.to_string())

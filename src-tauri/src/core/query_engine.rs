@@ -400,8 +400,15 @@ impl QueryEngine {
         Self::stoppable(manager, active_queries, connection_id, request.query_id, &*driver, driver.count(request)).await
     }
 
-    pub async fn mongo_documents(manager: &ConnectionManager, connection_id: &Uuid, db: &str, collection: &str, ids: &[Packed]) -> Result<Vec<u8>> {
-        let read = async { manager.document_driver(connection_id).await?.documents(db, collection, ids).await };
+    pub async fn mongo_documents(
+        manager: &ConnectionManager,
+        connection_id: &Uuid,
+        db: &str,
+        collection: &str,
+        ids: &[Packed],
+        projection: Option<&Packed>,
+    ) -> Result<Vec<u8>> {
+        let read = async { manager.document_driver(connection_id).await?.documents(db, collection, ids, projection).await };
         manager.until_closed(connection_id, read).await
     }
 

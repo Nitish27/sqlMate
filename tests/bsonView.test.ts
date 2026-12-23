@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { BSON, Double, EJSON, Int32, Long } from 'bson';
 import {
-  decodeDocuments, fromBase64, isIdSort, packDocument, parseQueryText, shellText, splitFrames, toBase64, typeTag,
+  decodeDocuments, fromBase64, isIdSort, packDocument, pageDocuments, withDocument, parseQueryText, shellText, splitFrames, toBase64, typeTag,
 } from '../src/utils/bsonView.ts';
 
 const fixture: { ejson: unknown; shell: string }[] =
@@ -120,4 +120,28 @@ test('only a sort on _id alone pages from the last row, as the backend decides',
   assert.equal(isIdSort({ _id: 'asc' }), false);
   assert.equal(isIdSort({ name: new Int32(1) }), false);
   assert.equal(isIdSort({ _id: new Int32(1), name: new Int32(1) }), false);
+});
+
+test('a reply maps back to the rows whose ids were sent, and a stub loaded alone replaces it', () => {
+  // Rows 0, 2, 3 and 5 had ids; rows 1 and 4 come from a view without _id.
+  const reply = decodeDocuments(concat(
+    frame({ docs: [0, 3], stubs: [{ index: 1, size: Long.fromNumber(12_000_000) }], missing: [2] }),
+    frame({ _id: 'a' }),
+    frame({ _id: 'f' }),
+  ));
+  const page = pageDocuments(reply, [0, 2, 3, 5]);
+  assert.deepEqual([...page.documents.keys()], [0, 5]);
+  assert.equal(page.documents.get(5)?._id, 'f');
+  assert.deepEqual([...page.stubs], [[2, 12_000_000]]);
+  assert.deepEqual([...page.missing], [3]);
+
+  const alone = decodeDocuments(concat(frame({ docs: [0], stubs: [], missing: [] }), frame({ _id: 'c', big: true })));
+  const opened = withDocument(page, 2, alone);
+  assert.equal(opened.documents.get(2)?.big, true);
+  assert.equal(opened.stubs.size, 0);
+  assert.equal(page.stubs.size, 1, 'the earlier state is not changed');
+
+  const gone = withDocument(page, 2, decodeDocuments(concat(frame({ docs: [], stubs: [], missing: [0] }))));
+  assert.deepEqual([...gone.missing].sort(), [2, 3]);
+  assert.equal(gone.stubs.size, 0);
 });
