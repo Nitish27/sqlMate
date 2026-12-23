@@ -13,7 +13,9 @@ mod sqlite;
 mod sqlx_rows;
 
 use crate::core::dialect::Browse;
-use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, CountRequest, FindPage, FindRequest, Packed, SampleResult, ServerInfo};
+use crate::core::document::{
+    ActionPlan, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo,
+};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::{
     connection_manager::ConnectionManager, read_only_sql::validate_read_only_sql, AiSchemaTable,
@@ -172,6 +174,9 @@ pub trait DocumentDriver: Driver {
 
     /// Creates, drops or empties collections, or drops a database.
     async fn act(&self, action: &CollectionAction) -> Result<()>;
+
+    /// What saving these document changes would run now, for the review.
+    async fn plan_changes(&self, set: &DocChangeSet) -> Result<DocPlan>;
 
     /// One page of a collection tab, as the grid shows it.
     async fn find(&self, request: &FindRequest) -> Result<FindPage>;

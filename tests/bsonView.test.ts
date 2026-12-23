@@ -44,7 +44,7 @@ test('type tags use the backend grid names', () => {
   assert.deepEqual(tags, [
     'Int32', 'Int32', 'Int64', 'Int64', 'Double', 'Double', 'Double', 'Double', 'Double', 'Double', 'Double', 'Double',
     'Decimal128', 'String', 'Boolean', 'Null', 'Date', 'ObjectId', 'UUID', 'Binary', 'Encrypted', 'Timestamp', 'Regex', 'Regex',
-    'MinKey', 'MaxKey', 'Code', 'Code', 'Deprecated', 'Object', 'Object', 'Object', 'Array',
+    'MinKey', 'MaxKey', 'Code', 'Code', 'Deprecated', 'Object', 'Object', 'Object', 'Array', 'Date', 'Date', 'Object',
   ]);
   assert.equal(typeTag(undefined), 'Deprecated');
 });
@@ -144,4 +144,10 @@ test('a reply maps back to the rows whose ids were sent, and a stub loaded alone
   const gone = withDocument(page, 2, decodeDocuments(concat(frame({ docs: [], stubs: [], missing: [0] }))));
   assert.deepEqual([...gone.missing].sort(), [2, 3]);
   assert.equal(gone.stubs.size, 0);
+});
+
+test('a DBRef with other fields prints as a document, so none are hidden', () => {
+  const ref = throughBson({ $ref: 'users', $id: new Int32(1), note: 'x' });
+  assert.equal(shellText(ref), '{ $ref: "users", $id: Int32(1), note: "x" }');
+  assert.equal(shellText(throughBson({ $ref: 'users', $id: new Int32(1), $db: 'app' })), 'DBRef("users", Int32(1), "app")');
 });

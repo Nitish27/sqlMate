@@ -180,3 +180,77 @@ pub struct FieldStats {
     /// For arrays: documents per type of their elements, most first.
     pub items: Vec<(String, u32)>,
 }
+
+/// One step along a field path: a field name, or a position in an array.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum PathPart {
+    Key(String),
+    Index(u32),
+}
+
+/// One change to one document. Values and originals are `{v: value}` packed, so their type and
+/// field order arrive as loaded. The original is what the guard checks is still there.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DocChange {
+    /// `original` None: the field is new.
+    Set { path: Vec<PathPart>, original: Option<Packed>, value: Packed },
+    Unset { path: Vec<PathPart>, original: Packed },
+    /// To a new name under the same parent.
+    Rename { path: Vec<PathPart>, to: String, original: Packed },
+}
+
+/// The changes to one document, found by its `_id` (`{_id: value}` packed, as `ViewRow.id`) and,
+/// in a sharded collection, its shard key values (`{field: value}` packed).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocEdit {
+    pub id: Packed,
+    #[serde(default)]
+    pub shard_key: Option<Packed>,
+    pub changes: Vec<DocChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocDelete {
+    pub id: Packed,
+    #[serde(default)]
+    pub shard_key: Option<Packed>,
+}
+
+/// Everything one Save sends.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocChangeSet {
+    pub db: String,
+    pub collection: String,
+    #[serde(default)]
+    pub edits: Vec<DocEdit>,
+    /// New documents, packed.
+    #[serde(default)]
+    pub inserts: Vec<Packed>,
+    #[serde(default)]
+    pub deletes: Vec<DocDelete>,
+    /// After a conflict: find documents by `_id` and shard key only, without the value guards.
+    #[serde(default)]
+    pub overwrite: bool,
+    /// Attempt edit on a time-series collection: send it and report what the server answers.
+    #[serde(default)]
+    pub attempt: bool,
+}
+
+/// Part of a statement in a review. Guards are the parts that check values are as loaded; the
+/// review dims them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Segment {
+    pub text: String,
+    pub guard: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DocPlan {
+    pub statements: Vec<Vec<Segment>>,
+    pub warnings: Vec<String>,
+}

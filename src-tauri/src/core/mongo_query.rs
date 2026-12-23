@@ -1,6 +1,7 @@
 //! Reading documents: what a collection tab's page asks the server for, what the grid shows of
 //! each document, and what a sample says about the fields. Pure: the driver runs what this builds.
 use crate::core::document::{FieldStats, Packed, SampleResult, ViewCell, ViewRow};
+use crate::core::mongo_shell::{double_text, iso_date};
 use anyhow::{anyhow, bail, Result};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -219,26 +220,9 @@ fn cut(text: &str) -> String {
     }
 }
 
-/// Shortest digits that read back as the same Double; an exponent only where JavaScript uses one.
-fn double_text(value: f64) -> String {
-    if value.is_nan() {
-        "NaN".into()
-    } else if value.is_infinite() {
-        if value > 0.0 { "Infinity" } else { "-Infinity" }.into()
-    } else if value != 0.0 && (value.abs() >= 1e21 || value.abs() < 1e-6) {
-        // JavaScript's form, as the interface prints it: `1e+21`, `1.5e-7`.
-        format!("{value:e}").replacen("e", if value.abs() >= 1.0 { "e+" } else { "e" }, 1)
-    } else {
-        value.to_string()
-    }
-}
-
-/// ISO 8601 in UTC with milliseconds, or the milliseconds when the date is out of range.
+/// ISO 8601 in UTC with milliseconds, as JavaScript writes it.
 fn date_text(millis: i64) -> String {
-    match chrono::DateTime::<chrono::Utc>::from_timestamp_millis(millis) {
-        Some(date) => date.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-        None => format!("Date({millis})"),
-    }
+    iso_date(millis).unwrap_or_else(|| "Invalid Date".into())
 }
 
 fn text(value: &RawBsonRef) -> String {

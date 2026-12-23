@@ -1,8 +1,11 @@
 use super::{DocumentDriver, Driver};
 use crate::core::document::{
-    ActionPlan, CollectionAction, CollectionInfo, CollectionKind, CountRequest, FindPage, FindRequest, Packed, SampleResult, ServerInfo, Topology,
+    ActionPlan, CollectionAction, CollectionInfo, CollectionKind, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult,
+    ServerInfo, Topology,
 };
 use crate::core::mongo_actions::{self, Facts, Found, Plan, Step};
+use crate::core::mongo_changes;
+use crate::core::mongo_shell::quote;
 use crate::core::mongo_adapter::{check_database_name, is_timeout, is_unauthorized, Session};
 use crate::core::mongo_query::{self, Frames, DOCUMENTS_BUDGET};
 use anyhow::{anyhow, bail, Result};
@@ -85,6 +88,27 @@ impl MongoDb {
             }
         }
         Ok(Facts { listed: true, found, wire_max })
+    }
+
+    /// One collection as the sidebar describes it, read now: whether it may be edited, its kind,
+    /// and its shard key. A GridFS bucket's other collection is listed too, so a bucket is seen.
+    async fn collection_info(&self, db: &str, collection: &str) -> Result<CollectionInfo> {
+        check_names(db, collection)?;
+        let mut names = vec![collection.to_string()];
+        match collection.rsplit_once('.') {
+            Some((prefix, "files")) => names.push(format!("{prefix}.chunks")),
+            Some((prefix, "chunks")) => names.push(format!("{prefix}.files")),
+            _ => {}
+        }
+        let database = self.session.client.database(db);
+        match all(&database, doc! { "listCollections": 1, "filter": { "name": { "$in": &names } } }).await {
+            Ok(listing) => mongo_actions::collections(&listing, &self.shard_keys(db).await, db)
+                .into_iter()
+                .find(|info| info.name == collection)
+                .ok_or_else(|| anyhow!("There is no collection {} in {db}.", quote(collection))),
+            Err(error) if is_unauthorized(&error) => Ok(mongo_actions::names_only(vec![collection.to_string()]).remove(0)),
+            Err(error) => Err(failed(error)),
+        }
     }
 
     fn raw(&self, db: &str, collection: &str) -> Collection<RawDocumentBuf> {
@@ -187,6 +211,11 @@ impl DocumentDriver for MongoDb {
             self.run(step).await?;
         }
         Ok(())
+    }
+
+    async fn plan_changes(&self, set: &DocChangeSet) -> Result<DocPlan> {
+        let info = self.collection_info(&set.db, &set.collection).await?;
+        Ok(mongo_changes::plan(set, &info, &self.session.server)?.1)
     }
 
     async fn find(&self, request: &FindRequest) -> Result<FindPage> {

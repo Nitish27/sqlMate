@@ -201,6 +201,8 @@ function text(value: unknown, indent: number, depth: number): string {
     }
     case 'DBRef': {
       const ref = value as DBRef;
+      // Other fields would be lost in `DBRef(...)`: the reference prints as the document it is.
+      if (Object.keys(ref.fields).length > 0) return text(ref.toJSON(), indent, depth);
       const args = [quote(ref.collection), text(ref.oid, indent, depth)];
       if (ref.db) args.push(quote(ref.db));
       return `DBRef(${args.join(', ')})`;

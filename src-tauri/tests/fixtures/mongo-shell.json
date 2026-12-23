@@ -230,5 +230,32 @@
   {
     "ejson": [],
     "shell": "[]"
+  },
+  {
+    "ejson": {
+      "$date": {
+        "$numberLong": "-1"
+      }
+    },
+    "shell": "ISODate(\"1969-12-31T23:59:59.999Z\")"
+  },
+  {
+    "ejson": {
+      "$date": {
+        "$numberLong": "253402300800000"
+      }
+    },
+    "shell": "ISODate(\"+010000-01-01T00:00:00.000Z\")"
+  },
+  {
+    "ejson": {
+      "$dbPointer": {
+        "$ref": "app.users",
+        "$id": {
+          "$oid": "65a1b2c3d4e5f60718293a4b"
+        }
+      }
+    },
+    "shell": "DBRef(\"users\", ObjectId(\"65a1b2c3d4e5f60718293a4b\"), \"app\")"
   }
 ]

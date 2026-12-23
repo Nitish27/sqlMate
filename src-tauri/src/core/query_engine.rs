@@ -1,6 +1,6 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
-use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, CountRequest, FindPage, FindRequest, Packed, SampleResult};
+use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult};
 use crate::core::drivers::DocumentDriver;
 use crate::core::drivers::Page;
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation};
@@ -374,6 +374,11 @@ impl QueryEngine {
     /// Reads the collections the action touches, so the review shows what will run.
     pub async fn plan_collection_action(manager: &ConnectionManager, connection_id: &Uuid, action: &CollectionAction) -> Result<ActionPlan> {
         let plan = async { manager.document_driver(connection_id).await?.plan_action(action).await };
+        manager.until_closed(connection_id, plan).await
+    }
+
+    pub async fn mongo_plan_changes(manager: &ConnectionManager, connection_id: &Uuid, set: &DocChangeSet) -> Result<DocPlan> {
+        let plan = async { manager.document_driver(connection_id).await?.plan_changes(set).await };
         manager.until_closed(connection_id, plan).await
     }
 

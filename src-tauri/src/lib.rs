@@ -14,7 +14,7 @@ use crate::core::ai_review::{self, AiAction, AiReviewPreview, FailedAiQuery};
 use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
-use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, CountRequest, FindPage, FindRequest, Packed, SampleResult};
+use crate::core::document::{ActionPlan, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult};
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation, SafetyMode};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::redis_changes;
@@ -892,6 +892,13 @@ async fn mongo_sample(state: State<'_, AppState>, connection_id: Uuid, database:
     QueryEngine::mongo_sample(&state.connection_manager, &connection_id, &database, &collection).await.map_err(|e| e.to_string())
 }
 
+/// The review of a Save in a documents tab: what will run, with the guards marked. Planned from
+/// what the server says about the collection now.
+#[tauri::command]
+async fn mongo_plan_changes(state: State<'_, AppState>, connection_id: Uuid, set: DocChangeSet) -> Result<DocPlan, String> {
+    QueryEngine::mongo_plan_changes(&state.connection_manager, &connection_id, &set).await.map_err(|e| e.to_string())
+}
+
 /// Reads the collections the action touches, so the review shows what will run.
 #[tauri::command]
 async fn mongo_plan_action(state: State<'_, AppState>, connection_id: Uuid, action: CollectionAction) -> Result<ActionPlan, String> {
@@ -1752,6 +1759,7 @@ pub fn run() {
             mongo_documents,
             mongo_sample,
             mongo_plan_action,
+            mongo_plan_changes,
             mongo_apply_action,
             redis_classify,
             redis_run_command,
