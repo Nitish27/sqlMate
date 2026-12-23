@@ -6,5 +6,5 @@
   "SqlServer": {"model": "sql", "writes": false, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": false, "schemas": true, "file": false, "parquet": false},
   "ClickHouse": {"model": "sql", "writes": false, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": false, "schemas": false, "file": false, "parquet": false},
   "Redis": {"model": "keyValue", "writes": true, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": true, "schemas": false, "file": false, "parquet": false},
-  "MongoDb": {"model": "document", "writes": true, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": false, "schemas": false, "file": false, "parquet": false}
+  "MongoDb": {"model": "document", "writes": true, "filters": false, "explain": false, "parameters": false, "transfer": false, "compare": false, "ai": false, "createDatabase": false, "ssh": true, "schemas": false, "file": false, "parquet": false}
 }

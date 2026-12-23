@@ -3,12 +3,12 @@
 //! The driver brings its own TLS (aws-lc-rs, passed to rustls explicitly), so ring stays the
 //! process default for every other engine.
 use crate::core::document::{ServerInfo, Topology};
-use crate::core::{ConnectionConfig, MongoAuth, MongoSettings};
+use crate::core::{ConnectionConfig, MongoAuth, MongoRoute, MongoSettings};
 use anyhow::{anyhow, bail, Result};
 use base64::Engine;
 use bson::{doc, Document};
 use mongodb::error::{CommandError, ErrorKind};
-use mongodb::options::{AuthMechanism, ClientOptions, Credential, Tls, TlsOptions};
+use mongodb::options::{AuthMechanism, ClientOptions, Credential, ServerAddress, Socks5Proxy, Tls, TlsOptions};
 use mongodb::Client;
 use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
@@ -57,6 +57,21 @@ fn refusal(option: &str) -> Option<&'static str> {
         .map(|rule| rule.reason.as_str())
 }
 
+/// TLS over SSH is allowed only when the certificate is checked against the real host name.
+/// MongoDB's SOCKS5 route qualifies; single-port forwards do not.
+pub const TLS_OVER_FORWARD: &str = "TLS over SSH is only possible with the Replica set route: in Single host mode the tunnel ends at localhost, so the certificate cannot be checked.";
+
+/// How the driver reaches the servers.
+pub enum Reach {
+    /// Straight to the hosts.
+    Plain,
+    /// Every connection through the SSH bridge on this port, by the servers' own names, so the
+    /// driver finds every member and checks TLS against each one's name.
+    Socks { port: u16, username: String, password: String },
+    /// One forwarded port to the first host, as a direct connection to that server only.
+    Forward { port: u16 },
+}
+
 /// One driver client, which pools its own connections, for one saved connection.
 pub struct Session {
     pub client: Client,
@@ -66,13 +81,13 @@ pub struct Session {
 }
 
 /// `config.host` holds one host, a list `h1:27017,h2`, or with SRV one name.
-pub async fn connect(config: &ConnectionConfig, password: Option<&str>) -> Result<Session> {
+pub async fn connect(config: &ConnectionConfig, password: Option<&str>, reach: &Reach) -> Result<Session> {
     let ca_file = match non_empty(&config.ssl_ca_path) {
         Some(ca) => Some(PathBuf::from(ca)),
         None if config.ssl_enabled => system_roots()?,
         None => None,
     };
-    let options = client_options(config, password, ca_file).await?;
+    let options = client_options(config, password, ca_file, reach).await?;
     let attempt = Attempt::of(&options);
     let client = Client::with_options(options).map_err(|error| describe(error, &attempt))?;
     let admin = client.database("admin");
@@ -111,10 +126,31 @@ pub fn validate(config: &ConnectionConfig) -> Result<()> {
     if config.ssl_enabled && non_empty(&config.ssl_key_path).is_some() {
         bail!("Use one PEM file holding the certificate and its key.");
     }
-    if config.ssh_enabled {
-        bail!("SSH for MongoDB is not available yet.");
+    if config.ssh_enabled && settings.route == MongoRoute::Direct {
+        if settings.srv {
+            bail!("SRV needs the Replica set route over SSH.");
+        }
+        if config.ssl_enabled {
+            bail!(TLS_OVER_FORWARD);
+        }
     }
     Ok(())
+}
+
+/// Where the direct route over SSH forwards to: the first host of the list, without brackets.
+pub fn first_host(config: &ConnectionConfig) -> Result<(String, u16)> {
+    let first = host_list(host(config), config.port.unwrap_or(DEFAULT_PORT))?.remove(0);
+    let (name, port) = first.rsplit_once(':').ok_or_else(|| anyhow!("Host \"{first}\" has no port."))?;
+    let name = name.strip_prefix('[').and_then(|name| name.strip_suffix(']')).unwrap_or(name);
+    Ok((name.to_string(), port.parse()?))
+}
+
+fn srv_failure(message: &str, ssh: bool) -> String {
+    if ssh {
+        format!("{message} SRV records are looked up on this computer. If they exist only on the server's network, enter the hosts as a list instead.")
+    } else {
+        message.to_string()
+    }
 }
 
 /// MongoDB refuses these characters in database names on every platform it runs on.
@@ -223,9 +259,22 @@ fn check_options(options: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-async fn client_options(config: &ConnectionConfig, password: Option<&str>, ca_file: Option<PathBuf>) -> Result<ClientOptions> {
-    // SRV and TXT records are looked up here.
-    let mut options = ClientOptions::parse(connection_uri(config)?.as_str()).await.map_err(|error| anyhow!("{}", error.kind))?;
+async fn client_options(config: &ConnectionConfig, password: Option<&str>, ca_file: Option<PathBuf>, reach: &Reach) -> Result<ClientOptions> {
+    // SRV and TXT records are looked up here, on this computer, even over SSH.
+    let mut options = ClientOptions::parse(connection_uri(config)?.as_str()).await.map_err(|error| match *error.kind {
+        ErrorKind::DnsResolve { ref message, .. } => anyhow!(srv_failure(message, config.ssh_enabled)),
+        _ => anyhow!("{}", error.kind),
+    })?;
+    match reach {
+        Reach::Plain => {}
+        Reach::Socks { port, username, password } => {
+            options.socks5_proxy = Some(Socks5Proxy::builder().host("127.0.0.1").port(*port).authentication((username.clone(), password.clone())).build());
+        }
+        Reach::Forward { port } => {
+            options.hosts = vec![ServerAddress::Tcp { host: "127.0.0.1".to_string(), port: Some(*port) }];
+            options.direct_connection = Some(true);
+        }
+    }
     // The SRV records' TXT may name an auth database; the form's own wins.
     options.credential = credential(config, password, options.credential.take())?;
     options.tls = Some(tls(config, ca_file));
@@ -342,7 +391,12 @@ struct Attempt {
     mechanism: String,
     auth_database: String,
     timeout: Duration,
+    /// Through the SSH bridge, which the driver calls its proxy.
+    over_ssh: bool,
 }
+
+/// The driver calls the SSH bridge a proxy; the user never set one up.
+const SSH_UNREACHABLE: &str = "The SSH server could not open a connection to that address. Check the hosts and ports as the SSH server sees them.";
 
 impl Attempt {
     fn of(options: &ClientOptions) -> Self {
@@ -355,6 +409,7 @@ impl Attempt {
                 .and_then(|credential| credential.source.clone())
                 .unwrap_or_else(|| if external { EXTERNAL } else { "admin" }.to_string()),
             timeout: options.server_selection_timeout.unwrap_or(SELECTION_TIMEOUT),
+            over_ssh: options.socks5_proxy.is_some(),
         }
     }
 }
@@ -381,7 +436,10 @@ fn explain(failure: Failure, attempt: &Attempt) -> anyhow::Error {
         // The driver reports a server outside its wire versions as a selection failure.
         Failure::Selection(message) if message.contains("MongoDB Rust driver requires at least") => anyhow!(OLD_SERVER),
         Failure::Selection(message) if message.contains("MongoDB Rust driver only supports up to") => anyhow!(NEW_SERVER),
-        Failure::Selection(message) => anyhow!("{message} No server answered within {}.", seconds(attempt.timeout)),
+        Failure::Selection(message) => {
+            let unreachable = if attempt.over_ssh && message.contains("connecting to a proxy host") { format!(" {SSH_UNREACHABLE}") } else { String::new() };
+            anyhow!("{message} No server answered within {}.{unreachable}", seconds(attempt.timeout))
+        }
         Failure::SignIn(message) => {
             anyhow!("Sign-in failed ({}, auth database {}): {message}", attempt.mechanism, attempt.auth_database)
         }
@@ -460,7 +518,7 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{DatabaseType, MongoAuth, MongoSettings};
+    use crate::core::{DatabaseType, MongoAuth, MongoRoute, MongoSettings};
     use mongodb::options::{AuthMechanism, Tls};
     use serde_json::json;
 
@@ -664,9 +722,6 @@ mod tests {
         key.ssl_cert_path = Some("/tmp/client.pem".into());
         key.ssl_key_path = Some("/tmp/client.key".into());
         assert_eq!(error(&key), "Use one PEM file holding the certificate and its key.");
-        let mut ssh = mongo("db.example.com", Default::default());
-        ssh.ssh_enabled = true;
-        assert_eq!(error(&ssh), "SSH for MongoDB is not available yet.");
         let mut database = mongo("db.example.com", Default::default());
         database.database = Some("bad.name".into());
         assert_eq!(error(&database), "A MongoDB database name cannot hold / \\ . \" $ or spaces.");
@@ -694,7 +749,7 @@ mod tests {
         let mut config = password_login("app");
         config.mongo.as_mut().unwrap().options = Some("replicaSet=rs0".into());
         config.database = Some("shop".into());
-        let options = client_options(&config, Some("pw"), None).await.unwrap();
+        let options = client_options(&config, Some("pw"), None, &Reach::Plain).await.unwrap();
         assert_eq!(options.app_name.as_deref(), Some("SQLMate"));
         assert_eq!(options.server_selection_timeout, Some(Duration::from_secs(10)));
         assert_eq!(options.repl_set_name.as_deref(), Some("rs0"));
@@ -703,18 +758,89 @@ mod tests {
         assert!(matches!(options.tls, Some(Tls::Disabled)));
 
         config.mongo.as_mut().unwrap().options = Some("serverSelectionTimeoutMS=2500&appName=reports".into());
-        let options = client_options(&config, Some("pw"), None).await.unwrap();
+        let options = client_options(&config, Some("pw"), None, &Reach::Plain).await.unwrap();
         assert_eq!(options.server_selection_timeout, Some(Duration::from_millis(2500)));
         assert_eq!(options.app_name.as_deref(), Some("reports"));
     }
 
+    fn over_ssh(host: &str, route: MongoRoute, srv: bool, tls: bool) -> ConnectionConfig {
+        let mut config = mongo(host, MongoSettings { srv, route, ..Default::default() });
+        config.ssh_enabled = true;
+        config.ssl_enabled = tls;
+        config
+    }
+
     #[test]
-    fn the_socks5_proxy_is_compiled_in() {
-        // Without the driver's `socks5-proxy` feature this does not compile, and SSH would
-        // silently connect without the proxy.
-        let mut options = ClientOptions::default();
-        options.socks5_proxy = Some(mongodb::options::Socks5Proxy::builder().host("127.0.0.1").build());
-        assert!(options.socks5_proxy.is_some());
+    fn ssh_checks_tls_and_srv_against_the_route() {
+        for (srv, tls) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert!(validate(&over_ssh("db.example.com", MongoRoute::ReplicaSet, srv, tls)).is_ok(), "srv {srv} tls {tls}");
+        }
+        assert!(validate(&over_ssh("db.example.com", MongoRoute::Direct, false, false)).is_ok());
+        assert_eq!(error(&over_ssh("db.example.com", MongoRoute::Direct, true, false)), "SRV needs the Replica set route over SSH.");
+        assert_eq!(error(&over_ssh("db.example.com", MongoRoute::Direct, false, true)), TLS_OVER_FORWARD);
+        // Without SSH the route is not used.
+        let mut plain = over_ssh("db.example.com", MongoRoute::Direct, false, true);
+        plain.ssh_enabled = false;
+        assert!(validate(&plain).is_ok());
+    }
+
+    #[test]
+    fn the_direct_route_forwards_to_the_first_host() {
+        let mut config = mongo("h1:27018,h2", Default::default());
+        assert_eq!(first_host(&config).unwrap(), ("h1".to_string(), 27018));
+        config.host = Some("db".into());
+        config.port = Some(27099);
+        assert_eq!(first_host(&config).unwrap(), ("db".to_string(), 27099));
+        config.host = Some("[fd00::1]:27019,h2".into());
+        assert_eq!(first_host(&config).unwrap(), ("fd00::1".to_string(), 27019));
+    }
+
+    #[tokio::test]
+    async fn each_route_tells_the_driver_how_to_reach_the_servers() {
+        let config = mongo("h1:27018,h2", Default::default());
+        let plain = client_options(&config, None, None, &Reach::Plain).await.unwrap();
+        assert!(plain.socks5_proxy.is_none() && plain.direct_connection.is_none());
+
+        let socks = Reach::Socks { port: 40001, username: "u".into(), password: "p".into() };
+        let options = client_options(&config, None, None, &socks).await.unwrap();
+        let proxy = options.socks5_proxy.unwrap();
+        assert_eq!((proxy.host.as_str(), proxy.port), ("127.0.0.1", Some(40001)));
+        assert_eq!(proxy.authentication, Some(("u".to_string(), "p".to_string())));
+        assert_eq!(options.hosts, plain.hosts, "the members keep their own names");
+
+        let options = client_options(&config, None, None, &Reach::Forward { port: 40002 }).await.unwrap();
+        assert_eq!(options.hosts, [ServerAddress::Tcp { host: "127.0.0.1".into(), port: Some(40002) }]);
+        assert_eq!(options.direct_connection, Some(true));
+        assert!(options.socks5_proxy.is_none());
+    }
+
+    #[test]
+    fn a_failed_srv_lookup_over_ssh_says_where_it_was_looked_up() {
+        assert_eq!(srv_failure("No DNS results.", false), "No DNS results.");
+        assert_eq!(
+            srv_failure("No DNS results.", true),
+            "No DNS results. SRV records are looked up on this computer. If they exist only on the server's network, enter the hosts as a list instead."
+        );
+    }
+
+    /// Without the driver's `socks5-proxy` feature a configured proxy is silently ignored, and SSH
+    /// connections would go straight to the hosts.
+    #[tokio::test]
+    async fn the_driver_really_connects_through_the_proxy() {
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = proxy.local_addr().unwrap().port();
+        let mut options = ClientOptions::parse("mongodb://unreachable.invalid:27017/").await.unwrap();
+        options.server_selection_timeout = Some(Duration::from_secs(1));
+        options.socks5_proxy = Some(mongodb::options::Socks5Proxy::builder().host("127.0.0.1").port(port).build());
+        let client = Client::with_options(options).unwrap();
+        let first_byte = tokio::spawn(async move {
+            let (mut stream, _) = proxy.accept().await.unwrap();
+            let mut byte = [0_u8; 1];
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut byte).await.unwrap();
+            byte[0]
+        });
+        assert!(client.database("admin").run_command(doc! { "ping": 1 }).await.is_err());
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), first_byte).await.unwrap().unwrap(), 0x05);
     }
 
     #[test]
@@ -738,7 +864,7 @@ mod tests {
 
     #[test]
     fn sign_in_and_selection_errors_say_what_was_tried() {
-        let attempt = Attempt { mechanism: "SCRAM-SHA-256".into(), auth_database: "admin".into(), timeout: Duration::from_secs(10) };
+        let attempt = Attempt { mechanism: "SCRAM-SHA-256".into(), auth_database: "admin".into(), timeout: Duration::from_secs(10), over_ssh: false };
         assert_eq!(
             explain(Failure::SignIn("SCRAM failure: Authentication failed."), &attempt).to_string(),
             "Sign-in failed (SCRAM-SHA-256, auth database admin): SCRAM failure: Authentication failed."
@@ -749,6 +875,19 @@ mod tests {
         );
         let short = Attempt { timeout: Duration::from_millis(2500), ..attempt };
         assert!(explain(Failure::Selection("x"), &short).to_string().ends_with("within 2.5 s."));
+    }
+
+    #[test]
+    fn a_server_the_ssh_server_cannot_reach_is_blamed_on_the_ssh_side() {
+        // The driver's wording when the bridge answers "host unreachable".
+        let message = "Server selection timeout: No available servers. Topology: { Servers: [ { Address: mongo9:1, Error: Kind: An error occurred when connecting to a proxy host: Error with reply: Host unreachable. } ] }";
+        let over_ssh = Attempt { over_ssh: true, timeout: Duration::from_secs(3), ..Attempt::default() };
+        assert_eq!(
+            explain(Failure::Selection(message), &over_ssh).to_string(),
+            format!("{message} No server answered within 3 s. {SSH_UNREACHABLE}")
+        );
+        let plain = Attempt { timeout: Duration::from_secs(3), ..Attempt::default() };
+        assert!(!explain(Failure::Selection(message), &plain).to_string().contains(SSH_UNREACHABLE));
     }
 
     #[test]

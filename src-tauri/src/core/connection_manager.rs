@@ -1,9 +1,10 @@
-use crate::core::ssh_tunnel::{self, SshTunnel};
+use crate::core::socks_bridge::{self, SocksBridge};
+use crate::core::ssh_tunnel::{self, SshSession, SshTunnel};
 use crate::core::tab_session::{TabSession, TransactionState};
 use crate::core::duckdb_database::DuckDbDatabase;
 use crate::core::{
     clickhouse_adapter, execution_policy::SafetyMode, mongo_adapter, redis_adapter, sql_server_adapter, ConnectionConfig,
-    DatabaseType,
+    DatabaseType, MongoRoute,
 };
 use anyhow::{anyhow, Result};
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
@@ -73,7 +74,10 @@ fn revoke_ai_on_production_transition(
 
 fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
     match config.db_type {
-        DatabaseType::MongoDb => mongo_adapter::validate(config)?,
+        DatabaseType::MongoDb => {
+            mongo_adapter::validate(config)?;
+            validate_ssh(config)?;
+        }
         DatabaseType::Redis => {
             // A user is optional: without one, Redis signs in as `default`.
             if config.host.as_deref().unwrap_or_default().trim().is_empty() {
@@ -86,6 +90,8 @@ fn validate_connection_config(config: &ConnectionConfig) -> Result<()> {
             if index.is_some_and(|index| index.parse::<u32>().is_err()) {
                 return Err(anyhow!("Database index must be a number, such as 0"));
             }
+            // The rule is `mongo_adapter::TLS_OVER_FORWARD`'s: TLS over SSH only where the certificate
+            // is checked against the real host name. A forwarded port ends at localhost.
             if config.ssl_enabled && config.ssh_enabled {
                 return Err(anyhow!("TLS over SSH is not supported for Redis yet: the tunnel ends at localhost, so the server certificate cannot be checked. Use one or the other."));
             }
@@ -232,6 +238,14 @@ async fn close_pool<DB: sqlx::Database>(pool: Option<Pool<DB>>) {
     }
 }
 
+/// What keeps a connection's way through SSH open. Dropping it closes the way and its connections;
+/// nothing reads it.
+#[allow(dead_code)]
+enum SshRoute {
+    Tunnel(SshTunnel),
+    Bridge(SocksBridge),
+}
+
 pub struct ConnectionManager {
     postgres_pools: Arc<Mutex<HashMap<Uuid, PgPool>>>,
     mysql_pools: Arc<Mutex<HashMap<Uuid, MySqlPool>>>,
@@ -242,7 +256,7 @@ pub struct ConnectionManager {
     mongo_sessions: Mutex<HashMap<Uuid, Arc<mongo_adapter::Session>>>,
     configs: Arc<Mutex<HashMap<Uuid, ConnectionConfig>>>,
     passwords: Arc<Mutex<HashMap<Uuid, Option<String>>>>,
-    tunnels: Mutex<HashMap<Uuid, SshTunnel>>,
+    tunnels: Mutex<HashMap<Uuid, SshRoute>>,
     context_locks: Mutex<HashMap<Uuid, Arc<RwLock<()>>>>,
     /// Each query tab's own database connection, by connection and tab.
     tab_sessions: Mutex<HashMap<(Uuid, Uuid), Arc<TabSession>>>,
@@ -602,7 +616,7 @@ impl ConnectionManager {
         let mut tunnels = self.tunnels.lock().await;
         tunnels.remove(&config.id);
         if let Some(tunnel) = tunnel {
-            tunnels.insert(config.id, tunnel);
+            tunnels.insert(config.id, SshRoute::Tunnel(tunnel));
         }
         drop(tunnels);
 
@@ -662,7 +676,7 @@ impl ConnectionManager {
         let mut tunnels = self.tunnels.lock().await;
         tunnels.remove(&config.id);
         if let Some(tunnel) = tunnel {
-            tunnels.insert(config.id, tunnel);
+            tunnels.insert(config.id, SshRoute::Tunnel(tunnel));
         }
         drop(tunnels);
 
@@ -684,7 +698,7 @@ impl ConnectionManager {
         let mut tunnels = self.tunnels.lock().await;
         tunnels.remove(&config.id);
         if let Some(tunnel) = tunnel {
-            tunnels.insert(config.id, tunnel);
+            tunnels.insert(config.id, SshRoute::Tunnel(tunnel));
         }
         Ok(())
     }
@@ -694,11 +708,31 @@ impl ConnectionManager {
             .ok_or_else(|| anyhow!("The Redis connection is not open. Connect again."))
     }
 
-    /// One driver client for the saved connection, shared by its tabs.
+    /// One driver client for the saved connection, shared by its tabs. Over SSH the bridge, or
+    /// the forward of the direct route, stays with the connection and closes with it.
     async fn connect_mongo(&self, config: &ConnectionConfig, password: Option<&str>) -> Result<()> {
-        let session = mongo_adapter::connect(config, password).await?;
+        let route = config.mongo.as_ref().map(|settings| settings.route).unwrap_or_default();
+        let (reach, kept) = match (config.ssh_enabled, route) {
+            (false, _) => (mongo_adapter::Reach::Plain, None),
+            (true, MongoRoute::ReplicaSet) => {
+                let bridge = socks_bridge::open(SshSession::open(config).await?).await?;
+                let reach = mongo_adapter::Reach::Socks { port: bridge.port, username: bridge.username.clone(), password: bridge.password.clone() };
+                (reach, Some(SshRoute::Bridge(bridge)))
+            }
+            (true, MongoRoute::Direct) => {
+                let (host, port) = mongo_adapter::first_host(config)?;
+                let target = ConnectionConfig { host: Some(host), port: Some(port), ..config.clone() };
+                let tunnel = ssh_tunnel::open(&target).await?;
+                (mongo_adapter::Reach::Forward { port: tunnel.local_port }, Some(SshRoute::Tunnel(tunnel)))
+            }
+        };
+        let session = mongo_adapter::connect(config, password, &reach).await?;
         self.mongo_sessions.lock().await.insert(config.id, Arc::new(session));
-        self.tunnels.lock().await.remove(&config.id);
+        let mut tunnels = self.tunnels.lock().await;
+        tunnels.remove(&config.id);
+        if let Some(kept) = kept {
+            tunnels.insert(config.id, kept);
+        }
         Ok(())
     }
 

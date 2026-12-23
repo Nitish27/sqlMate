@@ -14,6 +14,7 @@ use sqlmate_db_lib::core::connection_manager::ConnectionManager;
 use sqlmate_db_lib::core::document::{CollectionAction, CollectionKind, Topology};
 use sqlmate_db_lib::core::mongo_adapter;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
+use sqlmate_db_lib::core::ssh_tunnel::inspect_host_key;
 use sqlmate_db_lib::core::ConnectionConfig;
 use std::time::Duration;
 use uuid::Uuid;
@@ -326,4 +327,52 @@ async fn a_user_who_may_not_list_collections_still_sees_their_names() {
         database.run_command(doc! { "dropAllRolesFromDatabase": 1 }).await.unwrap();
         database.drop().await.unwrap();
     }
+}
+
+const SSH_PORT: u16 = 12222;
+
+/// The smoke SSH server, which can reach the MongoDB services by their Compose names.
+async fn through_ssh(extra: Value) -> Value {
+    let fingerprint = inspect_host_key("127.0.0.1", SSH_PORT, None, std::path::Path::new("")).await.unwrap().key;
+    let mut settings = json!({
+        "ssh_enabled": true, "ssh_host": "127.0.0.1", "ssh_port": SSH_PORT,
+        "ssh_username": "tunnel", "ssh_auth_method": "password", "ssh_password": PASSWORD,
+        "ssh_host_fingerprint": fingerprint
+    });
+    settings.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    settings
+}
+
+/// `mongo9` is a name only Docker's network knows, so only the SSH server can reach it. Its
+/// replica set names its member 127.0.0.1:27090, which means nothing to the SSH server, so these
+/// connect to the one server directly; the three-member set behind SSH tests discovery.
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn both_ssh_routes_reach_a_server_only_the_ssh_server_can_name() {
+    let manager = ConnectionManager::new();
+    let socks = through_ssh(json!({ "host": "mongo9:27090", "mongo": { "auth": "password", "options": "directConnection=true" } })).await;
+    let id = connect(&manager, config(27090, socks), PASSWORD).await.unwrap();
+    assert!(manager.document_driver(&id).await.unwrap().server().version.starts_with("9.0."));
+    let databases = QueryEngine::get_databases(&manager, &id).await.unwrap();
+    assert!(databases.iter().any(|database| database == "admin"), "{databases:?}");
+    manager.disconnect(&id).await.unwrap();
+
+    let direct = through_ssh(json!({ "host": "mongo9:27090", "mongo": { "auth": "password", "route": "direct" } })).await;
+    let id = connect(&manager, config(27090, direct), PASSWORD).await.unwrap();
+    assert!(manager.document_driver(&id).await.unwrap().server().version.starts_with("9.0."));
+    manager.disconnect(&id).await.unwrap();
+
+    let without = json!({ "host": "mongo9:27090", "mongo": { "auth": "password", "options": "directConnection=true&serverSelectionTimeoutMS=3000" } });
+    let error = connect(&manager, config(27090, without), PASSWORD).await.unwrap_err().to_string();
+    assert!(error.ends_with("No server answered within 3 s."), "{error}");
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn a_server_the_ssh_server_cannot_reach_is_named_in_the_error() {
+    let manager = ConnectionManager::new();
+    let closed = through_ssh(json!({ "host": "mongo9:1", "mongo": { "auth": "password", "options": "directConnection=true&serverSelectionTimeoutMS=3000" } })).await;
+    let error = connect(&manager, config(27090, closed), PASSWORD).await.unwrap_err().to_string();
+    assert!(error.contains("mongo9:1") && error.contains("Host unreachable"), "{error}");
+    assert!(error.ends_with("No server answered within 3 s. The SSH server could not open a connection to that address. Check the hosts and ports as the SSH server sees them."), "{error}");
 }

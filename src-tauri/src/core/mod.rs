@@ -24,6 +24,7 @@ pub mod redis_console;
 pub mod relationships;
 pub mod row_commit;
 pub mod schema_snapshot;
+pub mod socks_bridge;
 pub mod ssh_tunnel;
 pub mod structure_edit;
 pub mod tab_session;

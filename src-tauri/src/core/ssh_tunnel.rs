@@ -11,9 +11,10 @@ use russh::keys::agent::AgentIdentity;
 use russh::keys::known_hosts::known_host_keys_path;
 use russh::keys::{Algorithm, EcdsaCurve, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::keys::PublicKeyOrCertificate;
-use russh::{kex, mac};
+use russh::{kex, mac, ChannelStream};
 use serde::Serialize;
 use std::borrow::Cow;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -434,50 +435,48 @@ async fn sign_in(config: &ConnectionConfig) -> Result<Handle<Server>> {
     Ok(session)
 }
 
-struct Forwarder {
+/// One signed-in SSH session, shared by every connection of a saved connection so the user signs
+/// in once, and signed in again when it ends, for example while the computer slept.
+pub struct SshSession {
     config: ConnectionConfig,
-    session: Mutex<Arc<Handle<Server>>>,
+    handle: Mutex<Arc<Handle<Server>>>,
 }
 
-impl Forwarder {
-    /// The session, or a new one when the old one ended, for example while the computer slept.
-    async fn session(&self) -> Result<Arc<Handle<Server>>> {
-        let mut session = self.session.lock().await;
-        if session.is_closed() {
-            *session = Arc::new(sign_in(&self.config).await?);
+impl SshSession {
+    /// Checks the saved host key and signs in.
+    pub async fn open(config: &ConnectionConfig) -> Result<Arc<SshSession>> {
+        let handle = Mutex::new(Arc::new(sign_in(config).await?));
+        Ok(Arc::new(SshSession { config: config.clone(), handle }))
+    }
+
+    async fn handle(&self) -> Result<Arc<Handle<Server>>> {
+        let mut handle = self.handle.lock().await;
+        if handle.is_closed() {
+            *handle = Arc::new(sign_in(&self.config).await?);
         }
-        Ok(session.clone())
+        Ok(handle.clone())
     }
 
-    async fn forward(&self, mut local: TcpStream) -> Result<()> {
-        let host = self.config.host.as_deref().unwrap_or("127.0.0.1");
-        let port = self.config.port.unwrap_or(match self.config.db_type {
-            DatabaseType::MySql => 3306,
-            DatabaseType::Redis => 6379,
-            DatabaseType::MongoDb => crate::core::mongo_adapter::DEFAULT_PORT,
-            _ => 5432,
-        });
-        local.set_nodelay(true)?;
-        let session = self.session().await?;
-        let channel = session.channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0).await?;
-        let mut remote = channel.into_stream();
-        tokio::io::copy_bidirectional_with_sizes(&mut local, &mut remote, 64 * 1024, 64 * 1024).await?;
-        Ok(())
+    /// A connection to `host:port` made by the SSH server, which also resolves the name. A refusal
+    /// is a `russh::Error::ChannelOpenFailure`.
+    pub async fn channel(&self, host: &str, port: u16) -> Result<ChannelStream<client::Msg>> {
+        let handle = self.handle().await?;
+        let channel = handle.channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0).await?;
+        Ok(channel.into_stream())
     }
 }
 
-/// Signs in to the SSH server and starts to forward a free local port.
-pub async fn open(config: &ConnectionConfig) -> Result<SshTunnel> {
-    let session = Mutex::new(Arc::new(sign_in(config).await?));
-    let forwarder = Arc::new(Forwarder { config: config.clone(), session });
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let local_port = listener.local_addr()?.port();
-    let stop = CancellationToken::new();
-    let stopped = stop.clone();
+/// Accepts connections on `listener` until `stop` is cancelled, each handled in its own task,
+/// which `stop` also ends.
+pub(crate) fn serve<F, Fut>(listener: TcpListener, stop: CancellationToken, what: &'static str, handle: F)
+where
+    F: Fn(TcpStream) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
     tokio::spawn(async move {
         loop {
             let local = tokio::select! {
-                _ = stopped.cancelled() => return,
+                _ = stop.cancelled() => return,
                 accepted = listener.accept() => accepted,
             };
             let Ok((local, _)) = local else {
@@ -485,18 +484,50 @@ pub async fn open(config: &ConnectionConfig) -> Result<SshTunnel> {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             };
-            let (forwarder, stopped) = (forwarder.clone(), stopped.clone());
+            let (connection, stopped) = (handle(local), stop.clone());
             tokio::spawn(async move {
                 tokio::select! {
                     _ = stopped.cancelled() => {}
-                    result = forwarder.forward(local) => {
+                    result = connection => {
                         if let Err(error) = result {
-                            eprintln!("SSH tunnel connection ended: {error}");
+                            eprintln!("{what} connection ended: {error}");
                         }
                     }
                 }
             });
         }
+    });
+}
+
+/// The saved connection's database, where a tunnel's connections go.
+fn target(config: &ConnectionConfig) -> (&str, u16) {
+    let host = config.host.as_deref().unwrap_or("127.0.0.1");
+    let port = config.port.unwrap_or(match config.db_type {
+        DatabaseType::MySql => 3306,
+        DatabaseType::Redis => 6379,
+        DatabaseType::MongoDb => crate::core::mongo_adapter::DEFAULT_PORT,
+        _ => 5432,
+    });
+    (host, port)
+}
+
+async fn forward(session: &SshSession, mut local: TcpStream) -> Result<()> {
+    let (host, port) = target(&session.config);
+    local.set_nodelay(true)?;
+    let mut remote = session.channel(host, port).await?;
+    tokio::io::copy_bidirectional_with_sizes(&mut local, &mut remote, 64 * 1024, 64 * 1024).await?;
+    Ok(())
+}
+
+/// Signs in to the SSH server and starts to forward a free local port.
+pub async fn open(config: &ConnectionConfig) -> Result<SshTunnel> {
+    let session = SshSession::open(config).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let local_port = listener.local_addr()?.port();
+    let stop = CancellationToken::new();
+    serve(listener, stop.clone(), "SSH tunnel", move |local| {
+        let session = session.clone();
+        async move { forward(&session, local).await }
     });
     Ok(SshTunnel { local_port, _stop: stop.drop_guard() })
 }
