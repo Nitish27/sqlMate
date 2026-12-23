@@ -14,6 +14,8 @@ const DELETE_CHUNK: usize = 1_000;
 const LONG_TEXT: usize = 2_000;
 /// MongoDB 5.0: `$getField`, `$setField` and `$unsetField`, and deletes from capped collections.
 const MONGODB_5: i32 = 13;
+/// MongoDB 6.0: a capped collection's documents may change size.
+const MONGODB_6: i32 = 17;
 
 const NOTHING: &str = "There are no changes to save.";
 const NO_CHANGES: &str = "An edit has no changes.";
@@ -31,9 +33,9 @@ const RENAME_IN_ARRAY: &str = "Fields inside arrays cannot be renamed. Edit the 
 const ATTEMPT_ONLY: &str = "Attempt edit is only for time-series collections.";
 const CAPPED_DELETES: &str = "MongoDB 4.4 does not delete documents from a capped collection.";
 
-const ATTEMPTED: &str = "Time-series collections take only some changes, and which depends on the server version. The server decides; its answer is shown after saving.";
+const ATTEMPTED: &str = "Time-series collections take only some changes, and which depends on the server version. Edits go as updateMany, the only update they take, matched by _id. The server decides; its answer is shown after saving.";
 const OVERWRITE: &str = "Overwrite: documents are found by _id alone, so these changes replace what others saved to the same fields since you loaded them.";
-const CAPPED_SIZE: &str = "The server refuses changes that alter a capped document's size.";
+const CAPPED_SIZE: &str = "MongoDB 4.4 and 5.0 refuse changes that alter a capped document's size.";
 const SHORTENED: &str = "Values longer than 2,000 characters are shortened here; they are saved whole.";
 
 /// An update as operators (`$set`, `$unset`, `$rename`) or, for top-level names with `.` or `$`,
@@ -48,8 +50,9 @@ pub enum Update {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// `edit` is the edit's position in the change set; `target` finds the document by `_id` and
-    /// shard key alone, to tell a conflict from a deleted document.
-    UpdateOne { edit: usize, target: Document, filter: Document, update: Update },
+    /// shard key alone, to tell a conflict from a deleted document. `many` for time series, which
+    /// refuse `updateOne`.
+    Update { edit: usize, target: Document, filter: Document, update: Update, many: bool },
     InsertMany(Vec<Document>),
     DeleteMany { filter: Document, count: usize },
 }
@@ -373,12 +376,14 @@ fn plan_edit(index: usize, edit: &DocEdit, info: &CollectionInfo, wire_max: i32,
 
     let mut statement = Statement::default();
     let found: Vec<String> = target.iter().map(|(name, value)| printer.entry(name, value)).collect();
-    statement.push(&format!("db.getCollection({}).updateOne(\n  {{ {}", quote(&info.name), found.join(", ")), false);
+    let many = info.kind == CollectionKind::TimeSeries;
+    let call = if many { "updateMany" } else { "updateOne" };
+    statement.push(&format!("db.getCollection({}).{call}(\n  {{ {}", quote(&info.name), found.join(", ")), false);
     for guard in guards {
         statement.push(&format!(", {guard}"), true);
     }
     statement.push(&format!(" }},\n  {update_text}\n)"), false);
-    Ok((Step::UpdateOne { edit: index, target, filter, update }, statement))
+    Ok((Step::Update { edit: index, target, filter, update, many }, statement))
 }
 
 fn plan_deletes(deletes: &[DocDelete], info: &CollectionInfo, printer: &mut Printer) -> Result<Vec<(Step, Statement)>> {
@@ -441,7 +446,7 @@ pub fn plan(set: &DocChangeSet, info: &CollectionInfo, server: &ServerInfo) -> R
     if set.overwrite && !set.edits.is_empty() {
         warnings.push(OVERWRITE.to_string());
     }
-    if info.capped && !set.edits.is_empty() {
+    if info.capped && !set.edits.is_empty() && server.wire_max < MONGODB_6 {
         warnings.push(CAPPED_SIZE.to_string());
     }
 
@@ -562,7 +567,7 @@ mod tests {
 
     fn update_one(step: &Step) -> (&Document, &Update) {
         match step {
-            Step::UpdateOne { filter, update, .. } => (filter, update),
+            Step::Update { filter, update, .. } => (filter, update),
             other => panic!("an update, not {other:?}"),
         }
     }
@@ -572,11 +577,12 @@ mod tests {
         let (steps, display) = run(&changes(vec![edit(vec![set(&["qty"], Some(Bson::Int32(5)), 6)])]));
         assert_eq!(
             steps,
-            [Step::UpdateOne {
+            [Step::Update {
                 edit: 0,
                 target: doc! { "_id": oid() },
                 filter: doc! { "_id": oid(), "qty": 5 },
                 update: Update::Operators(doc! { "$set": { "qty": 6 } }),
+                many: false,
             }]
         );
         assert_eq!(text(&display.statements[0]), "use shop");
@@ -737,11 +743,12 @@ mod tests {
         let (steps, display) = plan(&changes(vec![edit(Some(packed(doc! { "region": "eu" })))]), &sharded, &server(25)).unwrap();
         assert_eq!(
             steps[0],
-            Step::UpdateOne {
+            Step::Update {
                 edit: 0,
                 target: doc! { "_id": oid(), "region": "eu" },
                 filter: doc! { "_id": oid(), "region": "eu", "qty": 1 },
                 update: Update::Operators(doc! { "$set": { "qty": 2 } }),
+                many: false,
             }
         );
         assert_eq!(guards(&display.statements[1]), [", qty: Int32(1)"]);
@@ -785,7 +792,8 @@ mod tests {
         assert_eq!(refused(&set, &series, 25), "Time-series collections are read-only. Use Attempt edit to try a change.");
         set.attempt = true;
         let (steps, display) = plan(&set, &series, &server(25)).unwrap();
-        assert_eq!(steps.len(), 1);
+        assert!(matches!(steps[..], [Step::Update { many: true, .. }]));
+        assert!(text(&display.statements[1]).starts_with("db.getCollection(\"orders\").updateMany(\n"));
         assert!(display.warnings.iter().any(|warning| warning.starts_with("Time-series collections take only some changes")));
         assert_eq!(refused(&set, &info(), 25), "Attempt edit is only for time-series collections.");
     }
@@ -821,10 +829,12 @@ mod tests {
     }
 
     #[test]
-    fn capped_collections_warn_about_size_and_refuse_deletes_before_mongodb_5() {
+    fn capped_collections_warn_about_size_before_mongodb_6_and_refuse_deletes_before_5() {
         let capped = CollectionInfo { capped: true, ..info() };
-        let (_, display) = plan(&changes(vec![edit(vec![set(&["a"], None, 1)])]), &capped, &server(25)).unwrap();
-        assert_eq!(display.warnings, ["The server refuses changes that alter a capped document's size."]);
+        let (_, display) = plan(&changes(vec![edit(vec![set(&["a"], None, 1)])]), &capped, &server(13)).unwrap();
+        assert_eq!(display.warnings, ["MongoDB 4.4 and 5.0 refuse changes that alter a capped document's size."]);
+        let (_, display) = plan(&changes(vec![edit(vec![set(&["a"], None, 1)])]), &capped, &server(17)).unwrap();
+        assert!(display.warnings.is_empty());
         let mut set = changes(vec![]);
         set.deletes = vec![DocDelete { id: id(), shard_key: None }];
         assert_eq!(refused(&set, &capped, 9), "MongoDB 4.4 does not delete documents from a capped collection.");

@@ -14,7 +14,7 @@ mod sqlx_rows;
 
 use crate::core::dialect::Browse;
 use crate::core::document::{
-    ActionPlan, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo,
+    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo,
 };
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::{
@@ -177,6 +177,10 @@ pub trait DocumentDriver: Driver {
 
     /// What saving these document changes would run now, for the review.
     async fn plan_changes(&self, set: &DocChangeSet) -> Result<DocPlan>;
+
+    /// Plans again from what the server says now, then runs each step. A step the server refuses
+    /// is reported for its documents and the rest still run; nothing is retried.
+    async fn apply_changes(&self, set: &DocChangeSet) -> Result<ApplyReport>;
 
     /// One page of a collection tab, as the grid shows it.
     async fn find(&self, request: &FindRequest) -> Result<FindPage>;

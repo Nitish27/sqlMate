@@ -254,3 +254,35 @@ pub struct DocPlan {
     pub statements: Vec<Vec<Segment>>,
     pub warnings: Vec<String>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditStatus {
+    Applied,
+    /// The document no longer holds what was loaded; nothing was written to it.
+    Conflict,
+    Deleted,
+    Failed,
+}
+
+/// What happened to one edit of a Save.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditResult {
+    /// The edit's position in the change set.
+    pub index: usize,
+    pub id: Packed,
+    pub status: EditStatus,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyReport {
+    pub edits: Vec<EditResult>,
+    /// `{_id: value}` packed, in the order the new documents were sent, for those inserted.
+    pub inserted: Vec<Packed>,
+    pub deleted: u64,
+    /// Why inserts or deletes stopped, when they did.
+    pub failures: Vec<String>,
+}

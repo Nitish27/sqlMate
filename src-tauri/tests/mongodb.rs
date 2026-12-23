@@ -13,7 +13,9 @@ use mongodb::Client;
 use rustls::crypto::CryptoProvider;
 use serde_json::{json, Value};
 use sqlmate_db_lib::core::connection_manager::ConnectionManager;
-use sqlmate_db_lib::core::document::{CollectionAction, CollectionKind, CountRequest, FindRequest, Packed, Topology};
+use sqlmate_db_lib::core::document::{
+    ApplyReport, CollectionAction, CollectionKind, CountRequest, DocChangeSet, EditStatus, FindRequest, Packed, Topology,
+};
 use sqlmate_db_lib::core::mongo_adapter;
 use sqlmate_db_lib::core::mongo_query;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
@@ -855,6 +857,300 @@ async fn stop_ends_a_slow_find_on_the_server_on_every_server() {
             left = running(&client, request.query_id).await;
         }
         assert_eq!(left, 0, "{name}: the find still runs on the server");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+// Editing documents (Plan 6).
+
+/// A value as the interface packs it: `{v: value}`.
+fn pv(value: impl Into<Bson>) -> String {
+    packed(doc! { "v": value.into() }).0
+}
+
+fn pid(id: impl Into<Bson>) -> String {
+    packed(doc! { "_id": id.into() }).0
+}
+
+fn dec(text: &str) -> mongodb::bson::Decimal128 {
+    text.parse().unwrap()
+}
+
+fn change_set(db: &str, collection: &str, extra: Value) -> DocChangeSet {
+    let mut set = json!({ "db": db, "collection": collection });
+    set.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(set).unwrap()
+}
+
+fn one_edit(db: &str, collection: &str, id: impl Into<Bson>, changes: Value) -> DocChangeSet {
+    change_set(db, collection, json!({ "edits": [{ "id": pid(id), "changes": changes }] }))
+}
+
+async fn stored(client: &Client, db: &str, collection: &str, id: impl Into<Bson>) -> Option<Document> {
+    client.database(db).collection::<Document>(collection).find_one(doc! { "_id": id.into() }).await.unwrap()
+}
+
+fn statuses(report: &ApplyReport) -> Vec<EditStatus> {
+    report.edits.iter().map(|result| result.status).collect()
+}
+
+fn inserted_ids(report: &ApplyReport) -> Vec<Bson> {
+    report.inserted.iter().map(|id| mongo_query::unpack_id(id).unwrap()).collect()
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn every_change_kind_applies_and_keeps_its_types_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_edits";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        let uuid = mongodb::bson::Uuid::new();
+        let loaded = doc! {
+            "_id": 1, "i": 1, "l": 1_i64, "d": 1.5, "dec": dec("1.0"), "date": DateTime::from_millis(0), "u": uuid,
+            "nested": { "x": 1 }, "items": [{ "qty": 1 }, { "qty": 2 }], "tags": ["a", "b", "c"], "old": true, "name": "Lamp",
+        };
+        database.collection::<Document>("items").insert_one(loaded).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let new_uuid = mongodb::bson::Uuid::new();
+        let set = one_edit(db, "items", 1, json!([
+            { "op": "set", "path": ["i"], "original": pv(1), "value": pv(7) },
+            { "op": "set", "path": ["l"], "original": pv(1_i64), "value": pv(9_007_199_254_740_993_i64) },
+            { "op": "set", "path": ["d"], "original": pv(1.5), "value": pv(1.0) },
+            { "op": "set", "path": ["dec"], "original": pv(dec("1.0")), "value": pv(dec("12.50")) },
+            { "op": "set", "path": ["date"], "original": pv(DateTime::from_millis(0)), "value": pv(DateTime::from_millis(-1)) },
+            { "op": "set", "path": ["late"], "value": pv(DateTime::from_millis(253_402_300_800_000)) },
+            { "op": "set", "path": ["u"], "original": pv(uuid), "value": pv(new_uuid) },
+            { "op": "set", "path": ["nested", "x"], "original": pv(1), "value": pv(2) },
+            { "op": "set", "path": ["items", 1, "qty"], "original": pv(2), "value": pv(5) },
+            { "op": "set", "path": ["tags"], "original": pv(vec!["a", "b", "c"]), "value": pv(vec!["a", "c"]) },
+            { "op": "unset", "path": ["old"], "original": pv(true) },
+            { "op": "rename", "path": ["name"], "to": "title", "original": pv("Lamp") },
+        ]));
+        let review = QueryEngine::mongo_plan_changes(&manager, &id, &set).await.unwrap();
+        assert_eq!(review.statements.len(), 2, "{name}");
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &set).await.unwrap();
+        assert_eq!(statuses(&report), [EditStatus::Applied], "{name}: {report:?}");
+        let doc = stored(&client, db, "items", 1).await.unwrap();
+        assert_eq!(doc.get("i"), Some(&Bson::Int32(7)), "{name}");
+        assert_eq!(doc.get("l"), Some(&Bson::Int64(9_007_199_254_740_993)), "{name}");
+        assert_eq!(doc.get("d"), Some(&Bson::Double(1.0)), "{name}");
+        assert_eq!(doc.get("dec"), Some(&Bson::Decimal128(dec("12.50"))), "{name}");
+        assert_eq!(doc.get("date"), Some(&Bson::DateTime(DateTime::from_millis(-1))), "{name}");
+        assert_eq!(doc.get("late"), Some(&Bson::DateTime(DateTime::from_millis(253_402_300_800_000))), "{name}");
+        assert_eq!(doc.get("u"), Some(&Bson::from(new_uuid)), "{name}");
+        assert_eq!(doc.get_document("nested").unwrap(), &doc! { "x": 2 }, "{name}");
+        assert_eq!(doc.get_array("items").unwrap(), &vec![Bson::Document(doc! { "qty": 1 }), Bson::Document(doc! { "qty": 5 })], "{name}");
+        assert_eq!(doc.get_array("tags").unwrap(), &vec![Bson::from("a"), Bson::from("c")], "{name}");
+        assert!(!doc.contains_key("old") && !doc.contains_key("name"), "{name}");
+        assert_eq!(doc.get_str("title").unwrap(), "Lamp", "{name}");
+        let kept: Vec<&str> = doc.keys().take(10).map(String::as_str).collect();
+        assert_eq!(kept, ["_id", "i", "l", "d", "dec", "date", "u", "nested", "items", "tags"], "{name}: fields keep their places");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn a_change_made_meanwhile_is_kept_and_only_overwrite_replaces_it_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_conflicts";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        let other = database.collection::<Document>("notes");
+        other.insert_one(doc! { "_id": 1, "qty": 1, "note": "a" }).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let note = |from: &str, to: &str| one_edit(db, "notes", 1, json!([{ "op": "set", "path": ["note"], "original": pv(from), "value": pv(to) }]));
+
+        // Another client changes a field this edit leaves alone: the edit still applies.
+        other.update_one(doc! { "_id": 1 }, doc! { "$set": { "qty": 2 } }).await.unwrap();
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &note("a", "b")).await.unwrap();
+        assert_eq!(statuses(&report), [EditStatus::Applied], "{name}");
+        assert_eq!(stored(&client, db, "notes", 1).await.unwrap(), doc! { "_id": 1, "qty": 2, "note": "b" }, "{name}");
+
+        // And one this edit changes: refused, and nothing is written to the document.
+        other.update_one(doc! { "_id": 1 }, doc! { "$set": { "note": "theirs", "qty": 3 } }).await.unwrap();
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &note("b", "mine")).await.unwrap();
+        assert_eq!(statuses(&report), [EditStatus::Conflict], "{name}");
+        assert!(report.edits[0].message.as_deref().unwrap().contains("changed this document after you loaded it"), "{name}");
+        assert_eq!(stored(&client, db, "notes", 1).await.unwrap(), doc! { "_id": 1, "qty": 3, "note": "theirs" }, "{name}");
+
+        // Overwrite finds the document by _id alone and sets only the edited field: their qty stays.
+        let mut overwrite = note("b", "mine");
+        overwrite.overwrite = true;
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &overwrite).await.unwrap();
+        assert_eq!(statuses(&report), [EditStatus::Applied], "{name}");
+        assert_eq!(stored(&client, db, "notes", 1).await.unwrap(), doc! { "_id": 1, "qty": 3, "note": "mine" }, "{name}");
+
+        // Deleted meanwhile.
+        other.delete_one(doc! { "_id": 1 }).await.unwrap();
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &note("mine", "again")).await.unwrap();
+        assert_eq!(statuses(&report), [EditStatus::Deleted], "{name}");
+        assert_eq!(report.edits[0].message.as_deref(), Some("This document was deleted after you loaded it."), "{name}");
+        assert!(stored(&client, db, "notes", 1).await.is_none(), "{name}: nothing is created");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn top_level_names_with_dots_are_edited_from_mongodb_5_and_refused_on_4_4() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_odd_names";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        database.run_command(doc! { "insert": "odd", "documents": [{ "_id": 1, "a.b": 1, "plain": 1 }] }).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let set = one_edit(db, "odd", 1, json!([
+            { "op": "set", "path": ["a.b"], "original": pv(1), "value": pv(2) },
+            { "op": "set", "path": ["x.y"], "value": pv(3) },
+            { "op": "set", "path": ["plain"], "original": pv(1), "value": pv(4) },
+        ]));
+        let applied = QueryEngine::mongo_apply_changes(&manager, &id, &set).await;
+        if name == "MongoDB 4.4" {
+            assert_eq!(applied.unwrap_err().to_string(), "Field names with . or $ can only be edited on MongoDB 5.0 and newer.");
+            assert_eq!(stored(&client, db, "odd", 1).await.unwrap(), doc! { "_id": 1, "a.b": 1, "plain": 1 });
+        } else {
+            assert_eq!(statuses(&applied.unwrap()), [EditStatus::Applied], "{name}");
+            assert_eq!(stored(&client, db, "odd", 1).await.unwrap(), doc! { "_id": 1, "a.b": 2, "plain": 4, "x.y": 3 }, "{name}");
+            // The guard on a dotted name works through $expr: a change meanwhile is a conflict.
+            database.run_command(doc! { "update": "odd", "updates": [{ "q": { "_id": 1 }, "u": [{ "$replaceWith": { "$setField": { "field": "a.b", "input": "$$ROOT", "value": 9 } } }] }] }).await.unwrap();
+            let again = one_edit(db, "odd", 1, json!([{ "op": "set", "path": ["a.b"], "original": pv(2), "value": pv(5) }]));
+            assert_eq!(statuses(&QueryEngine::mongo_apply_changes(&manager, &id, &again).await.unwrap()), [EditStatus::Conflict], "{name}");
+        }
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn server_refusals_are_reported_per_document_and_the_rest_still_saves_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_refusals";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        let schema = doc! { "$jsonSchema": { "bsonType": "object", "properties": { "qty": { "bsonType": "int" } } } };
+        database.run_command(doc! { "create": "checked", "validator": schema }).await.unwrap();
+        database.collection::<Document>("checked").insert_many([doc! { "_id": 1, "qty": 1 }, doc! { "_id": 2, "qty": 2 }]).await.unwrap();
+        database.run_command(doc! { "create": "log", "capped": true, "size": 8192 }).await.unwrap();
+        database.collection::<Document>("log").insert_one(doc! { "_id": 1, "s": "aa" }).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+
+        let set = change_set(db, "checked", json!({ "edits": [
+            { "id": pid(1), "changes": [{ "op": "set", "path": ["qty"], "original": pv(1), "value": pv("many") }] },
+            { "id": pid(2), "changes": [{ "op": "set", "path": ["qty"], "original": pv(2), "value": pv(3) }] },
+        ] }));
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &set).await.unwrap();
+        assert_eq!(statuses(&report), [EditStatus::Failed, EditStatus::Applied], "{name}: {report:?}");
+        let message = report.edits[0].message.as_deref().unwrap();
+        assert!(message.contains("Document failed validation"), "{name}: {message}");
+        if name != "MongoDB 4.4" {
+            assert!(message.contains("qty") && message.contains('\n'), "{name}: the server's details are shown: {message}");
+        }
+        assert_eq!(stored(&client, db, "checked", 1).await.unwrap(), doc! { "_id": 1, "qty": 1 }, "{name}");
+        assert_eq!(stored(&client, db, "checked", 2).await.unwrap(), doc! { "_id": 2, "qty": 3 }, "{name}");
+
+        // A capped document may change size from MongoDB 6.0.
+        let grow = one_edit(db, "log", 1, json!([{ "op": "set", "path": ["s"], "original": pv("aa"), "value": pv("aaaa") }]));
+        let review = QueryEngine::mongo_plan_changes(&manager, &id, &grow).await.unwrap();
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &grow).await.unwrap();
+        if name == "MongoDB 4.4" {
+            assert_eq!(review.warnings, ["MongoDB 4.4 and 5.0 refuse changes that alter a capped document's size."]);
+            assert_eq!(statuses(&report), [EditStatus::Failed]);
+            assert!(report.edits[0].message.as_deref().unwrap().starts_with("Cannot change the size of a document in a capped collection"));
+        } else {
+            assert!(review.warnings.is_empty(), "{name}");
+            assert_eq!(statuses(&report), [EditStatus::Applied], "{name}");
+        }
+        let same = one_edit(db, "log", 1, json!([{ "op": "set", "path": ["s"], "original": pv(stored(&client, db, "log", 1).await.unwrap().get_str("s").unwrap()), "value": pv("bb") }]));
+        assert_eq!(statuses(&QueryEngine::mongo_apply_changes(&manager, &id, &same).await.unwrap()), [EditStatus::Applied], "{name}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn inserts_report_their_ids_and_deletes_go_through_in_chunks_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_inserts";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        database.run_command(doc! { "create": "people" }).await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+
+        let set = change_set(db, "people", json!({ "inserts": [packed(doc! { "name": "no id", "n": 1 }).0, packed(doc! { "_id": "k", "name": "with id" }).0] }));
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &set).await.unwrap();
+        let ids = inserted_ids(&report);
+        assert!(matches!(ids[0], Bson::ObjectId(_)) && ids[1] == Bson::from("k"), "{name}: {ids:?}");
+        let first = stored(&client, db, "people", ids[0].clone()).await.unwrap();
+        assert_eq!(first.keys().collect::<Vec<_>>(), ["_id", "name", "n"], "{name}");
+
+        // Ordered: a duplicate stops the inserts after it and names the key.
+        let set = change_set(db, "people", json!({ "inserts": [packed(doc! { "_id": "z" }).0, packed(doc! { "_id": "k" }).0, packed(doc! { "_id": "y" }).0] }));
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &set).await.unwrap();
+        assert_eq!(inserted_ids(&report), [Bson::from("z")], "{name}");
+        assert!(report.failures[0].contains("duplicate key") && report.failures[0].contains("\"k\""), "{name}: {:?}", report.failures);
+        assert!(stored(&client, db, "people", "y").await.is_none(), "{name}");
+
+        let many: Vec<Document> = (0..2_500).map(|n| doc! { "_id": n }).collect();
+        database.collection::<Document>("bulk").insert_many(many).await.unwrap();
+        let deletes: Vec<Value> = (0..2_500).map(|n| json!({ "id": pid(n) })).collect();
+        let report = QueryEngine::mongo_apply_changes(&manager, &id, &change_set(db, "bulk", json!({ "deletes": deletes }))).await.unwrap();
+        assert_eq!(report.deleted, 2_500, "{name}");
+        assert_eq!(count(&client, db, "bulk").await, 0, "{name}");
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn views_are_refused_and_time_series_answer_only_when_attempted_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_kinds";
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        fill(&client, db, has_time_series(name)).await;
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let view = one_edit(db, "recent", 1, json!([{ "op": "set", "path": ["n"], "original": pv(1), "value": pv(2) }]));
+        assert_eq!(QueryEngine::mongo_apply_changes(&manager, &id, &view).await.unwrap_err().to_string(), "Views are read-only.", "{name}");
+        if has_time_series(name) {
+            let metrics = client.database(db).collection::<Document>("metrics");
+            let loaded = metrics.find_one(doc! {}).await.unwrap().unwrap();
+            let key = loaded.get("_id").unwrap().clone();
+            let meta = one_edit(db, "metrics", key.clone(), json!([{ "op": "set", "path": ["m"], "original": pv(1), "value": pv(2) }]));
+            let refused = QueryEngine::mongo_apply_changes(&manager, &id, &meta).await.unwrap_err().to_string();
+            assert_eq!(refused, "Time-series collections are read-only. Use Attempt edit to try a change.", "{name}");
+            let attempt = |mut set: DocChangeSet| {
+                set.attempt = true;
+                set
+            };
+            let measurement = one_edit(db, "metrics", key.clone(), json!([{ "op": "set", "path": ["v"], "original": pv(1), "value": pv(5) }]));
+            let insert = change_set(db, "metrics", json!({ "inserts": [packed(doc! { "t": DateTime::now(), "m": 3, "v": 3 }).0] }));
+            let delete = change_set(db, "metrics", json!({ "deletes": [{ "id": pid(key.clone()) }] }));
+            // What 7.0, 8.0 and 9.0 answer: updates must filter on the metaField alone, so an edit
+            // found by _id is refused whatever it changes; inserts and deletes by _id go through.
+            for set in [meta, measurement] {
+                let report = QueryEngine::mongo_apply_changes(&manager, &id, &attempt(set)).await.unwrap();
+                assert_eq!(statuses(&report), [EditStatus::Failed], "{name}");
+                let message = report.edits[0].message.as_deref().unwrap();
+                assert!(message.contains("not the metaField 'm'"), "{name}: {message}");
+            }
+            let report = QueryEngine::mongo_apply_changes(&manager, &id, &attempt(insert)).await.unwrap();
+            assert_eq!((report.inserted.len(), report.failures.len()), (1, 0), "{name}");
+            let report = QueryEngine::mongo_apply_changes(&manager, &id, &attempt(delete)).await.unwrap();
+            assert_eq!((report.deleted, report.failures.len()), (1, 0), "{name}");
+            assert_eq!(count(&client, db, "metrics").await, 1, "{name}: the one inserted is left");
+        }
         manager.disconnect(&id).await.unwrap();
     }
 }

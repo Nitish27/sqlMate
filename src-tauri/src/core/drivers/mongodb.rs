@@ -1,17 +1,19 @@
 use super::{DocumentDriver, Driver};
 use crate::core::document::{
-    ActionPlan, CollectionAction, CollectionInfo, CollectionKind, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult,
-    ServerInfo, Topology,
+    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CollectionKind, CountRequest, DocChangeSet, DocPlan, EditResult, EditStatus, FindPage,
+    FindRequest, Packed, SampleResult, ServerInfo, Topology,
 };
 use crate::core::mongo_actions::{self, Facts, Found, Plan, Step};
-use crate::core::mongo_changes;
-use crate::core::mongo_shell::quote;
+use crate::core::mongo_changes::{self, Update};
+use crate::core::mongo_shell::{quote, shell_text};
 use crate::core::mongo_adapter::{check_database_name, is_timeout, is_unauthorized, Session};
 use crate::core::mongo_query::{self, Frames, DOCUMENTS_BUDGET};
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use futures::TryStreamExt;
+use mongodb::bson::oid::ObjectId;
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
+use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::Hint;
 use mongodb::{Collection, Database};
 use std::collections::HashMap;
@@ -33,6 +35,49 @@ pub struct MongoDb {
 
 fn failed(error: mongodb::error::Error) -> anyhow::Error {
     anyhow!("{}", error.kind)
+}
+
+const DELETED: &str = "This document was deleted after you loaded it.";
+const CONFLICT: &str = "Someone changed this document after you loaded it, so nothing was saved to it. Reload it, or Overwrite.";
+/// `DocumentValidationFailure`: its `errInfo` says which rule failed (from MongoDB 5.0).
+const VALIDATION: i32 = 121;
+
+/// The server's own words for a refused write, with the details of a failed validation rule.
+fn write_message(error: &mongodb::error::Error) -> String {
+    let described = |code: i32, message: &str, details: Option<&Document>| match details {
+        Some(details) if code == VALIDATION => format!("{message}\n{}", shell_text(&Bson::Document(details.clone()), 2)),
+        _ => message.to_string(),
+    };
+    match error.kind.as_ref() {
+        ErrorKind::Write(WriteFailure::WriteError(write)) => described(write.code, &write.message, write.details.as_ref()),
+        ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => {
+            format!("The server may have saved this but could not confirm it: {}", concern.message)
+        }
+        ErrorKind::InsertMany(insert) => match insert.write_errors.as_ref().and_then(|errors| errors.first()) {
+            Some(write) => described(write.code, &write.message, write.details.as_ref()),
+            None => insert.write_concern_error.as_ref().map(|concern| concern.message.clone()).unwrap_or_else(|| error.kind.to_string()),
+        },
+        ErrorKind::Command(command) => command.message.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// How many documents an ordered `insertMany` wrote before it stopped.
+fn inserted_before(error: &mongodb::error::Error) -> usize {
+    match error.kind.as_ref() {
+        ErrorKind::InsertMany(insert) => insert.write_errors.as_ref().and_then(|errors| errors.iter().map(|write| write.index).min()).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// A new document with `_id` first, made here when it has none, so the report can name it.
+fn with_id(doc: Document) -> Document {
+    if doc.contains_key("_id") {
+        return doc;
+    }
+    let mut out = doc! { "_id": ObjectId::new() };
+    out.extend(doc);
+    out
 }
 
 /// Marks the operations of one request, so Stop can find them in `$currentOp`.
@@ -216,6 +261,53 @@ impl DocumentDriver for MongoDb {
     async fn plan_changes(&self, set: &DocChangeSet) -> Result<DocPlan> {
         let info = self.collection_info(&set.db, &set.collection).await?;
         Ok(mongo_changes::plan(set, &info, &self.session.server)?.1)
+    }
+
+    async fn apply_changes(&self, set: &DocChangeSet) -> Result<ApplyReport> {
+        let info = self.collection_info(&set.db, &set.collection).await?;
+        let (steps, _) = mongo_changes::plan(set, &info, &self.session.server)?;
+        let collection = self.session.client.database(&set.db).collection::<Document>(&set.collection);
+        let mut report = ApplyReport::default();
+        // No transaction: it would need a replica set, and capped and time-series collections refuse one.
+        for step in steps {
+            match step {
+                mongo_changes::Step::Update { edit, target, filter, update, many } => {
+                    let result = match (update, many) {
+                        (Update::Operators(update), false) => collection.update_one(filter, update).await,
+                        (Update::Pipeline(stages), false) => collection.update_one(filter, stages).await,
+                        (Update::Operators(update), true) => collection.update_many(filter, update).await,
+                        (Update::Pipeline(stages), true) => collection.update_many(filter, stages).await,
+                    };
+                    let (status, message) = match result {
+                        Ok(result) if result.matched_count > 0 => (EditStatus::Applied, None),
+                        Ok(_) => match collection.find_one(target).await {
+                            Ok(None) => (EditStatus::Deleted, Some(DELETED.to_string())),
+                            Ok(Some(_)) => (EditStatus::Conflict, Some(CONFLICT.to_string())),
+                            Err(error) => (EditStatus::Failed, Some(write_message(&error))),
+                        },
+                        Err(error) => (EditStatus::Failed, Some(write_message(&error))),
+                    };
+                    report.edits.push(EditResult { index: edit, id: set.edits[edit].id.clone(), status, message });
+                }
+                mongo_changes::Step::InsertMany(docs) => {
+                    let docs: Vec<Document> = docs.into_iter().map(with_id).collect();
+                    let ids: Vec<Packed> =
+                        docs.iter().map(|doc| mongo_query::pack_id_value(doc.get("_id").unwrap_or(&Bson::Null))).collect::<Result<_>>()?;
+                    match collection.insert_many(&docs).ordered(true).await {
+                        Ok(_) => report.inserted.extend(ids),
+                        Err(error) => {
+                            report.inserted.extend(ids.into_iter().take(inserted_before(&error)));
+                            report.failures.push(write_message(&error));
+                        }
+                    }
+                }
+                mongo_changes::Step::DeleteMany { filter, .. } => match collection.delete_many(filter).await {
+                    Ok(result) => report.deleted += result.deleted_count,
+                    Err(error) => report.failures.push(write_message(&error)),
+                },
+            }
+        }
+        Ok(report)
     }
 
     async fn find(&self, request: &FindRequest) -> Result<FindPage> {

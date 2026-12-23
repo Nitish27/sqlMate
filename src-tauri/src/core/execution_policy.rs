@@ -32,6 +32,8 @@ pub enum Operation {
     RedisCommand(serde_json::Value),
     /// Creating, dropping or emptying a MongoDB collection, or dropping a database.
     CollectionAction(serde_json::Value),
+    /// One Save in a MongoDB documents tab: edits, inserts and deletes, as the interface sent them.
+    DocumentChanges(serde_json::Value),
 }
 
 #[derive(Clone)]
@@ -211,6 +213,24 @@ mod tests {
         assert!(policy.authorize(SafetyMode::Silent, connection_id, "", "", &reviewed, None).await.is_ok());
         let from_interface: Operation = serde_json::from_value(json!({"kind": "collection_action", "payload": {"action": "drop"}})).unwrap();
         assert!(matches!(from_interface, Operation::CollectionAction(_)));
+    }
+
+    #[tokio::test]
+    async fn document_changes_are_refused_read_only_and_approved_only_as_reviewed() {
+        let policy = ExecutionPolicy::default();
+        let connection_id = Uuid::new_v4();
+        let changes = |value: &str| Operation::DocumentChanges(json!({"db": "app", "collection": "orders", "edits": [{"id": "x", "changes": [{"op": "set", "value": value}]}]}));
+        let reviewed = changes("a");
+        assert!(policy.authorize(SafetyMode::Safe, connection_id, "", "", &reviewed, None).await.is_err());
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, None).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &changes("b"), Some(token)).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_ok());
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_err(), "a token is used once");
+        assert!(policy.authorize(SafetyMode::Silent, connection_id, "", "", &reviewed, None).await.is_ok());
+        let from_interface: Operation = serde_json::from_value(json!({"kind": "document_changes", "payload": {"db": "app"}})).unwrap();
+        assert!(matches!(from_interface, Operation::DocumentChanges(_)));
     }
 
     #[tokio::test]

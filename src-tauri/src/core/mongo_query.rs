@@ -99,6 +99,12 @@ pub fn pack_id(doc: &RawDocument) -> Option<Packed> {
     Some(pack(&packed))
 }
 
+/// `{_id: value}` packed, as a row's `id`.
+pub fn pack_id_value(id: &Bson) -> Result<Packed> {
+    let raw = RawDocumentBuf::try_from(&doc! { "_id": id.clone() }).map_err(|_| anyhow!("The document id is not valid."))?;
+    Ok(pack(&raw))
+}
+
 /// The value of a row's `id`.
 pub fn unpack_id(packed: &Packed) -> Result<Bson> {
     let mut doc = unpack(packed, "document id")?;
