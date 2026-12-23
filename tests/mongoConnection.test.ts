@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mongoFormBlocker, mongoFormError, mongoOptionsError, parseMongoUrl, type MongoForm } from '../src/utils/mongoConnection.ts';
+import { mongoFormBlocker, mongoFormError, mongoOptionsError, mongoRouteBlocker, parseMongoUrl, type MongoForm } from '../src/utils/mongoConnection.ts';
 
 const parsed = (url: string) => {
   const result = parseMongoUrl(url);
@@ -100,7 +100,7 @@ test('malformed URLs are refused with the reason', () => {
 
 const form = (changes: Partial<MongoForm> = {}): MongoForm => ({
   host: 'db.example.com', srv: false, auth: 'password', tls: false, clientPem: '', user: 'app',
-  mechanism: '', options: '', database: '', ...changes,
+  mechanism: '', options: '', database: '', ssh: false, route: 'replicaSet', ...changes,
 });
 
 test('the options check gives the backend wording', () => {
@@ -118,6 +118,19 @@ test('conflicts that would be refused block the form while they last', () => {
   assert.equal(mongoFormBlocker(form({ srv: true, host: 'cluster0.example.net:27017' })), 'An SRV connection takes one host name, without a port.');
   assert.equal(mongoFormBlocker(form({ host: 'evil/?tlsInsecure=true' })), 'Host "evil/?tlsInsecure=true" may hold only letters, digits, \'.\', \'-\', \'_\', \':\' and brackets.');
   assert.equal(mongoFormBlocker(form({ options: 'proxyHost=x' })), 'The option proxyHost cannot be used here. SQLMate sets the proxy itself when the connection uses SSH.');
+});
+
+test('over SSH the route decides whether TLS and SRV are possible', () => {
+  const tls = 'TLS over SSH is only possible with the Replica set route: in Single host mode the tunnel ends at localhost, so the certificate cannot be checked.';
+  assert.equal(mongoFormBlocker(form({ ssh: true, tls: true })), null);
+  assert.equal(mongoFormBlocker(form({ ssh: true, srv: true, host: 'cluster0.example.net' })), null);
+  assert.equal(mongoFormBlocker(form({ ssh: true, route: 'direct' })), null);
+  assert.equal(mongoFormBlocker(form({ ssh: true, route: 'direct', tls: true })), tls);
+  assert.equal(mongoRouteBlocker(form({ ssh: true, route: 'direct', tls: true })), tls);
+  assert.equal(mongoFormBlocker(form({ ssh: true, route: 'direct', srv: true, host: 'cluster0.example.net' })), 'SRV needs the Replica set route over SSH.');
+  // Without SSH the route is not used.
+  assert.equal(mongoFormBlocker(form({ route: 'direct', tls: true })), null);
+  assert.equal(mongoRouteBlocker(form({ tls: true })), null);
 });
 
 test('missing fields are reported when the user connects', () => {

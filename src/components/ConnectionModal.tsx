@@ -16,7 +16,7 @@ import { resolveOpenTransactions } from '../utils/openTransactions';
 import { aiAccessAfterEnvironmentChange, effectiveAiAccess } from '../utils/aiConnectionPolicy';
 import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection, type ConnectionType, engineCan, isFileConnection } from '../utils/connectionTypes';
 import { SshHostVerification } from './SshHostVerification';
-import { MONGO_MECHANISMS, mongoFormBlocker, mongoFormError, parseMongoUrl, type MongoAuth, type MongoSettings } from '../utils/mongoConnection';
+import { MONGO_MECHANISMS, mongoFormBlocker, mongoFormError, mongoRouteBlocker, parseMongoUrl, type MongoAuth, type MongoRoute, type MongoSettings } from '../utils/mongoConnection';
 import type { HostKeyCheck } from '../utils/sshHostTrust';
 
 const cn = (...inputs: any[]) => twMerge(clsx(inputs));
@@ -88,16 +88,19 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const [mongoMechanism, setMongoMechanism] = useState('');
   const [mongoAuthDb, setMongoAuthDb] = useState('');
   const [mongoOptions, setMongoOptions] = useState('');
+  const [mongoRoute, setMongoRoute] = useState<MongoRoute>('replicaSet');
   const mongoSignsIn = mongoAuth === 'password' || mongoAuth === 'ldap';
-  const mongoForm = { host, srv: mongoSrv, auth: mongoAuth, tls: sslEnabled, clientPem: sslCert, user: mongoSignsIn ? user : '', mechanism: mongoMechanism, options: mongoOptions, database };
+  const mongoForm = { host, srv: mongoSrv, auth: mongoAuth, tls: sslEnabled, clientPem: sslCert, user: mongoSignsIn ? user : '', mechanism: mongoMechanism, options: mongoOptions, database, ssh: supportsSsh && sshEnabled, route: mongoRoute };
   /** A conflict the backend would refuse, shown at once; Test and Connect wait until it is fixed. */
   const mongoBlocker = isMongo ? mongoFormBlocker(mongoForm) : null;
+  /** Shown beside SSH and TLS, where it is caused, rather than with the other MongoDB fields. */
+  const mongoRouteConflict = isMongo ? mongoRouteBlocker(mongoForm) : null;
   const mongoSettings = (): MongoSettings => ({
     srv: mongoSrv,
     auth: mongoAuth,
     mechanism: mongoAuth === 'password' ? mongoMechanism || null : null,
     authDatabase: mongoAuth === 'password' ? mongoAuthDb.trim() || null : null,
-    route: 'replicaSet',
+    route: mongoRoute,
     options: mongoOptions.trim() || null,
   });
 
@@ -114,7 +117,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const { setActiveConnection, addConnection, updateConnection, savedConnections, tabs, prefilledConfig, setPrefilledConfig, connectionModalMode, setConnectionModalMode } = useDatabaseStore();
   const drafts = useRecoveryStore(state => state.drafts);
   const [testStatus, setTestStatus] = useState<{ result: 'success' | 'error'; fingerprint: string; target: string; message?: string } | null>(null);
-  const testFingerprintFor = (sshHostKey: string) => JSON.stringify([editingId, selectedType, tag, host, port, user, password, database, rememberCredentials, sshEnabled, sshHost, sshPort, sshHostKey, sshUser, sshAuth, sshPass, sshKey, sslEnabled, sslMode, sslCA, sslCert, sslKey, mongoSrv, mongoAuth, mongoMechanism, mongoAuthDb, mongoOptions]);
+  const testFingerprintFor = (sshHostKey: string) => JSON.stringify([editingId, selectedType, tag, host, port, user, password, database, rememberCredentials, sshEnabled, sshHost, sshPort, sshHostKey, sshUser, sshAuth, sshPass, sshKey, sslEnabled, sslMode, sslCA, sslCert, sslKey, mongoSrv, mongoAuth, mongoMechanism, mongoAuthDb, mongoOptions, mongoRoute]);
   const testFingerprint = testFingerprintFor(sshFingerprint);
   const currentTestStatus = testStatus?.fingerprint === testFingerprint ? testStatus : null;
   const identity = connectionIdentity({ name, type: selectedType, environment: tag, host, port: Number(port), database, mongo: isMongo ? { srv: mongoSrv } : null });
@@ -173,6 +176,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     setMongoMechanism('');
     setMongoAuthDb('');
     setMongoOptions('');
+    setMongoRoute('replicaSet');
     setLoading(null);
     setEditingId(null);
     setRememberCredentials(false);
@@ -234,6 +238,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       setMongoMechanism(mongo?.mechanism || '');
       setMongoAuthDb(mongo?.authDatabase || '');
       setMongoOptions(mongo?.options || '');
+      setMongoRoute(mongo?.route ?? 'replicaSet');
       setRememberCredentials(Boolean(prefilledConfig.rememberCredentials));
       setPreviouslyRemembered(Boolean(prefilledConfig.rememberCredentials));
       setSafetyMode(prefilledConfig.safety_mode || 'Silent');
@@ -958,7 +963,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                             <input id="mongo-options" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="replicaSet=rs0&readPreference=secondaryPreferred" value={mongoOptions} onChange={(e) => setMongoOptions(e.target.value)} />
                             <p className="text-[11px] text-gray-500">Extra connection-string options. Sign-in and TLS have fields of their own.</p>
                           </div>
-                          {mongoBlocker && (
+                          {mongoBlocker && mongoBlocker !== mongoRouteConflict && (
                             <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{mongoBlocker}</p>
                           )}
                         </>
@@ -1053,6 +1058,21 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                               <input id="ssh-passphrase" type="password" autoComplete="new-password" placeholder="Only if the key has one" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPass} onChange={(e) => setSshPass(e.target.value)} />
                             </div>
                           </>)}
+                          {isMongo && (
+                            <div className="space-y-1.5">
+                              <label htmlFor="mongo-route" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Route</label>
+                              <select id="mongo-route" value={mongoRoute} onChange={(e) => setMongoRoute(e.target.value as MongoRoute)} aria-describedby="mongo-route-note"
+                                className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                                <option value="replicaSet">Replica set (SOCKS5)</option>
+                                <option value="direct">Single host (direct)</option>
+                              </select>
+                              <p id="mongo-route-note" className="text-[11px] text-gray-500">
+                                {mongoRoute === 'replicaSet'
+                                  ? 'Reaches every server through the SSH server by its own name, follows failover, and allows TLS.'
+                                  : 'Forwards one port to the first host. No failover: writes fail if that server is or becomes a secondary. No TLS.'}
+                              </p>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1083,6 +1103,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
 
                       {redisTlsOverSsh && (
                         <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{REDIS_TLS_OVER_SSH}</p>
+                      )}
+                      {mongoRouteConflict && (
+                        <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{mongoRouteConflict}</p>
                       )}
 
                       {sslEnabled && (

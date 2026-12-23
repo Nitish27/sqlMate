@@ -6,7 +6,7 @@
 //! `CN=sqlmate-x509,OU=smoke,O=SQLMate Client`). Tests run at the same time, so each one that
 //! writes uses a database of its own, named `sqlmate_<test>`.
 use mongodb::bson::doc;
-use mongodb::options::{ClientOptions, Tls, TlsOptions};
+use mongodb::options::{ClientOptions, Socks5Proxy, Tls, TlsOptions};
 use mongodb::Client;
 use rustls::crypto::CryptoProvider;
 use serde_json::{json, Value};
@@ -14,7 +14,8 @@ use sqlmate_db_lib::core::connection_manager::ConnectionManager;
 use sqlmate_db_lib::core::document::{CollectionAction, CollectionKind, Topology};
 use sqlmate_db_lib::core::mongo_adapter;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
-use sqlmate_db_lib::core::ssh_tunnel::inspect_host_key;
+use sqlmate_db_lib::core::socks_bridge::{self, SocksBridge};
+use sqlmate_db_lib::core::ssh_tunnel::{inspect_host_key, SshSession};
 use sqlmate_db_lib::core::ConnectionConfig;
 use std::time::Duration;
 use uuid::Uuid;
@@ -375,4 +376,117 @@ async fn a_server_the_ssh_server_cannot_reach_is_named_in_the_error() {
     let error = connect(&manager, config(27090, closed), PASSWORD).await.unwrap_err().to_string();
     assert!(error.contains("mongo9:1") && error.contains("Host unreachable"), "{error}");
     assert!(error.ends_with("No server answered within 3 s. The SSH server could not open a connection to that address. Check the hosts and ports as the SSH server sees them."), "{error}");
+}
+
+/// The three-member set behind SSH (`smoke/mongo/init-rs.sh`). Its names exist only on Docker's
+/// internal network.
+const RS_HOSTS: &str = "mongo-rs1,mongo-rs2,mongo-rs3";
+const RS_CA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../smoke/mongo-rs-tls/ca.crt");
+
+/// The step-down test moves the primary; the other tests on the set wait for it.
+static REPLICA_SET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn replica_set_over_ssh(extra: Value) -> ConnectionConfig {
+    let mut settings = json!({ "host": RS_HOSTS, "port": 27017, "mongo": { "auth": "password", "options": "replicaSet=rs0" } });
+    settings.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    config(27017, through_ssh(settings).await)
+}
+
+/// A driver client of the test's own through a bridge over the smoke SSH server, for what the
+/// app does not offer: `hello` and step-down. Keep the bridge while using the client.
+async fn raw_client_over_ssh() -> (Client, SocksBridge) {
+    let bridge = socks_bridge::open(SshSession::open(&replica_set_over_ssh(json!({})).await).await.unwrap()).await.unwrap();
+    let mut options = ClientOptions::parse(format!("mongodb://sqlmate:{PASSWORD}@{RS_HOSTS}/?replicaSet=rs0")).await.unwrap();
+    options.server_selection_timeout = Some(Duration::from_secs(20));
+    options.socks5_proxy = Some(
+        Socks5Proxy::builder().host("127.0.0.1").port(bridge.port).authentication((bridge.username.clone(), bridge.password.clone())).build(),
+    );
+    (Client::with_options(options).unwrap(), bridge)
+}
+
+fn create_collection(db: &str, collection: &str) -> CollectionAction {
+    collection_action(json!({ "action": "create", "db": db, "collection": collection }))
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn the_replica_set_route_finds_every_member_and_follows_a_step_down() {
+    let _set = REPLICA_SET.lock().await;
+    let manager = ConnectionManager::new();
+    let id = connect(&manager, replica_set_over_ssh(json!({})).await, PASSWORD).await.unwrap();
+    assert_eq!(manager.document_driver(&id).await.unwrap().server().topology, Topology::ReplicaSet { name: "rs0".into() });
+    let db = "sqlmate_failover";
+    let _ = QueryEngine::apply_collection_action(&manager, &id, &collection_action(json!({ "action": "drop_database", "db": db }))).await;
+    QueryEngine::apply_collection_action(&manager, &id, &create_collection(db, "before")).await.unwrap();
+
+    let (raw, _bridge) = raw_client_over_ssh().await;
+    let hello = raw.database("admin").run_command(doc! { "hello": 1 }).await.unwrap();
+    let mut hosts: Vec<&str> = hello.get_array("hosts").unwrap().iter().filter_map(|host| host.as_str()).collect();
+    hosts.sort();
+    assert_eq!(hosts, ["mongo-rs1:27017", "mongo-rs2:27017", "mongo-rs3:27017"]);
+    let old_primary = hello.get_str("primary").unwrap().to_string();
+
+    // The primary closes its connections as it steps down, so the reply may be lost.
+    let _ = raw.database("admin").run_command(doc! { "replSetStepDown": 15, "secondaryCatchUpPeriodSecs": 5 }).await;
+    let started = std::time::Instant::now();
+    loop {
+        match QueryEngine::apply_collection_action(&manager, &id, &create_collection(db, "after")).await {
+            Ok(()) => break,
+            Err(error) if started.elapsed() < Duration::from_secs(30) => {
+                eprintln!("waiting for a new primary: {error}");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Err(error) => panic!("no write within 30 s of the step-down: {error}"),
+        }
+    }
+    let primary = raw.database("admin").run_command(doc! { "hello": 1 }).await.unwrap().get_str("primary").unwrap().to_string();
+    assert_ne!(primary, old_primary, "the write went to a new primary");
+    let names: Vec<String> = QueryEngine::mongo_collections(&manager, &id, db).await.unwrap().into_iter().map(|info| info.name).collect();
+    assert_eq!(names, ["after", "before"]);
+    QueryEngine::apply_collection_action(&manager, &id, &collection_action(json!({ "action": "drop_database", "db": db }))).await.unwrap();
+    manager.disconnect(&id).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn the_replica_set_is_out_of_reach_without_ssh() {
+    let manager = ConnectionManager::new();
+    let settings = json!({ "host": RS_HOSTS, "port": 27017, "mongo": { "auth": "password", "options": QUICK } });
+    let error = connect(&manager, config(27017, settings), PASSWORD).await.unwrap_err().to_string();
+    assert!(error.ends_with("No server answered within 3 s."), "{error}");
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn tls_through_the_bridge_checks_each_members_own_name() {
+    let _set = REPLICA_SET.lock().await;
+    let manager = ConnectionManager::new();
+    let id = connect(&manager, replica_set_over_ssh(json!({ "ssl_enabled": true, "ssl_ca_path": RS_CA })).await, PASSWORD).await.unwrap();
+    let databases = QueryEngine::get_databases(&manager, &id).await.unwrap();
+    assert!(databases.iter().any(|database| database == "admin"), "{databases:?}");
+    manager.disconnect(&id).await.unwrap();
+
+    // Another name for mongo-rs1, which its certificate does not hold.
+    let wrong = json!({
+        "host": "mongo-wrong-name", "ssl_enabled": true, "ssl_ca_path": RS_CA,
+        "mongo": { "auth": "password", "options": "directConnection=true&serverSelectionTimeoutMS=3000" }
+    });
+    let error = connect(&manager, replica_set_over_ssh(wrong).await, PASSWORD).await.unwrap_err().to_string();
+    assert!(error.contains(r#"certificate not valid for name "mongo-wrong-name""#), "{error}");
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn the_direct_route_reaches_the_first_member_only_and_refuses_tls() {
+    let _set = REPLICA_SET.lock().await;
+    let manager = ConnectionManager::new();
+    let direct = json!({ "mongo": { "auth": "password", "route": "direct" } });
+    let id = connect(&manager, replica_set_over_ssh(direct).await, PASSWORD).await.unwrap();
+    let databases = QueryEngine::get_databases(&manager, &id).await.unwrap();
+    assert!(databases.iter().any(|database| database == "admin"), "{databases:?}");
+    manager.disconnect(&id).await.unwrap();
+
+    let tls = json!({ "ssl_enabled": true, "ssl_ca_path": RS_CA, "mongo": { "auth": "password", "route": "direct" } });
+    let error = connect(&manager, replica_set_over_ssh(tls).await, PASSWORD).await.unwrap_err().to_string();
+    assert_eq!(error, mongo_adapter::TLS_OVER_FORWARD);
 }

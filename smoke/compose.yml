@@ -12,6 +12,38 @@ x-mongo: &mongo
     timeout: 20s
     retries: 60
 
+# A member of the three-member replica set behind SSH. TLS is preferred, not required, so the set
+# serves plain and TLS clients; one certificate names all three members.
+x-mongo-rs: &mongo-rs
+  image: mongo:9.0
+  entrypoint:
+    - sh
+    - /smoke/start.sh
+    - --tlsMode
+    - preferTLS
+    - --tlsCertificateKeyFile
+    - /certs/server.pem
+    - --tlsCAFile
+    - /certs/ca.crt
+    - --tlsAllowConnectionsWithoutCertificates
+  environment:
+    PORT: "27017"
+  volumes:
+    - ./mongo:/smoke:ro
+    - ./mongo-rs-tls:/certs:ro
+  tmpfs:
+    - /data/db
+  networks:
+    - mongo-internal
+  depends_on:
+    mongo-rs-certs:
+      condition: service_completed_successfully
+  healthcheck:
+    test: ["CMD", "mongosh", "--quiet", "--port", "27017", "--eval", "quit(db.runCommand({ ping: 1 }).ok ? 0 : 1)"]
+    interval: 2s
+    timeout: 10s
+    retries: 60
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -68,6 +100,10 @@ services:
     build: ./ssh
     ports:
       - "127.0.0.1:12222:22"
+    # The only way in to the replica set below.
+    networks:
+      - default
+      - mongo-internal
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
       interval: 2s
@@ -219,3 +255,45 @@ services:
       - ./mongo-tls:/certs
     ports:
       - "127.0.0.1:27091:27091"
+
+  # The certificate of the replica set behind SSH: a throwaway CA and one server certificate for
+  # mongo-rs1, mongo-rs2 and mongo-rs3, in mongo-rs-tls/. Runs once before the members start.
+  mongo-rs-certs:
+    image: mongo:9.0
+    entrypoint: ["sh", "/tools/make-certs.sh", "/certs", "DNS:mongo-rs1,DNS:mongo-rs2,DNS:mongo-rs3"]
+    volumes:
+      - ./mongo-tls/make-certs.sh:/tools/make-certs.sh:ro
+      - ./mongo-rs-tls:/certs
+
+  # Replica set rs0 with three members on a network this computer cannot reach and whose names it
+  # cannot resolve: the SSH tests reach it only through the ssh service. No published ports, on
+  # purpose. `mongo-wrong-name` is another name for mongo-rs1 that its certificate does not hold.
+  mongo-rs1:
+    <<: *mongo-rs
+    networks:
+      mongo-internal:
+        aliases:
+          - mongo-wrong-name
+    healthcheck:
+      test: ["CMD", "sh", "/smoke/init-rs.sh"]
+      interval: 2s
+      timeout: 30s
+      retries: 60
+    depends_on:
+      mongo-rs-certs:
+        condition: service_completed_successfully
+      mongo-rs2:
+        condition: service_healthy
+      mongo-rs3:
+        condition: service_healthy
+
+  mongo-rs2:
+    <<: *mongo-rs
+
+  mongo-rs3:
+    <<: *mongo-rs
+
+networks:
+  # No way out and no way in from this computer.
+  mongo-internal:
+    internal: true

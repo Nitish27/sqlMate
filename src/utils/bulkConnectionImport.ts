@@ -121,6 +121,8 @@ function parseMongoProfile(input: string): RowResult {
   const blocker = mongoFormBlocker({
     host, srv: mongo.srv, auth: mongo.auth, tls, clientPem: clientPem ?? '', user: username ?? '',
     mechanism: mongo.mechanism ?? '', options: mongo.options ?? '', database: database ?? '',
+    // Imported profiles have no SSH; it is set in the connection editor.
+    ssh: false, route: mongo.route ?? 'replicaSet',
   });
   if (blocker) return invalid(blocker);
   if (username && !visibleIdentifier(username)) return invalid('Use a valid MongoDB user.');

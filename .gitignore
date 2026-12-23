@@ -66,3 +66,5 @@ smoke/mongo-tls/*.srl
 smoke/mongo-tls/*.csr
 smoke/mongo-tls/*.cnf
 smoke/mongo-tls/san.txt
+# and the same script, for the replica set behind SSH
+smoke/mongo-rs-tls/

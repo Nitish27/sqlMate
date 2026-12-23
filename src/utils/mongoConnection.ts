@@ -28,7 +28,13 @@ export interface MongoForm {
   mechanism: string;
   options: string;
   database: string;
+  /** The connection goes through SSH. */
+  ssh: boolean;
+  route: MongoRoute;
 }
+
+/** The backend's rule, in its words: TLS over SSH only where the certificate is checked against the real host name. */
+const TLS_OVER_FORWARD = 'TLS over SSH is only possible with the Replica set route: in Single host mode the tunnel ends at localhost, so the certificate cannot be checked.';
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const VALUE_CHARACTERS = [...rules.valueCharacters].join(' ');
@@ -65,9 +71,18 @@ function hostError(host: string, srv: boolean): string | null {
 }
 
 /** Problems that last until the user changes something: the form says them at once and will not connect. */
+/** What the SSH route cannot do: the direct route forwards one port to localhost. */
+export function mongoRouteBlocker(form: MongoForm): string | null {
+  if (!form.ssh || form.route !== 'direct') return null;
+  if (form.srv) return 'SRV needs the Replica set route over SSH.';
+  return form.tls ? TLS_OVER_FORWARD : null;
+}
+
 export function mongoFormBlocker(form: MongoForm): string | null {
   const host = hostError(form.host, form.srv);
   if (host) return host;
+  const route = mongoRouteBlocker(form);
+  if (route) return route;
   if (form.auth === 'ldap' && !form.tls) return 'LDAP sends the password as plain text. Turn on TLS.';
   if (form.auth === 'x509' && !form.tls) return 'X.509 signs in with a client certificate over TLS. Turn on TLS.';
   return mongoOptionsError(form.options);
