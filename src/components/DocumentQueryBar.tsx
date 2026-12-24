@@ -26,12 +26,12 @@ const box = 'h-7 min-w-0 rounded border border-border bg-background px-2 font-mo
 const button = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded border border-border px-2 text-xs text-text-secondary hover:bg-surface hover:text-text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40';
 
 const FIELDS: { key: keyof QueryDraft; label: string; placeholder: string; className: string }[] = [
-  { key: 'filter', label: 'Filter', placeholder: '{ "status": "active" }', className: 'flex-[3]' },
-  { key: 'sort', label: 'Sort', placeholder: '{ "_id": 1 }', className: 'flex-1' },
-  { key: 'projection', label: 'Projection', placeholder: '{ "name": 1 }', className: 'flex-1' },
+  { key: 'filter', label: 'Filter', placeholder: '{ status: "active" }', className: 'flex-[3]' },
+  { key: 'sort', label: 'Sort', placeholder: '{ _id: 1 }', className: 'flex-1' },
+  { key: 'projection', label: 'Projection', placeholder: '{ name: 1 }', className: 'flex-1' },
 ];
 
-/** Filter, Sort and Projection as Extended JSON, the page size, and Find. Enter in a box finds. */
+/** Filter, Sort and Projection in mongosh syntax, the page size, and Find. Enter in a box finds. */
 export const DocumentQueryBar = ({ draft, pageSize, busy, error, conditionsOpen, onToggleConditions, onChange, onPageSize, onFind, onStop, onReset }: DocumentQueryBarProps) => {
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {

@@ -1,7 +1,8 @@
-import { BSON, Decimal128, Double, EJSON, Int32, Long, ObjectId, UUID } from 'bson';
+import { BSON, Decimal128, Double, Int32, Long, ObjectId, UUID } from 'bson';
 import type { Binary } from 'bson';
 import { packDocument, shellText, typeTag, type BsonDocument, type TypeTag } from './bsonView.ts';
 import type { SampleResult, ViewCell } from './documentTabs.ts';
+import { parseDocumentText } from './mongoShell.ts';
 import type { ApplyReport } from './mongoWrites.ts';
 
 /** Field names, and positions in arrays. */
@@ -544,40 +545,15 @@ export function documentTemplate(sample: SampleResult | undefined): BsonDocument
   return doc;
 }
 
-// Whole documents as text, until the console's shell parser exists (Task 7.1).
+// Whole documents as text, for the document editor.
 
-const YEAR_MS = { min: Date.UTC(1970, 0, 1), max: Date.UTC(10000, 0, 1) };
+/** A document as the document editor shows it, in mongosh syntax. */
+export const documentText = (doc: BsonDocument): string => shellText(doc, 2);
 
-/** Canonical Extended JSON, with plain numbers and dates where reading them back gives the same type. */
-function readable(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(readable);
-  if (value === null || typeof value !== 'object') return value;
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length === 1) {
-    const [[key, inner]] = entries;
-    if (key === '$numberInt') return Number(inner);
-    // A Double that holds a whole number stays marked: a bare `2` reads back as Int32.
-    if (key === '$numberDouble' && Number.isFinite(Number(inner)) && !Number.isInteger(Number(inner))) return Number(inner);
-    const millis = Number((inner as { $numberLong?: string } | null)?.$numberLong);
-    if (key === '$date' && millis >= YEAR_MS.min && millis < YEAR_MS.max) return { $date: new Date(millis).toISOString() };
-  }
-  return Object.fromEntries(entries.map(([key, item]) => [key, readable(item)]));
-}
-
-/** A document as the JSON editor shows it; `parseEditable` reads it back to the same BSON. */
-export function editableText(doc: BsonDocument): string {
-  return JSON.stringify(readable(EJSON.serialize(doc, { relaxed: false })), null, 2);
-}
-
-export function parseEditable(text: string): { value?: BsonDocument; error?: string } {
-  let value: unknown;
-  try {
-    value = EJSON.parse(text, { relaxed: false });
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
-  }
-  if (!isPlainObject(value)) return { error: 'Enter one document, such as { "name": "Lamp" }.' };
-  return { value };
+/** A document's text cannot show some values exactly; such a document is edited in the tree instead. */
+export function textEditProblem(doc: BsonDocument): string | null {
+  const back = parseDocumentText(documentText(doc));
+  return back.value && bsonEqual(back.value, doc) ? null : 'This document holds values its mongosh text cannot show exactly. Edit it in the tree view.';
 }
 
 // Unsaved changes per tab, so closing the tab can ask about them.

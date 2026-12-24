@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { BSON, BSONRegExp, Binary, Code, DBRef, Decimal128, Double, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp, UUID } from 'bson';
+import { BSON, BSONRegExp, Binary, Code, DBRef, Decimal128, Double, EJSON, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp, UUID } from 'bson';
 import { fromBase64, packDocument, READ_OPTIONS, type BsonDocument } from '../src/utils/bsonView.ts';
 import {
   addField, afterSave, applyChanges, bsonEqual, changedFields, cloneDocument, convertValue, currentDocument, deleteDocuments, documentTemplate, draftCount,
-  DraftError, editableText, editText, forgetEdits, insertDocument, jsonEditToChanges, keepDocument, NO_DRAFTS, notEditableReason, parseEdit,
-  parseEditable, removeField, renameField, replaceChanges, setValue, shardKeyOf, toChangeSet, updateInsert, writesExactly,
+  DraftError, documentText, editText, forgetEdits, insertDocument, jsonEditToChanges, keepDocument, NO_DRAFTS, notEditableReason, parseEdit,
+  removeField, renameField, replaceChanges, setValue, shardKeyOf, textEditProblem, toChangeSet, updateInsert, writesExactly,
   documentDraftCount, documentDraftTabs, draftPath, pathReason, setDocumentDrafts, viewCell,
   type DraftTarget,
 } from '../src/utils/documentDrafts.ts';
+import { parseDocumentText } from '../src/utils/mongoShell.ts';
 
 /** As the app reads documents: through BSON, numbers kept as typed wrappers. */
 const loaded = (doc: BsonDocument): BsonDocument => BSON.deserialize(BSON.serialize(doc), READ_OPTIONS);
@@ -237,16 +238,23 @@ test('the JSON editor text reads back as exactly the same BSON', () => {
     ts: new Timestamp({ t: 1, i: 2 }), code: new Code('x => x'), min: new MinKey(), max: new MaxKey(), nothing: null,
     nested: { list: [new Int32(1), new Double(1.5), { deep: 'yes' }] },
   });
-  const text = editableText(doc);
-  assert.match(text, /"int": 5,/);
-  assert.match(text, /"frac": 0\.25,/);
-  assert.match(text, /"whole": \{\s+"\$numberDouble": "2\.0"/);
-  assert.match(text, /"date": \{\s+"\$date": "2024-05-01T12:00:00\.000Z"/);
-  const back = parseEditable(text).value!;
+  const text = documentText(doc);
+  assert.match(text, /\n  int: Int32\(5\),/);
+  assert.match(text, /\n  frac: 0\.25,/);
+  assert.match(text, /\n  whole: Double\(2\),/);
+  assert.match(text, /\n  big: Long\("-9007199254740993"\),/);
+  assert.match(text, /\n  date: ISODate\("2024-05-01T12:00:00\.000Z"\),/);
+  const back = parseDocumentText(text).value!;
   assert.ok(bsonEqual(back, doc));
   assert.deepEqual(Object.keys(back), Object.keys(doc));
-  assert.match(parseEditable('[1, 2]').error!, /Enter one document/);
-  assert.ok(parseEditable('{ "a": ').error);
+  assert.equal(textEditProblem(doc), null);
+  // A BSON date past what a JavaScript Date holds reads as Invalid Date.
+  const far = EJSON.deserialize({ when: { $date: { $numberLong: '9000000000000000' } } }, { relaxed: false });
+  assert.match(textEditProblem({ _id: ID, ...far })!, /cannot show exactly/);
+  // js-bson leaves undefined out when it writes, so this one is checked as read, without a round trip.
+  assert.match(textEditProblem({ _id: ID, gone: undefined })!, /cannot show exactly/);
+  assert.match(parseDocumentText('[1, 2]').error!, /Enter one document/);
+  assert.ok(parseDocumentText('{ a: ').error);
 });
 
 test('values js-bson cannot write back exactly are not editable', () => {

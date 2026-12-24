@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { BSON, Double, EJSON, Int32, Long } from 'bson';
 import {
-  decodeDocuments, fromBase64, isIdSort, packDocument, pageDocuments, withDocument, parseQueryText, shellText, splitFrames, toBase64, typeTag,
+  decodeDocuments, fromBase64, isIdSort, packDocument, pageDocuments, withDocument, shellText, splitFrames, toBase64, typeTag,
 } from '../src/utils/bsonView.ts';
 
 const fixture: { ejson: unknown; shell: string }[] =
@@ -88,16 +88,6 @@ test('framed replies split into documents and decode with their header', () => {
   assert.deepEqual(reply.missing, [3]);
   assert.throws(() => splitFrames(bytes.subarray(0, bytes.length - 1)), /not valid BSON/);
   assert.throws(() => decodeDocuments(new Uint8Array()), /not valid BSON/);
-});
-
-test('query text is Extended JSON for now, and must be a document', () => {
-  assert.deepEqual(parseQueryText('', 'Filter'), { value: {} });
-  assert.deepEqual(parseQueryText('   ', 'Filter'), { value: {} });
-  const parsed = parseQueryText('{"b": -1, "a": {"$numberLong": "9007199254740993"}}', 'Sort');
-  assert.deepEqual(Object.keys(parsed.value!), ['b', 'a']);
-  assert.equal(shellText(parsed.value!.a), 'Long("9007199254740993")');
-  assert.match(parseQueryText('[1]', 'Filter').error!, /^Filter: enter a document/);
-  assert.match(parseQueryText('{a: 1', 'Filter').error!, /^Filter: /);
 });
 
 test('packed documents keep their field order and types', () => {

@@ -1,5 +1,5 @@
-import { Decimal128, Double, EJSON, Int32, Long, ObjectId, UUID } from 'bson';
-import type { BsonDocument } from './bsonView.ts';
+import { Decimal128, Double, Int32, Long, ObjectId, UUID } from 'bson';
+import { shellText, type BsonDocument } from './bsonView.ts';
 import type { FieldStats } from './documentTabs.ts';
 
 export type FilterOp =
@@ -174,29 +174,9 @@ export function filterDocument(rows: FilterCondition[], typeOf: (path: string[])
   return { value: Object.assign({}, ...parts) };
 }
 
-const YEAR_MS = { min: Date.UTC(1970, 0, 1), max: Date.UTC(10000, 0, 1) };
-
-/** Canonical Extended JSON with plain numbers and dates where reading them back gives the same value. */
-function readable(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(readable);
-  if (value === null || typeof value !== 'object') return value;
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length === 1) {
-    const [[key, inner]] = entries;
-    if (key === '$numberInt') return Number(inner);
-    if (key === '$numberDouble' && Number.isFinite(Number(inner))) return Number(inner);
-    const millis = Number((inner as { $numberLong?: string } | null)?.$numberLong);
-    if (key === '$date' && millis >= YEAR_MS.min && millis < YEAR_MS.max) return { $date: new Date(millis).toISOString() };
-  }
-  return Object.fromEntries(entries.map(([key, item]) => [key, readable(item)]));
-}
-
-/**
- * The text the Filter box gets. Int64 stays `{"$numberLong": "…"}`: as a bare number it would
- * lose digits past 2^53 when read back.
- */
+/** The text the Filter box gets: the filter in mongosh syntax, which reads back to the same values. */
 export function filterText(doc: BsonDocument): string {
-  return JSON.stringify(readable(EJSON.serialize(doc, { relaxed: false })));
+  return shellText(doc);
 }
 
 export function pathLabel(path: string[]): string {

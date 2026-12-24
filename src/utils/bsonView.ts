@@ -1,4 +1,4 @@
-import { BSON, EJSON } from 'bson';
+import { BSON } from 'bson';
 import type { Binary, BSONRegExp, BSONSymbol, Code, DBRef, Decimal128, Double, Int32, Long, ObjectId, Timestamp } from 'bson';
 
 /** A document as js-bson reads it with `promoteValues: false`: numbers stay typed wrappers. */
@@ -215,24 +215,6 @@ function text(value: unknown, indent: number, depth: number): string {
 /** A value as mongosh would write it, so it can be read back: `ObjectId("…")`, `Long("…")`, `Int32(3)`. `indent` 0 keeps it on one line. */
 export function shellText(value: unknown, indent = 0): string {
   return text(value, indent, 0);
-}
-
-/**
- * The text of a Filter, Sort or Projection box. Until the console's shell parser exists this is
- * canonical or relaxed Extended JSON; empty means `{}`.
- */
-export function parseQueryText(source: string, label: string): { value?: BsonDocument; error?: string } {
-  if (source.trim() === '') return { value: {} };
-  let value: unknown;
-  try {
-    value = EJSON.parse(source, { relaxed: false });
-  } catch (error) {
-    return { error: `${label}: ${error instanceof Error ? error.message : String(error)}` };
-  }
-  if (value === null || typeof value !== 'object' || Array.isArray(value) || bsonType(value) !== undefined) {
-    return { error: `${label}: enter a document, such as { "status": "active" }.` };
-  }
-  return { value: value as BsonDocument };
 }
 
 /** A sort's direction as a number, whatever its numeric type. */

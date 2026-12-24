@@ -15,19 +15,20 @@ import { DocumentFilterRow, newCondition, toConditions, type ConditionDraft } fr
 import { CellValueInspector, type InspectedCell } from './CellValueInspector';
 import { ColumnVisibilityPopover } from './ColumnVisibilityPopover';
 import { PendingChanges } from './PendingChanges';
-import { DocumentEditor, textEditProblem, type DocumentEditorTarget } from './DocumentEditor';
+import { DocumentEditor, type DocumentEditorTarget } from './DocumentEditor';
 import { DocumentConflictDialog } from './DocumentConflictDialog';
 import { useDocumentEdits } from '../hooks/useDocumentEdits';
 import {
-  decodeDocuments, isIdSort, packDocument, pageDocuments, parseQueryText, pathKey, shellText, typeTag, withDocument,
+  decodeDocuments, isIdSort, packDocument, pageDocuments, pathKey, shellText, typeTag, withDocument,
   type BsonDocument, type PageDocuments, type TypeTag,
 } from '../utils/bsonView';
 import {
   EDITABLE_TYPES, NEW_FIELD_TYPES, addField, changedFields, changedPaths, cloneDocument, convertValue, currentDocument, defaultValue,
   deleteDocuments, documentDraftTabs, documentTemplate, draftPath, insertDocument, isEditable, jsonEditToChanges, keepDocument, pathReason,
-  removeField, renameField, replaceChanges, setDocumentDrafts, setValue, shardKeyOf, updateInsert, viewCell,
+  removeField, renameField, replaceChanges, setDocumentDrafts, setValue, shardKeyOf, textEditProblem, updateInsert, viewCell,
   type DocumentDrafts, type DraftTarget, type InsertDraft,
 } from '../utils/documentDrafts';
+import { parseQueryText } from '../utils/mongoShell';
 import { filterDocument, filterText, sampledType } from '../utils/mongoFilter';
 import {
   DEFAULT_DOC_QUERY, DOCUMENT_VIEWS, badgeText, countText, currentPage, firstPage, goToPage, gridColumns, nextPage, pageCursor, previousPage,

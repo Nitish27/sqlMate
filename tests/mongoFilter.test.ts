@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Decimal128, Long, ObjectId } from 'bson';
-import { parseQueryText, shellText } from '../src/utils/bsonView.ts';
+import { shellText } from '../src/utils/bsonView.ts';
+import { parseQueryText } from '../src/utils/mongoShell.ts';
 import {
   FILTER_OPS, escapeRegex, filterDocument, filterText, parsePath, pathLabel, sampledType, typedValue, type FilterCondition,
 } from '../src/utils/mongoFilter.ts';
@@ -108,6 +109,9 @@ test('the Filter box gets text that reads back as the same filter', () => {
     row(['_id'], 'eq', '65a1b2c3d4e5f60718293a4b'), row(['at'], 'gte', '2024-01-02'), row(['big'], 'eq', '9007199254740993'), row(['n'], 'lt', '2.5'),
   ], path => ({ _id: 'ObjectId', at: 'Date', big: 'Int64' } as Record<string, string>)[path[0]]).value!;
   const text = filterText(doc);
+  assert.equal(text, shellText(doc));
+  assert.match(text, /_id: ObjectId\("65a1b2c3d4e5f60718293a4b"\)/);
+  assert.match(text, /big: Long\("9007199254740993"\)/);
   const back = parseQueryText(text, 'Filter');
   assert.equal(back.error, undefined);
   assert.equal(shellText(back.value), shellText(doc));

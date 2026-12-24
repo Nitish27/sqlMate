@@ -4,7 +4,8 @@ import { FileJson, X } from 'lucide-react';
 import Editor from './MonacoEditor';
 import { useDatabaseStore } from '../store/databaseStore';
 import type { BsonDocument } from '../utils/bsonView';
-import { bsonEqual, editableText, parseEditable } from '../utils/documentDrafts';
+import { documentText } from '../utils/documentDrafts';
+import { parseDocumentText } from '../utils/mongoShell';
 
 export interface DocumentEditorTarget {
   mode: 'edit' | 'insert';
@@ -20,22 +21,16 @@ interface DocumentEditorProps {
   onClose: () => void;
 }
 
-/** A document's text cannot show some values exactly; such a document is edited in the tree instead. */
-export function textEditProblem(doc: BsonDocument): string | null {
-  const back = parseEditable(editableText(doc));
-  return back.value && bsonEqual(back.value, doc) ? null : 'This document holds values its Extended JSON text cannot show exactly. Edit it in the tree view.';
-}
-
-/** One whole document as canonical Extended JSON. Applying puts the changes in the review; nothing is saved here. */
+/** One whole document in mongosh syntax. Applying puts the changes in the review; nothing is saved here. */
 export const DocumentEditor = ({ target, onApply, onClose }: DocumentEditorProps) => {
   const theme = useDatabaseStore(state => state.resolvedTheme);
   const appearance = useDatabaseStore(state => state.appearanceSettings.sqlEditor);
-  const initial = useMemo(() => editableText(target.doc), [target.doc]);
+  const initial = useMemo(() => documentText(target.doc), [target.doc]);
   const [text, setText] = useState(initial);
   const [error, setError] = useState<string | null>(null);
 
   const apply = () => {
-    const parsed = parseEditable(text);
+    const parsed = parseDocumentText(text);
     if (!parsed.value) {
       setError(parsed.error ?? 'Enter one document.');
       return;
@@ -62,7 +57,7 @@ export const DocumentEditor = ({ target, onApply, onClose }: DocumentEditorProps
             <div className="min-w-0 flex-1">
               <Dialog.Title className="text-base font-semibold">{target.title}</Dialog.Title>
               <Dialog.Description className="mt-1 text-xs text-text-secondary">
-                Canonical Extended JSON: whole-number Doubles keep {'{"$numberDouble": …}'}, Int64 values {'{"$numberLong": …}'}, so every type stays as it is.
+                mongosh syntax: Int32(5), Double(2), Long("…"), ISODate("…") and the other constructors keep every type as it is; a plain 5 is an Int32 and 2.5 a Double.
                 {target.mode === 'edit' ? ' Only the fields you change are saved; field order stays as on the server.' : ' Leave out _id and the server adds an ObjectId.'}
               </Dialog.Description>
             </div>
