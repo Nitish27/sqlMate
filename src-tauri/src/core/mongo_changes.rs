@@ -33,7 +33,9 @@ const RENAME_IN_ARRAY: &str = "Fields inside arrays cannot be renamed. Edit the 
 const ATTEMPT_ONLY: &str = "Attempt edit is only for time-series collections.";
 const CAPPED_DELETES: &str = "MongoDB 4.4 does not delete documents from a capped collection.";
 
-const ATTEMPTED: &str = "Time-series collections take only some changes, and which depends on the server version. Edits go as updateMany, the only update they take, matched by _id. The server decides; its answer is shown after saving.";
+const TIME_SERIES_EDITS: &str = "Time-series documents cannot be changed here: MongoDB refuses updates that find a document by _id. Insert or delete documents instead.";
+
+const ATTEMPTED: &str = "Time-series collections take only inserts and deletes here, and servers before 7.0 refuse some deletes. The server decides; its answer is shown after saving.";
 const OVERWRITE: &str = "Overwrite: documents are found by _id alone, so these changes replace what others saved to the same fields since you loaded them.";
 const CAPPED_SIZE: &str = "MongoDB 4.4 and 5.0 refuse changes that alter a capped document's size.";
 const SHORTENED: &str = "Values longer than 2,000 characters are shortened here; they are saved whole.";
@@ -50,9 +52,8 @@ pub enum Update {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// `edit` is the edit's position in the change set; `target` finds the document by `_id` and
-    /// shard key alone, to tell a conflict from a deleted document. `many` for time series, which
-    /// refuse `updateOne`.
-    Update { edit: usize, target: Document, filter: Document, update: Update, many: bool },
+    /// shard key alone, to tell a conflict from a deleted document.
+    Update { edit: usize, target: Document, filter: Document, update: Update },
     InsertMany(Vec<Document>),
     DeleteMany { filter: Document, count: usize },
 }
@@ -376,14 +377,12 @@ fn plan_edit(index: usize, edit: &DocEdit, info: &CollectionInfo, wire_max: i32,
 
     let mut statement = Statement::default();
     let found: Vec<String> = target.iter().map(|(name, value)| printer.entry(name, value)).collect();
-    let many = info.kind == CollectionKind::TimeSeries;
-    let call = if many { "updateMany" } else { "updateOne" };
-    statement.push(&format!("db.getCollection({}).{call}(\n  {{ {}", quote(&info.name), found.join(", ")), false);
+    statement.push(&format!("db.getCollection({}).updateOne(\n  {{ {}", quote(&info.name), found.join(", ")), false);
     for guard in guards {
         statement.push(&format!(", {guard}"), true);
     }
     statement.push(&format!(" }},\n  {update_text}\n)"), false);
-    Ok((Step::Update { edit: index, target, filter, update, many }, statement))
+    Ok((Step::Update { edit: index, target, filter, update }, statement))
 }
 
 fn plan_deletes(deletes: &[DocDelete], info: &CollectionInfo, printer: &mut Printer) -> Result<Vec<(Step, Statement)>> {
@@ -437,6 +436,10 @@ pub fn plan(set: &DocChangeSet, info: &CollectionInfo, server: &ServerInfo) -> R
     if let Some(reason) = &info.read_only {
         if !(time_series && set.attempt) {
             bail!("{reason}");
+        }
+        // 7.0 to 9.0 refuse an update unless it filters on the metaField alone.
+        if !set.edits.is_empty() {
+            bail!(TIME_SERIES_EDITS);
         }
         warnings.push(ATTEMPTED.to_string());
     }
@@ -582,7 +585,6 @@ mod tests {
                 target: doc! { "_id": oid() },
                 filter: doc! { "_id": oid(), "qty": 5 },
                 update: Update::Operators(doc! { "$set": { "qty": 6 } }),
-                many: false,
             }]
         );
         assert_eq!(text(&display.statements[0]), "use shop");
@@ -748,7 +750,6 @@ mod tests {
                 target: doc! { "_id": oid(), "region": "eu" },
                 filter: doc! { "_id": oid(), "region": "eu", "qty": 1 },
                 update: Update::Operators(doc! { "$set": { "qty": 2 } }),
-                many: false,
             }
         );
         assert_eq!(guards(&display.statements[1]), [", qty: Int32(1)"]);
@@ -785,17 +786,26 @@ mod tests {
         }
         let series = CollectionInfo {
             kind: CollectionKind::TimeSeries,
-            read_only: Some("Time-series collections are read-only. Use Attempt edit to try a change.".into()),
+            read_only: Some("Time-series collections are read-only. Use Attempt edit to insert or delete documents.".into()),
             ..info()
         };
         let mut set = changes(vec![edit(vec![set(&["a"], None, 1)])]);
-        assert_eq!(refused(&set, &series, 25), "Time-series collections are read-only. Use Attempt edit to try a change.");
+        assert_eq!(refused(&set, &series, 25), "Time-series collections are read-only. Use Attempt edit to insert or delete documents.");
+        set.attempt = true;
+        assert_eq!(
+            refused(&set, &series, 25),
+            "Time-series documents cannot be changed here: MongoDB refuses updates that find a document by _id. Insert or delete documents instead."
+        );
+        assert_eq!(refused(&set, &info(), 25), "Attempt edit is only for time-series collections.");
+
+        let mut set = changes(vec![]);
+        set.inserts = vec![packed(doc! { "t": 1, "v": 2 })];
+        set.deletes = vec![DocDelete { id: packed(doc! { "_id": 7 }), shard_key: None }];
+        assert_eq!(refused(&set, &series, 25), "Time-series collections are read-only. Use Attempt edit to insert or delete documents.");
         set.attempt = true;
         let (steps, display) = plan(&set, &series, &server(25)).unwrap();
-        assert!(matches!(steps[..], [Step::Update { many: true, .. }]));
-        assert!(text(&display.statements[1]).starts_with("db.getCollection(\"orders\").updateMany(\n"));
-        assert!(display.warnings.iter().any(|warning| warning.starts_with("Time-series collections take only some changes")));
-        assert_eq!(refused(&set, &info(), 25), "Attempt edit is only for time-series collections.");
+        assert!(matches!(steps[..], [Step::InsertMany(_), Step::DeleteMany { .. }]));
+        assert!(display.warnings.iter().any(|warning| warning.starts_with("Time-series collections take only inserts and deletes")));
     }
 
     #[test]

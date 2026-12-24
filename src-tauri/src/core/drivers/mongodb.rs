@@ -271,12 +271,10 @@ impl DocumentDriver for MongoDb {
         // No transaction: it would need a replica set, and capped and time-series collections refuse one.
         for step in steps {
             match step {
-                mongo_changes::Step::Update { edit, target, filter, update, many } => {
-                    let result = match (update, many) {
-                        (Update::Operators(update), false) => collection.update_one(filter, update).await,
-                        (Update::Pipeline(stages), false) => collection.update_one(filter, stages).await,
-                        (Update::Operators(update), true) => collection.update_many(filter, update).await,
-                        (Update::Pipeline(stages), true) => collection.update_many(filter, stages).await,
+                mongo_changes::Step::Update { edit, target, filter, update } => {
+                    let result = match update {
+                        Update::Operators(update) => collection.update_one(filter, update).await,
+                        Update::Pipeline(stages) => collection.update_one(filter, stages).await,
                     };
                     let (status, message) = match result {
                         Ok(result) if result.matched_count > 0 => (EditStatus::Applied, None),

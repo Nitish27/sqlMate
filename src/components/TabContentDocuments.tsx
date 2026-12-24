@@ -119,6 +119,7 @@ const forgetClosedTabs = () => {
 };
 
 const NO_ID = 'This document has no _id, so it cannot be edited.';
+const TIME_SERIES_FIELDS = 'Time-series values are read-only: MongoDB refuses changes to a document found by _id. Insert or delete documents instead.';
 const menuItemClass = 'flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-[#094771] focus:text-white cursor-default rounded-sm data-[disabled]:opacity-40';
 const menuClass = 'min-w-[180px] bg-[#252526] border border-[#454545] rounded-md overflow-hidden p-1 shadow-xl z-[110]';
 
@@ -482,8 +483,12 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
     : projected ? 'Clear the projection to edit.'
     : null;
 
+  /** Why fields cannot be changed when documents can still be inserted and deleted. */
+  const fieldsLocked = readOnly ?? (timeSeries ? TIME_SERIES_FIELDS : null);
+
   const isDeleted = (index: number) => { const id = rows[index]?.id; return !!id && drafts.deletes.has(id); };
   const documentReason = (index: number) => readOnly ?? (rows[index]?.id ? null : NO_ID);
+  const fieldReason = (index: number) => fieldsLocked ?? documentReason(index);
 
   /** A loaded document to change, from the page when it has it. */
   const targetNow = (index: number): DraftTarget | null => {
@@ -521,7 +526,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
     edits.change(current => update(current, currentDocument(current.edits.get(target.id), target.original)), { quiet });
 
   const editCell = async (index: number, field: string) => {
-    if (readOnly || isDeleted(index)) return;
+    if (fieldsLocked || isDeleted(index)) return;
     const blocked = pathReason([field]);
     if (blocked) {
       void inspect(index, field);
@@ -648,6 +653,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
 
   const treeEditing: TreeEditing = {
     reason: documentReason,
+    fieldReason,
     pathReason: path => pathReason(path),
     deleted: isDeleted,
     changed: index => {
@@ -667,10 +673,11 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
   const cardActions = (index: number) => {
     if (readOnly) return null;
     const reason = documentReason(index);
+    const locked = fieldReason(index);
     if (isDeleted(index)) return <button type="button" className={smallButton} onClick={() => keepRow(index)}><RotateCcw size={11} />Keep</button>;
     return (
       <>
-        <button type="button" className={smallButton} disabled={!!reason} title={reason ?? undefined} onClick={() => void openEditor(index)}><Pencil size={11} />Edit</button>
+        <button type="button" className={smallButton} disabled={!!locked} title={locked ?? undefined} onClick={() => void openEditor(index)}><Pencil size={11} />Edit</button>
         <button type="button" className={smallButton} disabled={!!reason} title={reason ?? undefined} onClick={() => void cloneRow(index)}><Copy size={11} />Clone</button>
         <button type="button" className={smallButton} disabled={!!reason} title={reason ?? undefined} onClick={() => void deleteRows([index])}><Trash2 size={11} />Delete</button>
       </>
@@ -688,7 +695,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
     const cell = displayRows[index]?.fields.find(item => item.name === field);
     const deleted = isDeleted(index);
     const blocked = documentReason(index) ?? (deleted ? 'Deleted when you save.' : null);
-    const fieldBlocked = blocked ?? pathReason([field]);
+    const fieldBlocked = fieldReason(index) ?? blocked ?? pathReason([field]);
     const structure = cell?.kind === 'Object' || cell?.kind === 'Array';
     const many = selected.has(index) ? deletable.length : 1;
     return (
@@ -710,7 +717,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
         </ContextMenu.Sub>
         <MenuItem icon={Eraser} label="Remove field" blocked={fieldBlocked ?? (cell ? null : 'This document has no such field.')} onSelect={() => void removeCell(index, field)} />
         <ContextMenu.Separator className="my-1 h-px bg-[#454545]" />
-        <MenuItem icon={FileJson} label="Edit document as JSON" blocked={blocked} onSelect={() => void openEditor(index)} />
+        <MenuItem icon={FileJson} label="Edit document as JSON" blocked={fieldReason(index) ?? blocked} onSelect={() => void openEditor(index)} />
         <MenuItem icon={Copy} label="Clone document" blocked={blocked} onSelect={() => void cloneRow(index)} />
         {deleted
           ? <MenuItem icon={RotateCcw} label="Keep document" onSelect={() => keepRow(index)} />
@@ -819,7 +826,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
         <DocumentGrid label={label} rows={displayRows} columns={columns} hiddenColumns={hiddenColumns} selected={selected}
           onSelect={select} headerBadge={badge} rowState={rowState}
           onOpenNested={openNested} onInspect={(index, field) => void inspect(index, field)}
-          onEdit={readOnly ? undefined : (index, field) => void editCell(index, field)}
+          onEdit={fieldsLocked ? undefined : (index, field) => void editCell(index, field)}
           editing={cellEdit} onCommitEdit={commitCell} onCancelEdit={() => setCellEdit(null)}
           onCellMenu={(index, field) => setMenuCell({ index, field })} menu={readOnly ? undefined : cellMenu()}
           onDeleteKey={readOnly || deletable.length === 0 ? undefined : () => void deleteRows(deletable)} />
@@ -880,7 +887,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
         )}
         {timeSeries && !safe && (
           <button type="button" className={toolButton} aria-pressed={attempt} onClick={() => setAttempt(!attempt)}
-            title="MongoDB limits changes to time-series documents, differently in each version. Attempt edit sends what the review shows and reports the server's answer.">
+            title="Insert and delete time-series documents. MongoDB refuses changes to a document found by _id, so values stay read-only. The server's answer is shown after saving.">
             {attempt ? 'Stop attempting edits' : 'Attempt edit'}
           </button>
         )}

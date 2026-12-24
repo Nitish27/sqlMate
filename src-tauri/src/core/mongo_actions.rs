@@ -14,7 +14,7 @@ const SYSTEM_CHANGE: &str = "SQLMate does not change system collections.";
 const CAPPED_DELETES: i32 = 13;
 
 const VIEW_READ_ONLY: &str = "Views are read-only.";
-const TIME_SERIES_READ_ONLY: &str = "Time-series collections are read-only. Use Attempt edit to try a change.";
+const TIME_SERIES_READ_ONLY: &str = "Time-series collections are read-only. Use Attempt edit to insert or delete documents.";
 const SYSTEM_READ_ONLY: &str = "System collections are read-only.";
 const BUCKET_READ_ONLY: &str = "GridFS buckets are read-only in this version.";
 const ENCRYPTED_READ_ONLY: &str = "Queryable Encryption collections are read-only in SQLMate.";

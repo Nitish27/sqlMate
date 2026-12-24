@@ -22,7 +22,7 @@ const listing: CollectionInfo[] = [
   collection('system.views', { readOnly: 'System collections are read-only.' }),
   collection('orders', { shardKey: ['region', '_id'] }),
   collection('fs.chunks', { bucket: 'fs', readOnly: 'GridFS buckets are read-only in this version.' }),
-  collection('metrics', { kind: 'timeSeries', readOnly: 'Time-series collections are read-only. Use Attempt edit to try a change.' }),
+  collection('metrics', { kind: 'timeSeries', readOnly: 'Time-series collections are read-only. Use Attempt edit to insert or delete documents.' }),
   collection('system.buckets.metrics', { readOnly: 'System collections are read-only.' }),
   collection('fs.files', { bucket: 'fs', readOnly: 'GridFS buckets are read-only in this version.' }),
   collection('log', { capped: true }),

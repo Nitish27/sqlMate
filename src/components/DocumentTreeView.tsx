@@ -21,8 +21,10 @@ type Flat =
 
 /** Editing in the tree. Paths are as the tree has them: array positions as text. */
 export interface TreeEditing {
-  /** Why a document cannot be edited, or null when it can. */
+  /** Why a document cannot be cloned or deleted, or null when it can. */
   reason: (index: number) => string | null;
+  /** Why a document's fields cannot be changed, or null when they can. */
+  fieldReason: (index: number) => string | null;
   /** Why a field cannot be changed, or null. */
   pathReason: (path: string[]) => string | null;
   deleted: (index: number) => boolean;
@@ -213,6 +215,7 @@ export const DocumentTreeView = ({ label, rows, documents, first, opening, onOpe
   const render = (item: Flat) => {
     const row = rows[item.index];
     const reason = editing ? editing.reason(item.index) : 'This view cannot edit documents.';
+    const fieldReason = editing ? editing.fieldReason(item.index) : reason;
     const deleted = editing?.deleted(item.index) ?? false;
     if (item.type === 'root') {
       const doc = documents?.documents.get(item.index);
@@ -237,9 +240,9 @@ export const DocumentTreeView = ({ label, rows, documents, first, opening, onOpe
                 <button type="button" className={linkButton} onClick={() => editing.onRestoreDocument(item.index)}><RotateCcw size={11} className="mr-1 inline" />Keep</button>
               ) : (
                 <>
-                  <button type="button" className={iconButton} disabled={!!reason} title={reason ?? 'Add a field'} aria-label={`Add a field to document ${number}`}
+                  <button type="button" className={iconButton} disabled={!!fieldReason} title={fieldReason ?? 'Add a field'} aria-label={`Add a field to document ${number}`}
                     onClick={() => startAdd(item.index, [], pathKey([]), false)}><Plus size={12} /></button>
-                  <button type="button" className={iconButton} disabled={!!reason} title={reason ?? 'Edit as JSON'} aria-label={`Edit document ${number} as JSON`}
+                  <button type="button" className={iconButton} disabled={!!fieldReason} title={fieldReason ?? 'Edit as JSON'} aria-label={`Edit document ${number} as JSON`}
                     onClick={() => editing.onEditDocument(item.index)}><FileJson size={12} /></button>
                   <button type="button" className={iconButton} disabled={!!reason} title={reason ?? 'Clone'} aria-label={`Clone document ${number}`}
                     onClick={() => editing.onCloneDocument(item.index)}><Copy size={12} /></button>
@@ -281,7 +284,7 @@ export const DocumentTreeView = ({ label, rows, documents, first, opening, onOpe
     }
     const whole = (trees.get(item.index) ?? EMPTY).full.has(tree.key);
     const long = !tree.expandable && tree.text.length > 80;
-    const blocked = reason ?? (deleted ? 'Deleted when you save.' : null) ?? editing?.pathReason(tree.path) ?? null;
+    const blocked = fieldReason ?? (deleted ? 'Deleted when you save.' : null) ?? editing?.pathReason(tree.path) ?? null;
     const parentValue = valueAt(item.index, tree.path.slice(0, -1));
     const inArray = Array.isArray(parentValue);
     const value = valueAt(item.index, tree.path);

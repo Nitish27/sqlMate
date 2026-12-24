@@ -1129,7 +1129,7 @@ async fn views_are_refused_and_time_series_answer_only_when_attempted_on_every_s
             let key = loaded.get("_id").unwrap().clone();
             let meta = one_edit(db, "metrics", key.clone(), json!([{ "op": "set", "path": ["m"], "original": pv(1), "value": pv(2) }]));
             let refused = QueryEngine::mongo_apply_changes(&manager, &id, &meta).await.unwrap_err().to_string();
-            assert_eq!(refused, "Time-series collections are read-only. Use Attempt edit to try a change.", "{name}");
+            assert_eq!(refused, "Time-series collections are read-only. Use Attempt edit to insert or delete documents.", "{name}");
             let attempt = |mut set: DocChangeSet| {
                 set.attempt = true;
                 set
@@ -1137,14 +1137,15 @@ async fn views_are_refused_and_time_series_answer_only_when_attempted_on_every_s
             let measurement = one_edit(db, "metrics", key.clone(), json!([{ "op": "set", "path": ["v"], "original": pv(1), "value": pv(5) }]));
             let insert = change_set(db, "metrics", json!({ "inserts": [packed(doc! { "t": DateTime::now(), "m": 3, "v": 3 }).0] }));
             let delete = change_set(db, "metrics", json!({ "deletes": [{ "id": pid(key.clone()) }] }));
-            // What 7.0, 8.0 and 9.0 answer: updates must filter on the metaField alone, so an edit
-            // found by _id is refused whatever it changes; inserts and deletes by _id go through.
+            // 7.0, 8.0 and 9.0 refuse an update unless it filters on the metaField alone, so an edit
+            // found by _id fails whatever it changes. The planner refuses edits before sending
+            // anything; inserts and deletes by _id go through.
             for set in [meta, measurement] {
-                let report = QueryEngine::mongo_apply_changes(&manager, &id, &attempt(set)).await.unwrap();
-                assert_eq!(statuses(&report), [EditStatus::Failed], "{name}");
-                let message = report.edits[0].message.as_deref().unwrap();
-                assert!(message.contains("not the metaField 'm'"), "{name}: {message}");
+                let refused = QueryEngine::mongo_apply_changes(&manager, &id, &attempt(set)).await.unwrap_err().to_string();
+                assert!(refused.starts_with("Time-series documents cannot be changed here"), "{name}: {refused}");
             }
+            let error = metrics.update_many(doc! { "_id": key.clone() }, doc! { "$set": { "v": 5 } }).await.unwrap_err().to_string();
+            assert!(error.contains("not the metaField 'm'"), "{name}: the server still refuses updates by _id: {error}");
             let report = QueryEngine::mongo_apply_changes(&manager, &id, &attempt(insert)).await.unwrap();
             assert_eq!((report.inserted.len(), report.failures.len()), (1, 0), "{name}");
             let report = QueryEngine::mongo_apply_changes(&manager, &id, &attempt(delete)).await.unwrap();
