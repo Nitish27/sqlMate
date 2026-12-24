@@ -29,7 +29,10 @@ import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useWorkspaceRecovery } from "./hooks/useWorkspaceRecovery";
 import { useTransactionEvents } from "./hooks/useTransactionEvents";
 import { useTransactionStore } from "./store/transactionStore";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+
+// The MongoDB console brings its operator and stage lists; they load with the first console.
+const MongoConsole = lazy(() => import("./components/MongoConsole").then(module => ({ default: module.MongoConsole })));
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { ActionReviewDialog } from './components/ActionReviewDialog';
 import { getReview } from './utils/actionReview';
@@ -243,9 +246,12 @@ function App() {
                                     return <TabContentQuery id={tab.id} initialQuery={tab.query} connectionId={tab.connectionId} />;
                                   case 'redisConsole':
                                     return <RedisConsole id={tab.id} connectionId={tab.connectionId} />;
-                                  // The MongoDB console arrives later in v0.24.
                                   case 'mongoConsole':
-                                    return null;
+                                    return (
+                                      <Suspense fallback={<div role="status" className="flex h-full items-center justify-center text-xs text-text-muted">Loading console...</div>}>
+                                        <MongoConsole id={tab.id} connectionId={tab.connectionId} />
+                                      </Suspense>
+                                    );
                                 }
                               })()}
                             </div>

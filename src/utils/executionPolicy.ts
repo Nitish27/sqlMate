@@ -4,6 +4,7 @@ import type { CreateTable, StructureChangeSet } from './structureEdits';
 import { bytesDisplay, redisOperationDatabase, type KeyAction, type KeyChangeSet } from './redisKeys';
 import type { CollectionAction } from './mongoCollections';
 import type { DocChangeSet } from './documentDrafts';
+import type { WireStatement } from './mongoShell';
 import { useDatabaseStore } from '../store/databaseStore';
 import { connectionIdentity } from './connectionClarity';
 import { requestReview } from './actionReview';
@@ -20,7 +21,9 @@ export type ExecutionOperation =
   | { kind: 'key_action'; payload: KeyAction }
   | { kind: 'redis_command'; payload: { db: number; line: string } }
   | { kind: 'collection_action'; payload: CollectionAction }
-  | { kind: 'document_changes'; payload: DocChangeSet };
+  | { kind: 'document_changes'; payload: DocChangeSet }
+  /** A console statement as `toWire` packs it, on the database it runs on. */
+  | { kind: 'mongo_statement'; payload: { db: string; statement: WireStatement } };
 
 function keyActionSummary(action: KeyAction): string {
   if (action.action === 'create') return `Create key: ${bytesDisplay(action.key)}`;
@@ -50,7 +53,7 @@ export async function requestExecutionApproval(
     const connection = useDatabaseStore.getState().savedConnections.find(item => item.id === connectionId);
     // Redis and MongoDB requests name their own database; the connection's is only the sidebar's default.
     const ownDatabase = redisOperationDatabase(operation)
-      ?? (operation.kind === 'collection_action' || operation.kind === 'document_changes' ? operation.payload.db : null);
+      ?? (operation.kind === 'collection_action' || operation.kind === 'document_changes' || operation.kind === 'mongo_statement' ? operation.payload.db : null);
     const target = connection ? connectionIdentity({ ...connection, database: ownDatabase ?? database }).description : database;
     const details = reviewDetails !== undefined ? reviewDetails
       : operation.kind === 'sql' ? operation.payload
@@ -63,9 +66,10 @@ export async function requestExecutionApproval(
       : operation.kind === 'redis_command' ? operation.payload.line
       : operation.kind === 'collection_action' ? `${operation.payload.action.replace('_', ' ')}: ${operation.payload.db}${'collection' in operation.payload ? `.${operation.payload.collection}` : ''}`
       : operation.kind === 'document_changes' ? `Change documents: ${operation.payload.db}.${operation.payload.collection}`
+      : operation.kind === 'mongo_statement' ? 'Console statement'
       : `${operation.kind === 'csv_import' ? 'Import CSV' : 'Import SQL'}: ${String(operation.payload.file_path || '')}`;
     if (await requestReview({ title: 'Review database operation', description: target, details,
-      actions: [{ id: 'run', label: operation.kind === 'sql' || operation.kind === 'redis_command' ? action : 'Approve operation' }],
+      actions: [{ id: 'run', label: operation.kind === 'sql' || operation.kind === 'redis_command' || operation.kind === 'mongo_statement' ? action : 'Approve operation' }],
     }) !== 'run') {
       throw new Error('Execution cancelled');
     }

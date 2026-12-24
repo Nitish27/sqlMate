@@ -14,7 +14,7 @@ use crate::core::ai_review::{self, AiAction, AiReviewPreview, FailedAiQuery};
 use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
-use crate::core::document::{ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult};
+use crate::core::document::{ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo};
 use crate::core::mongo_console::{self, ConsoleRequest as MongoConsoleRequest, StatementClass};
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation, SafetyMode};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
@@ -886,6 +886,13 @@ async fn mongo_documents(
         .await
         .map(tauri::ipc::Response::new)
         .map_err(|e| e.to_string())
+}
+
+/// The server a MongoDB connection signed in to, for the console's completion.
+#[tauri::command]
+async fn mongo_server_info(state: State<'_, AppState>, connection_id: Uuid) -> Result<ServerInfo, String> {
+    let driver = state.connection_manager.document_driver(&connection_id).await.map_err(|e| e.to_string())?;
+    Ok(driver.server())
 }
 
 /// Read-only and offline: what the console confirms before a statement runs.
@@ -1811,6 +1818,7 @@ pub fn run() {
             redis_classify,
             redis_run_command,
             redis_command_docs,
+            mongo_server_info,
             mongo_classify,
             mongo_run_statement,
             mongo_more,

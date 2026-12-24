@@ -23,7 +23,7 @@ import { documentDraftCount, setDocumentDrafts } from '../utils/documentDrafts';
 import { newBulkConnectionProfiles, type BulkConnectionProfile } from '../utils/bulkConnectionImport';
 import type { MongoSettings } from '../utils/mongoConnection';
 import type { CollectionInfo } from '../utils/mongoCollections';
-import { documentsTab, findDocumentsTab } from '../utils/documentTabs';
+import { DEFAULT_DOC_QUERY, documentsTab, findDocumentsTab, type DocQuery } from '../utils/documentTabs';
 import { connectionTargetChanged, connectionTargetFingerprint } from '../utils/connectionTarget';
 import { parseSavedQueries, upsertSavedQuery, renameSavedQuery, removeSavedQuery, type SavedQuery } from '../utils/savedQueries';
 import { tablePageCache } from '../utils/tablePageCache';
@@ -370,7 +370,8 @@ interface DatabaseState {
   fetchMongoDatabases: (id: string) => Promise<void>;
   fetchMongoCollections: (id: string, db: string) => Promise<void>;
   /** Opens the collection's documents tab, or focuses it, and makes its database the current one. */
-  openCollection: (connectionId: string, db: string, collection: string) => Promise<void>;
+  /** `query` sets the tab's filter, sort and projection, as Open in document view does. */
+  openCollection: (connectionId: string, db: string, collection: string, query?: Partial<DocQuery>) => Promise<void>;
   toggleSidebarSetting: (connId: string, setting: keyof SidebarSettings) => void;
   setSidebarSchema: (connId: string, schema: string) => void;
   togglePinnedItem: (connId: string, itemName: string) => void;
@@ -1016,12 +1017,14 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   // One documents tab per collection. It carries its own database, so the switch that follows only moves the toolbar.
-  openCollection: async (connectionId, db, collection) => {
+  openCollection: async (connectionId, db, collection, query) => {
     if (get().activeConnectionId !== connectionId) get().selectConnection(connectionId);
     set((state) => ({ mongoSelection: { ...state.mongoSelection, [connectionId]: { db, collection } } }));
     const existing = findDocumentsTab(get().tabs, connectionId, db, collection);
+    // The query is set before the tab shows, since a documents tab reads it when it opens.
+    if (existing && query) get().updateTab(existing.id, { docQuery: { ...DEFAULT_DOC_QUERY, ...existing.docQuery, ...query } });
     if (existing) get().setActiveTabId(existing.id);
-    else get().openTab(documentsTab(connectionId, db, collection));
+    else get().openTab({ ...documentsTab(connectionId, db, collection), ...(query ? { docQuery: { ...DEFAULT_DOC_QUERY, ...query } } : {}) });
     await get().setActiveDatabase(db);
   },
 
