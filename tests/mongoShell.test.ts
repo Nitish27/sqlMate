@@ -4,7 +4,8 @@ import test from 'node:test';
 import { BSON, EJSON } from 'bson';
 import { shellText } from '../src/utils/bsonView.ts';
 import {
-  parseConsole, parseDocumentText, parseIsoDate, parseQueryText, parseValue, ShellParseError, statementAt, type Statement,
+  COLLECTION_METHODS, DATABASE_METHODS, FIND_CHAIN, parseConsole, parseDocumentText, parseIsoDate, parseQueryText, parseValue,
+  ShellParseError, statementAt, toWire, type Statement,
 } from '../src/utils/mongoShell.ts';
 
 const fixture: { ejson: unknown; shell: string }[] =
@@ -200,7 +201,7 @@ test('console statements: every root form, method and chain', () => {
     'find()', 'findOne()', 'aggregate([])', 'countDocuments()', 'estimatedDocumentCount()', 'distinct("a")', 'getIndexes()', 'stats()',
     'insertOne({})', 'insertMany([{}])', 'updateOne({}, { $set: { a: 1 } })', 'updateMany({}, [{ $set: { a: 1 } }])', 'replaceOne({}, {})',
     'deleteOne({})', 'deleteMany({})', 'bulkWrite([{ insertOne: { document: {} } }])', 'findOneAndUpdate({}, { $inc: { n: 1 } })',
-    'findOneAndReplace({}, {})', 'findOneAndDelete({})', 'createIndex({ a: 1 })', 'createIndexes([{ key: { a: 1 }, name: "a_1" }])',
+    'findOneAndReplace({}, {})', 'findOneAndDelete({})', 'createIndex({ a: 1 })', 'createIndexes([{ a: 1 }, { b: -1 }])',
     'dropIndex("a_1")', 'dropIndexes()', 'renameCollection("next", true)', 'drop()',
   ]) {
     assert.equal(call(`db.c.${method}`).method, method.slice(0, method.indexOf('(')), method);
@@ -304,4 +305,20 @@ test('parsing a large console stays linear', () => {
   assert.equal(errors.length, 0);
   assert.equal(statements.length, 5_000);
   assert.ok(performance.now() - started < 3_000, `${performance.now() - started} ms`);
+});
+
+test('statements go to the backend as the shared fixture it classes says', () => {
+  const shared = JSON.parse(readFileSync(new URL('../src-tauri/tests/fixtures/mongo-console.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(COLLECTION_METHODS), shared.methods.collection);
+  assert.deepEqual(Object.keys(DATABASE_METHODS), shared.methods.database);
+  assert.deepEqual(Object.keys(FIND_CHAIN).filter(name => name !== 'pretty'), shared.methods.chain, 'pretty() is dropped, not sent');
+  for (const { source, statement } of shared.statements) {
+    const parsed = parseConsole(source);
+    assert.deepEqual(parsed.errors, [], source);
+    assert.deepEqual(toWire(parsed.statements[0]), statement, source);
+  }
+  const packed = toWire(parseConsole('db.items.insertOne({ n: NumberLong("9007199254740993") })').statements[0]);
+  assert.ok(packed.kind === 'call');
+  const value = BSON.deserialize(Buffer.from(packed.args[0], 'base64'), { useBigInt64: true }).v;
+  assert.equal(value.n, 9007199254740993n, 'an Int64 is packed with every digit');
 });

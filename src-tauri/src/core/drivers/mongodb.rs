@@ -6,7 +6,8 @@ use crate::core::document::{
 use crate::core::mongo_actions::{self, Facts, Found, Plan, Step};
 use crate::core::mongo_changes::{self, Update};
 use crate::core::mongo_shell::{quote, shell_text};
-use crate::core::mongo_adapter::{check_database_name, is_timeout, is_unauthorized, Session};
+use crate::core::mongo_adapter::{check_database_name, is_timeout, is_unauthorized, ConsoleCursor, Session};
+use crate::core::mongo_console::{self, Run, Statement, BATCH};
 use crate::core::mongo_query::{self, Frames, DOCUMENTS_BUDGET};
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
@@ -15,10 +16,10 @@ use mongodb::bson::oid::ObjectId;
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::Hint;
-use mongodb::{Collection, Database};
+use mongodb::{Collection, Cursor, Database};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// A page of the grid; the tab's Stop ends it sooner.
@@ -97,6 +98,154 @@ fn check_names(db: &str, collection: &str) -> Result<()> {
 /// Every document of a command's cursor, such as `listCollections`.
 async fn all(database: &Database, command: Document) -> mongodb::error::Result<Vec<Document>> {
     database.run_cursor_command(command).await?.try_collect().await
+}
+
+// The console.
+
+/// MongoDB's own name for a server error, with its code and message.
+fn console_error(error: mongodb::error::Error) -> anyhow::Error {
+    match error.kind.as_ref() {
+        ErrorKind::Command(command) if command.code == CURSOR_NOT_FOUND => anyhow!(EXPIRED),
+        ErrorKind::Command(command) if command.code_name.is_empty() => anyhow!("Error {}: {}", command.code, command.message),
+        ErrorKind::Command(command) => anyhow!("{} ({}): {}", command.code_name, command.code, command.message),
+        ErrorKind::Write(_) | ErrorKind::InsertMany(_) => anyhow!("{}", write_message(&error)),
+        other => anyhow!("{other}"),
+    }
+}
+
+const CURSOR_NOT_FOUND: i32 = 43;
+const EXPIRED: &str = "The results expired on the server. Run again.";
+const NOTHING_MORE: &str = "There is nothing more to show. Run a find or aggregate first.";
+
+fn number(value: Option<&Bson>) -> i64 {
+    match value {
+        Some(Bson::Int32(n)) => i64::from(*n),
+        Some(Bson::Int64(n)) => *n,
+        Some(Bson::Double(n)) => *n as i64,
+        _ => 0,
+    }
+}
+
+/// The header, then the documents, each a BSON document.
+fn console_reply(mut header: Document, docs: &[RawDocumentBuf], started: Instant) -> Result<Vec<u8>> {
+    header.insert("elapsedMs", started.elapsed().as_millis() as i64);
+    let mut bytes = RawDocumentBuf::try_from(&header)?.into_bytes();
+    for doc in docs {
+        bytes.extend_from_slice(doc.as_bytes());
+    }
+    Ok(bytes)
+}
+
+/// The next documents of a cursor: up to `BATCH`, and no more than the byte budget unless one
+/// document is larger alone. Tells whether more remain.
+async fn next_batch(cursor: &mut Cursor<RawDocumentBuf>, pending: &mut Option<RawDocumentBuf>) -> Result<(Vec<RawDocumentBuf>, bool)> {
+    let mut docs = Vec::new();
+    let mut bytes = 0;
+    if let Some(doc) = pending.take() {
+        bytes += doc.as_bytes().len();
+        docs.push(doc);
+    }
+    while docs.len() < BATCH {
+        let Some(doc) = cursor.try_next().await.map_err(console_error)? else {
+            return Ok((docs, false));
+        };
+        let size = doc.as_bytes().len();
+        if !docs.is_empty() && bytes + size > DOCUMENTS_BUDGET {
+            *pending = Some(doc);
+            return Ok((docs, true));
+        }
+        bytes += size;
+        docs.push(doc);
+    }
+    // Read one more to tell whether More has anything to show.
+    match cursor.try_next().await.map_err(console_error)? {
+        Some(doc) => {
+            *pending = Some(doc);
+            Ok((docs, true))
+        }
+        None => Ok((docs, false)),
+    }
+}
+
+/// What one insert, update or delete wrote, for its answer and for a bulkWrite's.
+#[derive(Default)]
+struct Written {
+    inserted: Vec<(usize, Bson)>,
+    matched: i64,
+    modified: i64,
+    deleted: i64,
+    upserted: Vec<(usize, Bson)>,
+}
+
+impl Written {
+    fn summary(&self) -> String {
+        format!(
+            "{} inserted, {} matched, {} modified, {} upserted, {} deleted",
+            self.inserted.len(),
+            self.matched,
+            self.modified,
+            self.upserted.len(),
+            self.deleted
+        )
+    }
+
+    fn ids(ids: &[(usize, Bson)]) -> Document {
+        ids.iter().map(|(index, id)| (index.to_string(), id.clone())).collect()
+    }
+}
+
+/// Why a write command's reply says it failed: its first write error, or a write concern error.
+fn write_failure(reply: &Document) -> Option<String> {
+    if let Some(Bson::Document(error)) = reply.get_array("writeErrors").ok().and_then(|errors| errors.first()) {
+        let message = error.get_str("errmsg").unwrap_or("The server refused the write.");
+        return Some(match (error.get_i32("code"), error.get_document("errInfo")) {
+            (Ok(VALIDATION), Ok(details)) => format!("{message}\n{}", shell_text(&Bson::Document(details.clone()), 2)),
+            _ => message.to_string(),
+        });
+    }
+    reply.get_document("writeConcernError").ok().map(|concern| {
+        format!("The server may have saved this but could not confirm it: {}", concern.get_str("errmsg").unwrap_or("write concern error"))
+    })
+}
+
+impl MongoDb {
+    async fn command(&self, db: &str, command: Document, query_id: Uuid) -> Result<Document> {
+        self.session.client.database(db).run_command(mongo_console::with_comment(command, query_id)).await.map_err(console_error)
+    }
+
+    /// An insert, update or delete, offset by `index` within a bulkWrite. On failure, what it
+    /// wrote before the error and why.
+    async fn write(&self, db: &str, run: &Run, query_id: Uuid, index: usize) -> std::result::Result<Written, (Written, String)> {
+        let mut written = Written::default();
+        let command = match run {
+            Run::Insert { command, .. } | Run::Update(command) | Run::Delete(command) => command.clone(),
+            _ => return Err((written, "Not a write.".into())),
+        };
+        let reply = self.command(db, command, query_id).await.map_err(|error| (Written::default(), error.to_string()))?;
+        let n = number(reply.get("n"));
+        match run {
+            Run::Insert { ids, .. } => written.inserted = ids.iter().take(n as usize).cloned().enumerate().map(|(at, id)| (index + at, id)).collect(),
+            Run::Update(_) => {
+                let upserted = reply.get_array("upserted").map(|items| items.as_slice()).unwrap_or(&[]);
+                written.upserted = upserted.iter().filter_map(Bson::as_document).filter_map(|item| item.get("_id").cloned()).map(|id| (index, id)).collect();
+                written.matched = n - written.upserted.len() as i64;
+                written.modified = number(reply.get("nModified"));
+            }
+            _ => written.deleted = n,
+        }
+        match write_failure(&reply) {
+            Some(message) => Err((written, message)),
+            None => Ok(written),
+        }
+    }
+
+    async fn keep(&self, tab: Uuid, entry: Option<ConsoleCursor>) {
+        let mut consoles = self.session.consoles.lock().await;
+        match entry {
+            Some(entry) => drop(consoles.insert(tab, entry)),
+            None => drop(consoles.remove(&tab)),
+        }
+    }
 }
 
 impl MongoDb {
@@ -421,10 +570,12 @@ impl DocumentDriver for MongoDb {
     }
 
     /// `killOp` on this user's operations that carry the request's comment. A find's later
-    /// batches carry it too.
+    /// batches carry it too, so a console More is found by its statement's comment.
     async fn kill(&self, query_id: Uuid) -> Result<()> {
         let admin = self.session.client.database("admin");
-        let pipeline = [doc! { "$currentOp": {} }, doc! { "$match": { "command.comment": comment(query_id) } }];
+        let mut comments = vec![comment(query_id)];
+        comments.extend(self.session.more_statement(query_id).map(comment));
+        let pipeline = [doc! { "$currentOp": {} }, doc! { "$match": { "command.comment": { "$in": comments } } }];
         let running: Vec<Document> = admin.aggregate(pipeline).await.map_err(failed)?.try_collect().await.map_err(failed)?;
         for operation in running {
             if let Some(opid) = operation.get("opid") {
@@ -432,5 +583,142 @@ impl DocumentDriver for MongoDb {
             }
         }
         Ok(())
+    }
+
+    async fn run(&self, tab: Uuid, query_id: Uuid, statement: &Statement) -> Result<Vec<u8>> {
+        let started = Instant::now();
+        let db = statement.db.as_str();
+        let value = |value: Bson| doc! { "kind": "value", "value": value };
+        let write = |result: Document| doc! { "kind": "write", "result": result };
+        match &statement.run {
+            Run::It => self.more(tab, query_id).await,
+            Run::Use(name) => console_reply(doc! { "kind": "use", "db": name }, &[], started),
+            Run::ShowDbs => {
+                let rows: Vec<Document> = match self.session.client.list_databases().authorized_databases(true).await {
+                    Ok(mut found) => {
+                        found.sort_by(|a, b| a.name.cmp(&b.name));
+                        found.into_iter().map(|spec| doc! { "name": spec.name, "sizeOnDisk": spec.size_on_disk as i64, "empty": spec.empty }).collect()
+                    }
+                    Err(error) if is_unauthorized(&error) => self.session.fallback_databases.iter().map(|name| doc! { "name": name }).collect(),
+                    Err(error) => return Err(console_error(error)),
+                };
+                let docs = rows.iter().map(RawDocumentBuf::try_from).collect::<std::result::Result<Vec<_>, _>>()?;
+                console_reply(doc! { "kind": "documents", "more": false }, &docs, started)
+            }
+            Run::ShowCollections => {
+                let found = self.collections(db).await?;
+                let docs = found
+                    .iter()
+                    .map(|info| {
+                        let kind = match info.kind {
+                            CollectionKind::Collection => "collection",
+                            CollectionKind::View => "view",
+                            CollectionKind::TimeSeries => "timeseries",
+                        };
+                        RawDocumentBuf::try_from(&doc! { "name": &info.name, "type": kind })
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                console_reply(doc! { "kind": "documents", "more": false }, &docs, started)
+            }
+            Run::Cursor(command) | Run::First(command) => {
+                let command = mongo_console::with_comment(command.clone(), query_id);
+                let cursor = self.session.client.database(db).run_cursor_command(command).await.map_err(console_error)?;
+                let mut cursor = cursor.with_type::<RawDocumentBuf>();
+                if matches!(statement.run, Run::First(_)) {
+                    let docs: Vec<RawDocumentBuf> = cursor.try_next().await.map_err(console_error)?.into_iter().collect();
+                    return console_reply(doc! { "kind": "documents", "more": false }, &docs, started);
+                }
+                let mut pending = None;
+                let (docs, more) = next_batch(&mut cursor, &mut pending).await?;
+                self.keep(tab, more.then_some(ConsoleCursor { cursor, pending, query_id })).await;
+                console_reply(doc! { "kind": "documents", "more": more }, &docs, started)
+            }
+            Run::Count(command) => {
+                let command = mongo_console::with_comment(command.clone(), query_id);
+                let mut cursor = self.session.client.database(db).run_cursor_command(command).await.map_err(console_error)?;
+                let n = cursor.try_next().await.map_err(console_error)?.and_then(|doc| doc.get("n").cloned()).unwrap_or(Bson::Int32(0));
+                console_reply(value(n), &[], started)
+            }
+            Run::Field(command, field) => {
+                let reply = self.command(db, command.clone(), query_id).await?;
+                console_reply(value(reply.get(*field).cloned().unwrap_or(Bson::Null)), &[], started)
+            }
+            Run::FindAndModify(command) => {
+                let reply = self.command(db, command.clone(), query_id).await?;
+                if let Some(message) = write_failure(&reply) {
+                    bail!(message);
+                }
+                console_reply(value(reply.get("value").cloned().unwrap_or(Bson::Null)), &[], started)
+            }
+            Run::Insert { command, ids, many } => match self.write(db, &statement.run, query_id, 0).await {
+                Ok(_) if *many => console_reply(write(doc! { "acknowledged": true, "insertedIds": Written::ids(&ids.iter().cloned().enumerate().collect::<Vec<_>>()) }), &[], started),
+                Ok(_) => console_reply(write(doc! { "acknowledged": true, "insertedId": ids.first().cloned().unwrap_or(Bson::Null) }), &[], started),
+                // Unordered, the server goes on past an error, so which ones were written is not known here.
+                Err((written, message)) if *many && matches!(command.get("ordered"), Some(Bson::Boolean(false))) => {
+                    bail!("{message}\n{} of {} documents were inserted; see the error for the others.", written.inserted.len(), ids.len())
+                }
+                Err((written, message)) if *many => bail!("{message}\n{} of {} documents were inserted before this error.", written.inserted.len(), ids.len()),
+                Err((_, message)) => bail!(message),
+            },
+            Run::Update(_) => {
+                let written = self.write(db, &statement.run, query_id, 0).await.map_err(|(_, message)| anyhow!(message))?;
+                let mut result = doc! { "acknowledged": true, "matchedCount": written.matched, "modifiedCount": written.modified, "upsertedCount": written.upserted.len() as i64 };
+                if let Some((_, id)) = written.upserted.first() {
+                    result.insert("upsertedId", id.clone());
+                }
+                console_reply(write(result), &[], started)
+            }
+            Run::Delete(_) => {
+                let written = self.write(db, &statement.run, query_id, 0).await.map_err(|(_, message)| anyhow!(message))?;
+                console_reply(write(doc! { "acknowledged": true, "deletedCount": written.deleted }), &[], started)
+            }
+            Run::Bulk(operations) => {
+                let mut total = Written::default();
+                for (index, (name, run)) in operations.iter().enumerate() {
+                    let outcome = self.write(db, run, query_id, index).await;
+                    let (written, failure) = match outcome {
+                        Ok(written) => (written, None),
+                        Err((written, message)) => (written, Some(message)),
+                    };
+                    total.inserted.extend(written.inserted);
+                    total.matched += written.matched;
+                    total.modified += written.modified;
+                    total.deleted += written.deleted;
+                    total.upserted.extend(written.upserted);
+                    if let Some(message) = failure {
+                        bail!("Operation {} of {} ({name}) failed: {message}\nWritten before it: {}.", index + 1, operations.len(), total.summary());
+                    }
+                }
+                let result = doc! {
+                    "acknowledged": true, "insertedCount": total.inserted.len() as i64, "matchedCount": total.matched, "modifiedCount": total.modified,
+                    "deletedCount": total.deleted, "upsertedCount": total.upserted.len() as i64,
+                    "insertedIds": Written::ids(&total.inserted), "upsertedIds": Written::ids(&total.upserted),
+                };
+                console_reply(write(result), &[], started)
+            }
+            Run::CreateIndexes { command, names, one } => {
+                self.command(db, command.clone(), query_id).await?;
+                let answer = if *one { Bson::String(names[0].clone()) } else { Bson::Array(names.iter().cloned().map(Bson::String).collect()) };
+                console_reply(value(answer), &[], started)
+            }
+            Run::Command { command, admin } => {
+                let target = if *admin { "admin" } else { db };
+                let reply = self.command(target, command.clone(), query_id).await?;
+                console_reply(doc! { "kind": "reply" }, &[RawDocumentBuf::try_from(&reply)?], started)
+            }
+        }
+    }
+
+    async fn more(&self, tab: Uuid, query_id: Uuid) -> Result<Vec<u8>> {
+        let started = Instant::now();
+        let Some(mut entry) = self.session.consoles.lock().await.remove(&tab) else {
+            bail!(NOTHING_MORE);
+        };
+        self.session.more_ids.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(tab, (query_id, entry.query_id));
+        let (docs, more) = next_batch(&mut entry.cursor, &mut entry.pending).await?;
+        if more {
+            self.keep(tab, Some(entry)).await;
+        }
+        console_reply(doc! { "kind": "documents", "more": more }, &docs, started)
     }
 }

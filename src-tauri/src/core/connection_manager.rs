@@ -329,6 +329,10 @@ impl ConnectionManager {
         if let Some(redis) = redis {
             redis.close_console(tab).await;
         }
+        let mongo = self.mongo_sessions.lock().await.get(id).cloned();
+        if let Some(mongo) = mongo {
+            mongo.close_console(tab).await;
+        }
     }
 
     async fn close_tab_sessions(&self, id: &Uuid) {

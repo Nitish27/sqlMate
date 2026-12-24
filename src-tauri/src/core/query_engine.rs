@@ -5,6 +5,7 @@ use crate::core::drivers::DocumentDriver;
 use crate::core::drivers::Page;
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::mongo_console::{self, ConsoleRequest as MongoConsoleRequest};
 use crate::core::redis_changes;
 use crate::core::redis_console::{self, Class, CommandDoc, ConsoleClass, ConsoleReply, ConsoleRequest, MAX_REPLY_LINES};
 use crate::core::structure_edit::{self, CreateTable, Plan, StructureChangeSet};
@@ -364,6 +365,39 @@ impl QueryEngine {
             }
         };
         Ok(ConsoleReply { text, truncated, elapsed_ms })
+    }
+
+    /// One MongoDB console statement on its tab's connection. Writes are authorized on
+    /// `{ db, statement }`; Stop goes through `cancel_query` with the request's `query_id` and ends
+    /// the statement on the server too.
+    pub async fn run_mongo_statement(
+        manager: &ConnectionManager,
+        policy: &ExecutionPolicy,
+        active_queries: &Mutex<HashMap<Uuid, CancellationToken>>,
+        connection_id: Uuid,
+        request: &MongoConsoleRequest,
+        approval_token: Option<Uuid>,
+    ) -> std::result::Result<Vec<u8>, String> {
+        let statement = mongo_console::parse(&request.statement, &request.db).map_err(|e| e.to_string())?;
+        if mongo_console::classify(&statement) != mongo_console::Class::Read {
+            // As in the Redis console, the guard covers the check, not the run.
+            let operation = Operation::MongoStatement(serde_json::json!({ "db": request.db, "statement": request.statement }));
+            drop(execution_policy::authorize_execution(manager, policy, connection_id, "", &operation, approval_token).await?);
+        }
+        let driver = manager.document_driver(&connection_id).await.map_err(|e| e.to_string())?;
+        Self::stoppable(manager, active_queries, connection_id, request.query_id, &*driver, driver.run(request.tab_id, request.query_id, &statement)).await
+    }
+
+    /// The next documents of a console tab's open result.
+    pub async fn mongo_more(
+        manager: &ConnectionManager,
+        active_queries: &Mutex<HashMap<Uuid, CancellationToken>>,
+        connection_id: Uuid,
+        tab_id: Uuid,
+        query_id: Uuid,
+    ) -> std::result::Result<Vec<u8>, String> {
+        let driver = manager.document_driver(&connection_id).await.map_err(|e| e.to_string())?;
+        Self::stoppable(manager, active_queries, connection_id, query_id, &*driver, driver.more(tab_id, query_id)).await
     }
 
     pub async fn mongo_collections(manager: &ConnectionManager, connection_id: &Uuid, db: &str) -> Result<Vec<CollectionInfo>> {

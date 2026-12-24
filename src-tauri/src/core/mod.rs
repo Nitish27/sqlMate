@@ -14,6 +14,7 @@ pub mod execution_policy;
 pub mod key_value;
 pub mod mongo_actions;
 pub mod mongo_changes;
+pub mod mongo_console;
 pub mod mongo_adapter;
 pub mod mongo_query;
 pub mod mongo_shell;

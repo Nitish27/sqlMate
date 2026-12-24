@@ -12,6 +12,7 @@ use mongodb::options::{AuthMechanism, ClientOptions, Credential, ServerAddress, 
 use mongodb::Client;
 use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{LazyLock, OnceLock};
@@ -78,6 +79,35 @@ pub struct Session {
     pub server: ServerInfo,
     /// Listed instead when this user may not list databases.
     pub fallback_databases: Vec<String>,
+    /// The open result of each console tab, for More and `it`. Dropping a cursor closes it on the
+    /// server, so closing the tab or the connection closes these.
+    pub consoles: tokio::sync::Mutex<HashMap<uuid::Uuid, ConsoleCursor>>,
+    /// Per console tab, the last More's query id and the id of the statement whose result it
+    /// read. MongoDB's later batches carry the statement's comment, so Stop on More kills by that.
+    pub more_ids: std::sync::Mutex<HashMap<uuid::Uuid, (uuid::Uuid, uuid::Uuid)>>,
+}
+
+/// A console find or aggregate with documents still to show.
+pub struct ConsoleCursor {
+    pub cursor: mongodb::Cursor<bson::RawDocumentBuf>,
+    /// Read from the cursor but past the last batch's byte budget: shown first next time.
+    pub pending: Option<bson::RawDocumentBuf>,
+    /// The statement that opened the result; its comment marks every later batch.
+    pub query_id: uuid::Uuid,
+}
+
+impl Session {
+    /// Closes a console tab's open result.
+    pub async fn close_console(&self, tab: &uuid::Uuid) {
+        self.consoles.lock().await.remove(tab);
+        self.more_ids.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(tab);
+    }
+
+    /// The statement whose result a More with this query id is reading, if any.
+    pub fn more_statement(&self, query_id: uuid::Uuid) -> Option<uuid::Uuid> {
+        let ids = self.more_ids.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        ids.values().find(|(more, _)| *more == query_id).map(|(_, statement)| *statement)
+    }
 }
 
 /// `config.host` holds one host, a list `h1:27017,h2`, or with SRV one name.
@@ -98,7 +128,7 @@ pub async fn connect(config: &ConnectionConfig, password: Option<&str>, reach: &
     }
     .map_err(|error| describe(error, &attempt))?;
     let build = admin.run_command(doc! { "buildInfo": 1 }).await.map_err(|error| describe(error, &attempt))?;
-    Ok(Session { client, server: server_info(&hello, &build), fallback_databases: fallback_databases(config) })
+    Ok(Session { client, server: server_info(&hello, &build), fallback_databases: fallback_databases(config), consoles: Default::default(), more_ids: Default::default() })
 }
 
 /// Everything that can be checked without the network, so the form can say it at once.

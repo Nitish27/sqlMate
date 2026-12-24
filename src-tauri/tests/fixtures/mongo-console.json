@@ -1,0 +1,714 @@
+{
+  "about": "Console statements as the interface sends them (src/utils/mongoShell.ts) and how the backend classes them (mongo_console.rs), on database \"shop\". Both sides test against this file.",
+  "methods": {
+    "collection": [
+      "find",
+      "findOne",
+      "aggregate",
+      "countDocuments",
+      "estimatedDocumentCount",
+      "distinct",
+      "getIndexes",
+      "stats",
+      "insertOne",
+      "insertMany",
+      "updateOne",
+      "updateMany",
+      "replaceOne",
+      "deleteOne",
+      "deleteMany",
+      "bulkWrite",
+      "findOneAndUpdate",
+      "findOneAndReplace",
+      "findOneAndDelete",
+      "createIndex",
+      "createIndexes",
+      "dropIndex",
+      "dropIndexes",
+      "renameCollection",
+      "drop"
+    ],
+    "database": [
+      "runCommand",
+      "adminCommand",
+      "createCollection",
+      "dropDatabase"
+    ],
+    "chain": [
+      "sort",
+      "limit",
+      "skip",
+      "project",
+      "projection",
+      "hint",
+      "collation",
+      "maxTimeMS",
+      "batchSize",
+      "comment",
+      "allowDiskUse"
+    ]
+  },
+  "statements": [
+    {
+      "source": "show dbs",
+      "statement": {
+        "kind": "showDbs"
+      },
+      "class": "read"
+    },
+    {
+      "source": "show collections",
+      "statement": {
+        "kind": "showCollections"
+      },
+      "class": "read"
+    },
+    {
+      "source": "use other",
+      "statement": {
+        "kind": "use",
+        "db": "other"
+      },
+      "class": "read"
+    },
+    {
+      "source": "it",
+      "statement": {
+        "kind": "it"
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.find({ a: 1 }, { a: 1 }).sort({ a: -1 }).limit(5).skip(2).project({ a: 1 }).projection({ a: 1 }).hint(\"a_1\").collation({ locale: \"en\" }).maxTimeMS(1000).batchSize(10).comment(\"x\").allowDiskUse().pretty()",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "find",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA=",
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA="
+        ],
+        "chain": [
+          {
+            "method": "sort",
+            "args": [
+              "FAAAAAN2AAwAAAAQYQD/////AAA="
+            ]
+          },
+          {
+            "method": "limit",
+            "args": [
+              "DAAAABB2AAUAAAAA"
+            ]
+          },
+          {
+            "method": "skip",
+            "args": [
+              "DAAAABB2AAIAAAAA"
+            ]
+          },
+          {
+            "method": "project",
+            "args": [
+              "FAAAAAN2AAwAAAAQYQABAAAAAAA="
+            ]
+          },
+          {
+            "method": "projection",
+            "args": [
+              "FAAAAAN2AAwAAAAQYQABAAAAAAA="
+            ]
+          },
+          {
+            "method": "hint",
+            "args": [
+              "EAAAAAJ2AAQAAABhXzEAAA=="
+            ]
+          },
+          {
+            "method": "collation",
+            "args": [
+              "HAAAAAN2ABQAAAACbG9jYWxlAAMAAABlbgAAAA=="
+            ]
+          },
+          {
+            "method": "maxTimeMS",
+            "args": [
+              "DAAAABB2AOgDAAAA"
+            ]
+          },
+          {
+            "method": "batchSize",
+            "args": [
+              "DAAAABB2AAoAAAAA"
+            ]
+          },
+          {
+            "method": "comment",
+            "args": [
+              "DgAAAAJ2AAIAAAB4AAA="
+            ]
+          },
+          {
+            "method": "allowDiskUse",
+            "args": []
+          }
+        ]
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.findOne({ _id: ObjectId(\"65a1b2c3d4e5f60718293a4b\") })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "findOne",
+        "args": [
+          "HgAAAAN2ABYAAAAHX2lkAGWhssPU5fYHGCk6SwAA"
+        ],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.aggregate([{ $match: { a: { $gt: 1 } } }], { allowDiskUse: true })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "aggregate",
+        "args": [
+          "MwAAAAR2ACsAAAADMAAjAAAAAyRtYXRjaAAWAAAAA2EADgAAABAkZ3QAAQAAAAAAAAAA",
+          "HAAAAAN2ABQAAAAIYWxsb3dEaXNrVXNlAAEAAA=="
+        ],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.aggregate([{ $out: \"copy\" }])",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "aggregate",
+        "args": [
+          "JAAAAAR2ABwAAAADMAAUAAAAAiRvdXQABQAAAGNvcHkAAAAA"
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.aggregate([{ $lookup: { from: \"x\", pipeline: [{ $facet: { a: [{ $merge: \"y\" }] } }], as: \"z\" } }])",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "aggregate",
+        "args": [
+          "ewAAAAR2AHMAAAADMABrAAAAAyRsb29rdXAAXQAAAAJmcm9tAAIAAAB4AARwaXBlbGluZQA4AAAAAzAAMAAAAAMkZmFjZXQAIwAAAARhABsAAAADMAATAAAAAiRtZXJnZQACAAAAeQAAAAAAAAJhcwACAAAAegAAAAAA"
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.countDocuments({ a: 1 }, { limit: 5 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "countDocuments",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA=",
+          "GAAAAAN2ABAAAAAQbGltaXQABQAAAAAA"
+        ],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.estimatedDocumentCount()",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "estimatedDocumentCount",
+        "args": [],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.distinct(\"a\", { b: 1 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "distinct",
+        "args": [
+          "DgAAAAJ2AAIAAABhAAA=",
+          "FAAAAAN2AAwAAAAQYgABAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.getIndexes()",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "getIndexes",
+        "args": [],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.stats(1024)",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "stats",
+        "args": [
+          "DAAAABB2AAAEAAAA"
+        ],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.items.insertOne({ n: NumberLong(\"9007199254740993\"), d: NumberDecimal(\"1.50\"), i: NumberInt(7), f: 1.5, t: ISODate(\"2026-12-24T10:00:00Z\"), b: BinData(0, \"AQID\"), u: UUID(\"0f8fad5b-d9cb-469f-a165-70867728950e\"), r: /a.b/i, ts: Timestamp(1, 2), lo: MinKey(), hi: MaxKey(), nested: [null, true, \"x\"] })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "insertOne",
+        "args": [
+          "pQAAAAN2AJ0AAAASbgABAAAAAAAgABNkAJYAAAAAAAAAAAAAAAAAPDAQaQAHAAAAAWYAAAAAAAAA+D8JdAAARX6nogEAAAViAAMAAAAAAQIDBXUAEAAAAAQPj61b2ctGn6FlcIZ3KJUOC3IAYS5iAGkAEXRzAAIAAAABAAAA/2xvAH9oaQAEbmVzdGVkABUAAAAKMAAIMQABAjIAAgAAAHgAAAAA"
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.insertMany([{ a: 1 }, { a: 2 }], { ordered: true })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "insertMany",
+        "args": [
+          "KwAAAAR2ACMAAAADMAAMAAAAEGEAAQAAAAADMQAMAAAAEGEAAgAAAAAAAA==",
+          "FwAAAAN2AA8AAAAIb3JkZXJlZAABAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.updateOne({ a: 1 }, { $set: { b: 2 } }, { upsert: true })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "updateOne",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA=",
+          "HwAAAAN2ABcAAAADJHNldAAMAAAAEGIAAgAAAAAAAA==",
+          "FgAAAAN2AA4AAAAIdXBzZXJ0AAEAAA=="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.updateMany({}, [{ $set: { b: \"$a\" } }])",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "updateMany",
+        "args": [
+          "DQAAAAN2AAUAAAAAAA==",
+          "KgAAAAR2ACIAAAADMAAaAAAAAyRzZXQADwAAAAJiAAMAAAAkYQAAAAAA"
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.replaceOne({ a: 1 }, { a: 2 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "replaceOne",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA=",
+          "FAAAAAN2AAwAAAAQYQACAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.deleteOne({ a: 1 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "deleteOne",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.deleteMany({})",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "deleteMany",
+        "args": [
+          "DQAAAAN2AAUAAAAAAA=="
+        ],
+        "chain": []
+      },
+      "class": "always",
+      "warning": "deleteMany with an empty filter removes every document in items."
+    },
+    {
+      "source": "db.items.deleteMany({ a: 1 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "deleteMany",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "always",
+      "warning": "deleteMany removes every document in items that matches the filter."
+    },
+    {
+      "source": "db.items.bulkWrite([{ insertOne: { document: { a: 1 } } }, { updateOne: { filter: { a: 1 }, update: { $inc: { a: 1 } } } }])",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "bulkWrite",
+        "args": [
+          "hgAAAAR2AH4AAAADMAArAAAAA2luc2VydE9uZQAbAAAAA2RvY3VtZW50AAwAAAAQYQABAAAAAAAAAzEASAAAAAN1cGRhdGVPbmUAOAAAAANmaWx0ZXIADAAAABBhAAEAAAAAA3VwZGF0ZQAXAAAAAyRpbmMADAAAABBhAAEAAAAAAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.bulkWrite([{ deleteMany: { filter: { a: 1 } } }])",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "bulkWrite",
+        "args": [
+          "OgAAAAR2ADIAAAADMAAqAAAAA2RlbGV0ZU1hbnkAGQAAAANmaWx0ZXIADAAAABBhAAEAAAAAAAAAAA=="
+        ],
+        "chain": []
+      },
+      "class": "always",
+      "warning": "This bulkWrite has deleteMany, which removes every document in items that matches its filter."
+    },
+    {
+      "source": "db.items.findOneAndUpdate({ a: 1 }, { $set: { a: 2 } }, { returnDocument: \"after\" })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "findOneAndUpdate",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA=",
+          "HwAAAAN2ABcAAAADJHNldAAMAAAAEGEAAgAAAAAAAA==",
+          "JwAAAAN2AB8AAAACcmV0dXJuRG9jdW1lbnQABgAAAGFmdGVyAAAA"
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.findOneAndReplace({ a: 1 }, { a: 2 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "findOneAndReplace",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA=",
+          "FAAAAAN2AAwAAAAQYQACAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.findOneAndDelete({ a: 1 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "findOneAndDelete",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.createIndex({ a: 1 }, { unique: true })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "createIndex",
+        "args": [
+          "FAAAAAN2AAwAAAAQYQABAAAAAAA=",
+          "FgAAAAN2AA4AAAAIdW5pcXVlAAEAAA=="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.createIndexes([{ a: 1 }, { b: -1 }])",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "createIndexes",
+        "args": [
+          "KwAAAAR2ACMAAAADMAAMAAAAEGEAAQAAAAADMQAMAAAAEGIA/////wAAAA=="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.dropIndex(\"a_1\")",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "dropIndex",
+        "args": [
+          "EAAAAAJ2AAQAAABhXzEAAA=="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.dropIndexes()",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "dropIndexes",
+        "args": [],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.renameCollection(\"things\")",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "renameCollection",
+        "args": [
+          "EwAAAAJ2AAcAAAB0aGluZ3MAAA=="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.items.drop()",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "items",
+        "method": "drop",
+        "args": [],
+        "chain": []
+      },
+      "class": "always",
+      "warning": "drop removes the collection items and its indexes."
+    },
+    {
+      "source": "db.runCommand({ ping: 1 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "runCommand",
+        "args": [
+          "FwAAAAN2AA8AAAAQcGluZwABAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.runCommand({ explain: { find: \"items\" } })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "runCommand",
+        "args": [
+          "KwAAAAN2ACMAAAADZXhwbGFpbgAVAAAAAmZpbmQABgAAAGl0ZW1zAAAAAA=="
+        ],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.runCommand({ explain: { delete: \"items\", deletes: [{ q: {}, limit: 1 }] } })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "runCommand",
+        "args": [
+          "VgAAAAN2AE4AAAADZXhwbGFpbgBAAAAAAmRlbGV0ZQAGAAAAaXRlbXMABGRlbGV0ZXMAIAAAAAMwABgAAAADcQAFAAAAABBsaW1pdAABAAAAAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.runCommand({ insert: \"items\", documents: [{ a: 1 }] })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "runCommand",
+        "args": [
+          "PgAAAAN2ADYAAAACaW5zZXJ0AAYAAABpdGVtcwAEZG9jdW1lbnRzABQAAAADMAAMAAAAEGEAAQAAAAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.runCommand({ delete: \"items\", deletes: [{ q: {}, limit: 0 }] })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "runCommand",
+        "args": [
+          "SAAAAAN2AEAAAAACZGVsZXRlAAYAAABpdGVtcwAEZGVsZXRlcwAgAAAAAzAAGAAAAANxAAUAAAAAEGxpbWl0AAAAAAAAAAAA"
+        ],
+        "chain": []
+      },
+      "class": "always",
+      "warning": "This command drops or deletes data."
+    },
+    {
+      "source": "db.runCommand({ dropDatabase: 1 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "runCommand",
+        "args": [
+          "HwAAAAN2ABcAAAAQZHJvcERhdGFiYXNlAAEAAAAAAA=="
+        ],
+        "chain": []
+      },
+      "class": "always",
+      "warning": "This command drops or deletes data."
+    },
+    {
+      "source": "db.adminCommand({ listDatabases: 1, nameOnly: true })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "adminCommand",
+        "args": [
+          "KwAAAAN2ACMAAAAQbGlzdERhdGFiYXNlcwABAAAACG5hbWVPbmx5AAEAAA=="
+        ],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.createCollection(\"logs\", { capped: true, size: 1024 })",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "createCollection",
+        "args": [
+          "EQAAAAJ2AAUAAABsb2dzAAA=",
+          "IAAAAAN2ABgAAAAIY2FwcGVkAAEQc2l6ZQAABAAAAAA="
+        ],
+        "chain": []
+      },
+      "class": "write"
+    },
+    {
+      "source": "db.dropDatabase()",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": null,
+        "method": "dropDatabase",
+        "args": [],
+        "chain": []
+      },
+      "class": "always",
+      "warning": "dropDatabase removes the database shop and every collection in it."
+    },
+    {
+      "source": "db.getSiblingDB(\"other\").items.find()",
+      "statement": {
+        "kind": "call",
+        "db": "other",
+        "collection": "items",
+        "method": "find",
+        "args": [],
+        "chain": []
+      },
+      "class": "read"
+    },
+    {
+      "source": "db.getCollection(\"odd name\").find()",
+      "statement": {
+        "kind": "call",
+        "db": null,
+        "collection": "odd name",
+        "method": "find",
+        "args": [],
+        "chain": []
+      },
+      "class": "read"
+    }
+  ]
+}

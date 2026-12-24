@@ -17,6 +17,7 @@ use crate::core::document::{
     ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo,
 };
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::mongo_console::Statement;
 use crate::core::{
     connection_manager::ConnectionManager, read_only_sql::validate_read_only_sql, AiSchemaTable,
     DatabaseType, FilterConfig, ForeignKeyStructure, QueryResult, SidebarItem, SidebarItemType,
@@ -196,6 +197,13 @@ pub trait DocumentDriver: Driver {
 
     /// Stops on the server what the request with this id started.
     async fn kill(&self, query_id: Uuid) -> Result<()>;
+
+    /// One console statement, framed as a header and documents. A find or aggregate keeps its
+    /// cursor for the tab's More, closing the tab's earlier one.
+    async fn run(&self, tab: Uuid, query_id: Uuid, statement: &Statement) -> Result<Vec<u8>>;
+
+    /// The next documents of the tab's open result. `query_id` is this More's, for Stop.
+    async fn more(&self, tab: Uuid, query_id: Uuid) -> Result<Vec<u8>>;
 }
 
 const NOT_SQL: &str = "This connection does not use SQL.";

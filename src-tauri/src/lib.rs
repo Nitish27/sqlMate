@@ -15,6 +15,7 @@ use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
 use crate::core::document::{ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult};
+use crate::core::mongo_console::{self, ConsoleRequest as MongoConsoleRequest, StatementClass};
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation, SafetyMode};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::redis_changes;
@@ -885,6 +886,35 @@ async fn mongo_documents(
         .await
         .map(tauri::ipc::Response::new)
         .map_err(|e| e.to_string())
+}
+
+/// Read-only and offline: what the console confirms before a statement runs.
+/// `mongo_run_statement` parses and decides again.
+#[tauri::command]
+async fn mongo_classify(statement: serde_json::Value, db: String) -> Result<StatementClass, String> {
+    mongo_console::class_of(&statement, &db).map_err(|e| e.to_string())
+}
+
+/// One console statement on the tab's own connection, framed as BSON bytes: a header, then
+/// documents. Writes are authorized on `{ db, statement }`.
+#[tauri::command]
+async fn mongo_run_statement(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    request: MongoConsoleRequest,
+    approval_token: Option<Uuid>,
+) -> Result<tauri::ipc::Response, String> {
+    QueryEngine::run_mongo_statement(&state.connection_manager, &state.execution_policy, &state.active_queries, connection_id, &request, approval_token)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+/// More of a console tab's open find or aggregate.
+#[tauri::command]
+async fn mongo_more(state: State<'_, AppState>, connection_id: Uuid, tab_id: Uuid, query_id: Uuid) -> Result<tauri::ipc::Response, String> {
+    QueryEngine::mongo_more(&state.connection_manager, &state.active_queries, connection_id, tab_id, query_id)
+        .await
+        .map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
@@ -1781,6 +1811,9 @@ pub fn run() {
             redis_classify,
             redis_run_command,
             redis_command_docs,
+            mongo_classify,
+            mongo_run_statement,
+            mongo_more,
             get_tables,
             get_table_data,
             get_table_count,

@@ -16,7 +16,9 @@ use sqlmate_db_lib::core::connection_manager::ConnectionManager;
 use sqlmate_db_lib::core::document::{
     ApplyReport, CollectionAction, CollectionKind, CountRequest, DocChangeSet, EditStatus, FindRequest, Packed, Topology,
 };
+use sqlmate_db_lib::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
 use sqlmate_db_lib::core::mongo_adapter;
+use sqlmate_db_lib::core::mongo_console::ConsoleRequest;
 use sqlmate_db_lib::core::mongo_query;
 use sqlmate_db_lib::core::query_engine::QueryEngine;
 use sqlmate_db_lib::core::socks_bridge::{self, SocksBridge};
@@ -1154,4 +1156,488 @@ async fn views_are_refused_and_time_series_answer_only_when_attempted_on_every_s
         }
         manager.disconnect(&id).await.unwrap();
     }
+}
+
+// The console (Plan 7).
+
+/// A console statement as the interface sends it, each argument packed as `{v: value}`.
+fn call(collection: Option<&str>, method: &str, args: Vec<Bson>, chain: Vec<(&str, Vec<Bson>)>) -> Value {
+    let pack = |args: Vec<Bson>| args.into_iter().map(pv).collect::<Vec<_>>();
+    let chain: Vec<Value> = chain.into_iter().map(|(method, args)| json!({ "method": method, "args": pack(args) })).collect();
+    json!({ "kind": "call", "db": null, "collection": collection, "method": method, "args": pack(args), "chain": chain })
+}
+
+/// `db.<collection>.<method>(args)`.
+fn on(collection: &str, method: &str, args: Vec<Bson>) -> Value {
+    call(Some(collection), method, args, vec![])
+}
+
+fn bson(value: Document) -> Bson {
+    Bson::Document(value)
+}
+
+/// One console tab on one server, in its own database.
+struct Shell {
+    name: &'static str,
+    manager: ConnectionManager,
+    policy: ExecutionPolicy,
+    active: Queries,
+    id: Uuid,
+    tab: Uuid,
+    db: String,
+}
+
+/// A console reply: its header, then the documents it shows.
+type Reply = (Document, Vec<Document>);
+
+impl Shell {
+    async fn open(name: &'static str, port: u16, db: &str) -> Self {
+        let manager = ConnectionManager::new();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        Shell { name, manager, policy: ExecutionPolicy::default(), active: Queries::default(), id, tab: Uuid::new_v4(), db: db.into() }
+    }
+
+    fn request(&self, statement: Value) -> ConsoleRequest {
+        ConsoleRequest { tab_id: self.tab, query_id: Uuid::new_v4(), db: self.db.clone(), statement }
+    }
+
+    async fn send(&self, request: &ConsoleRequest, token: Option<Uuid>) -> Result<Reply, String> {
+        let bytes = QueryEngine::run_mongo_statement(&self.manager, &self.policy, &self.active, self.id, request, token).await?;
+        let mut docs = frames(&bytes);
+        let header = docs.remove(0);
+        Ok((header, docs))
+    }
+
+    async fn run(&self, statement: Value) -> Result<Reply, String> {
+        self.send(&self.request(statement), None).await
+    }
+
+    /// Runs a statement that must succeed, naming the server if it does not.
+    async fn ok(&self, statement: Value) -> Reply {
+        let shown = statement.to_string();
+        self.run(statement).await.unwrap_or_else(|error| panic!("{}: {shown}: {error}", self.name))
+    }
+
+    async fn more(&self) -> Result<Reply, String> {
+        let bytes = QueryEngine::mongo_more(&self.manager, &self.active, self.id, self.tab, Uuid::new_v4()).await?;
+        let mut docs = frames(&bytes);
+        let header = docs.remove(0);
+        Ok((header, docs))
+    }
+
+    /// The `value` of a `value` reply.
+    async fn value(&self, statement: Value) -> Bson {
+        let (header, _) = self.ok(statement).await;
+        assert_eq!(header.get_str("kind").ok(), Some("value"), "{}: {header}", self.name);
+        header.get("value").cloned().unwrap()
+    }
+
+    /// The `result` of a `write` reply.
+    async fn written(&self, statement: Value) -> Document {
+        let (header, _) = self.ok(statement).await;
+        assert_eq!(header.get_str("kind").ok(), Some("write"), "{}: {header}", self.name);
+        header.get_document("result").unwrap().clone()
+    }
+
+    /// The server's own reply to a command.
+    async fn reply(&self, statement: Value) -> Document {
+        let (header, mut docs) = self.ok(statement).await;
+        assert_eq!((header.get_str("kind").ok(), docs.len()), (Some("reply"), 1), "{}: {header}", self.name);
+        docs.remove(0)
+    }
+
+    async fn mode(&self, mode: SafetyMode) {
+        self.manager.set_safety_mode(&self.id, mode).await.unwrap();
+    }
+
+    /// An approval for exactly this statement on this tab's database, as Alert mode's dialog gives.
+    async fn approve(&self, statement: &Value) -> Uuid {
+        let operation = Operation::MongoStatement(json!({ "db": self.db, "statement": statement }));
+        self.policy.prepare(SafetyMode::Alert, self.id, "", operation).await.unwrap()
+    }
+}
+
+fn ids_of(docs: &[Document]) -> Vec<i32> {
+    docs.iter().map(|doc| doc.get_i32("_id").unwrap()).collect()
+}
+
+const MORE: &str = "There is nothing more to show. Run a find or aggregate first.";
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn console_reads_answer_as_mongosh_does_on_every_server() {
+    let db = "sqlmate_console_reads";
+    let checks = SERVERS.map(|(name, port)| async move {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        let items = (0..120).map(|i| doc! { "_id": i, "n": i, "tag": if i % 2 == 0 { "even" } else { "odd" } });
+        database.collection::<Document>("items").insert_many(items).await.unwrap();
+        database.run_command(doc! { "createIndexes": "items", "indexes": [{ "key": { "n": 1 }, "name": "n_1" }] }).await.unwrap();
+        let shell = Shell::open(name, port, db).await;
+
+        // find with a chain: 50 at a time, More for the rest, then nothing.
+        let chain = vec![("sort", vec![bson(doc! { "n": -1 })]), ("limit", vec![Bson::Int32(60)])];
+        let (header, docs) = shell.ok(call(Some("items"), "find", vec![bson(doc! { "tag": "even" }), bson(doc! { "n": 1 })], chain)).await;
+        assert_eq!((header.get_str("kind").ok(), header.get_bool("more").ok()), (Some("documents"), Some(true)), "{name}: {header}");
+        assert_eq!(docs.len(), 50, "{name}");
+        assert_eq!(docs[0], doc! { "_id": 118, "n": 118 }, "{name}: the projection and sort apply");
+        let (header, docs) = shell.more().await.unwrap();
+        assert_eq!((header.get_bool("more").ok(), docs.len()), (Some(false), 10), "{name}");
+        assert_eq!(docs.last().unwrap().get_i32("_id").ok(), Some(0), "{name}");
+        assert_eq!(shell.more().await.unwrap_err(), MORE, "{name}");
+
+        // `it` is More typed in the console; a new find replaces the open one.
+        shell.ok(on("items", "find", vec![])).await;
+        let (_, docs) = shell.ok(on("items", "find", vec![bson(doc! { "n": { "$gte": 10 } })])).await;
+        assert_eq!(ids_of(&docs)[0], 10, "{name}");
+        let (header, docs) = shell.ok(json!({ "kind": "it" })).await;
+        assert_eq!((header.get_bool("more").ok(), ids_of(&docs)[0], docs.len()), (Some(true), 60, 50), "{name}");
+        let (header, docs) = shell.ok(json!({ "kind": "it" })).await;
+        assert_eq!((header.get_bool("more").ok(), docs.len()), (Some(false), 10), "{name}");
+        assert_eq!(shell.run(json!({ "kind": "it" })).await.unwrap_err(), MORE, "{name}");
+        let (header, docs) = shell.ok(call(Some("items"), "find", vec![], vec![("limit", vec![Bson::Int32(50)])])).await;
+        assert_eq!((header.get_bool("more").ok(), docs.len()), (Some(false), 50), "{name}: exactly one batch leaves nothing for More");
+        // A negative limit is one batch of that many, as in mongosh.
+        let (header, docs) = shell.ok(call(Some("items"), "find", vec![], vec![("limit", vec![Bson::Int32(-5)])])).await;
+        assert_eq!((header.get_bool("more").ok(), docs.len()), (Some(false), 5), "{name}");
+
+        let (_, docs) = shell.ok(on("items", "findOne", vec![bson(doc! { "n": 7 })])).await;
+        assert_eq!(docs, [doc! { "_id": 7, "n": 7, "tag": "odd" }], "{name}");
+
+        // A batch stops short of 16 MiB; the document past it comes with More.
+        let big = "x".repeat(7 << 20);
+        database.collection::<Document>("big").insert_many((0..3).map(|i| doc! { "_id": i, "s": &big })).await.unwrap();
+        let (header, docs) = shell.ok(on("big", "find", vec![])).await;
+        assert_eq!((header.get_bool("more").ok(), ids_of(&docs)), (Some(true), vec![0, 1]), "{name}");
+        let (header, docs) = shell.more().await.unwrap();
+        assert_eq!((header.get_bool("more").ok(), ids_of(&docs)), (Some(false), vec![2]), "{name}");
+        assert_eq!(shell.ok(on("items", "findOne", vec![bson(doc! { "n": 999 })])).await.1, [], "{name}");
+
+        assert_eq!(shell.value(on("items", "countDocuments", vec![bson(doc! { "tag": "odd" })])).await, Bson::Int32(60), "{name}");
+        assert_eq!(shell.value(on("items", "countDocuments", vec![bson(doc! { "tag": "none" })])).await, Bson::Int32(0), "{name}");
+        let skipped = on("items", "countDocuments", vec![bson(doc! {}), bson(doc! { "skip": 10, "limit": 5 })]);
+        assert_eq!(shell.value(skipped).await, Bson::Int32(5), "{name}");
+        assert_eq!(shell.value(on("items", "estimatedDocumentCount", vec![])).await, Bson::Int32(120), "{name}");
+        let Bson::Array(mut tags) = shell.value(on("items", "distinct", vec![Bson::String("tag".into())])).await else { panic!("{name}") };
+        tags.sort_by_key(|tag| tag.to_string());
+        assert_eq!(tags, [Bson::String("even".into()), Bson::String("odd".into())], "{name}");
+
+        let pipeline = Bson::Array(vec![bson(doc! { "$group": { "_id": "$tag", "total": { "$sum": "$n" } } }), bson(doc! { "$sort": { "_id": 1 } })]);
+        let (_, docs) = shell.ok(on("items", "aggregate", vec![pipeline])).await;
+        assert_eq!(docs, [doc! { "_id": "even", "total": 3540 }, doc! { "_id": "odd", "total": 3600 }], "{name}");
+        let (_, docs) = shell.ok(on("items", "getIndexes", vec![])).await;
+        let names: Vec<&str> = docs.iter().map(|index| index.get_str("name").unwrap()).collect();
+        assert_eq!(names, ["_id_", "n_1"], "{name}");
+        let (_, docs) = shell.ok(on("items", "stats", vec![])).await;
+        assert_eq!(docs[0].get_document("storageStats").unwrap().get("count").and_then(Bson::as_i32), Some(120), "{name}: {docs:?}");
+
+        let (_, docs) = shell.ok(json!({ "kind": "showDbs" })).await;
+        assert!(docs.iter().any(|found| found.get_str("name").ok() == Some(db)), "{name}: {docs:?}");
+        let (_, docs) = shell.ok(json!({ "kind": "showCollections" })).await;
+        assert_eq!(docs, [doc! { "name": "big", "type": "collection" }, doc! { "name": "items", "type": "collection" }], "{name}");
+        let (header, _) = shell.ok(json!({ "kind": "use", "db": "sqlmate_elsewhere" })).await;
+        assert_eq!((header.get_str("kind").ok(), header.get_str("db").ok()), (Some("use"), Some("sqlmate_elsewhere")), "{name}");
+        let mut other = on("items", "countDocuments", vec![]);
+        other["db"] = json!("sqlmate_elsewhere");
+        assert_eq!(shell.value(other).await, Bson::Int32(0), "{name}: getSiblingDB reads the database it names");
+
+        assert_eq!(shell.reply(call(None, "runCommand", vec![bson(doc! { "count": "items" })], vec![])).await.get_i32("n").ok(), Some(120), "{name}");
+        let listed = shell.reply(call(None, "adminCommand", vec![bson(doc! { "listDatabases": 1, "nameOnly": true })], vec![])).await;
+        assert!(listed.get_array("databases").is_ok(), "{name}: {listed}");
+        let error = shell.run(call(None, "runCommand", vec![bson(doc! { "sqlmateNoSuchCommand": 1 })], vec![])).await.unwrap_err();
+        assert!(error.starts_with("CommandNotFound (59): "), "{name}: {error}");
+        let error = shell.run(on("items", "mapReduce", vec![])).await.unwrap_err();
+        assert!(error.starts_with("db.items.mapReduce is not supported."), "{name}: {error}");
+        database.drop().await.unwrap();
+        shell.manager.disconnect(&shell.id).await.unwrap();
+    });
+    futures::future::join_all(checks).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn console_writes_answer_with_their_counts_and_ids_on_every_server() {
+    let db = "sqlmate_console_writes";
+    let checks = SERVERS.map(|(name, port)| async move {
+        let client = client(&admin_uri(port), None).await;
+        client.database(db).drop().await.unwrap();
+        let shell = Shell::open(name, port, db).await;
+        let stored = |id: Bson| stored(&client, db, "items", id);
+
+        assert_eq!(shell.written(on("items", "insertOne", vec![bson(doc! { "_id": 1, "a": 1 })])).await, doc! { "acknowledged": true, "insertedId": 1 }, "{name}");
+        let made = shell.written(on("items", "insertOne", vec![bson(doc! { "a": 2 })])).await;
+        let id = made.get("insertedId").cloned().unwrap();
+        assert!(matches!(id, Bson::ObjectId(_)), "{name}: {made}");
+        assert_eq!(stored(id.clone()).await.unwrap().get_i32("a").ok(), Some(2), "{name}");
+        let many = shell.written(on("items", "insertMany", vec![Bson::Array(vec![bson(doc! { "_id": 2 }), bson(doc! { "_id": 3 })])])).await;
+        assert_eq!(many, doc! { "acknowledged": true, "insertedIds": { "0": 2, "1": 3 } }, "{name}");
+        let duplicate = Bson::Array(vec![bson(doc! { "_id": 4 }), bson(doc! { "_id": 1 }), bson(doc! { "_id": 5 })]);
+        let error = shell.run(on("items", "insertMany", vec![duplicate])).await.unwrap_err();
+        assert!(error.contains("E11000") && error.ends_with("\n1 of 3 documents were inserted before this error."), "{name}: {error}");
+        assert_eq!((stored(Bson::Int32(4)).await.is_some(), stored(Bson::Int32(5)).await.is_none()), (true, true), "{name}");
+
+        let update = on("items", "updateOne", vec![bson(doc! { "_id": 1 }), bson(doc! { "$set": { "a": 10 } })]);
+        assert_eq!(shell.written(update).await, doc! { "acknowledged": true, "matchedCount": 1_i64, "modifiedCount": 1_i64, "upsertedCount": 0_i64 }, "{name}");
+        let everything = on("items", "updateMany", vec![bson(doc! {}), bson(doc! { "$inc": { "b": 1 } })]);
+        let result = shell.written(everything).await;
+        assert_eq!((result.get_i64("matchedCount").ok(), result.get_i64("modifiedCount").ok()), (Some(5), Some(5)), "{name}: {result}");
+        let upsert = on("items", "updateOne", vec![bson(doc! { "_id": 99 }), bson(doc! { "$set": { "a": 1 } }), bson(doc! { "upsert": true })]);
+        let result = shell.written(upsert).await;
+        assert_eq!((result.get_i64("matchedCount").ok(), result.get_i64("upsertedCount").ok(), result.get("upsertedId")), (Some(0), Some(1), Some(&Bson::Int32(99))), "{name}: {result}");
+        let error = shell.run(on("items", "updateOne", vec![bson(doc! { "_id": 1 }), bson(doc! { "a": 1 })])).await.unwrap_err();
+        assert!(error.starts_with("updateOne takes update operators"), "{name}: {error}");
+        let replace = on("items", "replaceOne", vec![bson(doc! { "_id": 2 }), bson(doc! { "r": true })]);
+        assert_eq!(shell.written(replace).await.get_i64("modifiedCount").ok(), Some(1), "{name}");
+        assert_eq!(stored(Bson::Int32(2)).await, Some(doc! { "_id": 2, "r": true }), "{name}");
+
+        let before = on("items", "findOneAndUpdate", vec![bson(doc! { "_id": 3 }), bson(doc! { "$set": { "f": 1 } })]);
+        assert_eq!(shell.value(before).await, bson(doc! { "_id": 3, "b": 1 }), "{name}");
+        let after = on("items", "findOneAndUpdate", vec![bson(doc! { "_id": 3 }), bson(doc! { "$set": { "f": 2 } }), bson(doc! { "returnDocument": "after" })]);
+        assert_eq!(shell.value(after).await, bson(doc! { "_id": 3, "b": 1, "f": 2 }), "{name}");
+        let replaced = on("items", "findOneAndReplace", vec![bson(doc! { "_id": 3 }), bson(doc! { "g": 1 }), bson(doc! { "returnNewDocument": true })]);
+        assert_eq!(shell.value(replaced).await, bson(doc! { "_id": 3, "g": 1 }), "{name}");
+        assert_eq!(shell.value(on("items", "findOneAndDelete", vec![bson(doc! { "_id": 3 })])).await, bson(doc! { "_id": 3, "g": 1 }), "{name}");
+        assert_eq!(shell.value(on("items", "findOneAndDelete", vec![bson(doc! { "_id": 3 })])).await, Bson::Null, "{name}");
+
+        assert_eq!(shell.written(on("items", "deleteOne", vec![bson(doc! { "_id": 99 })])).await, doc! { "acknowledged": true, "deletedCount": 1_i64 }, "{name}");
+        assert_eq!(shell.written(on("items", "deleteMany", vec![bson(doc! { "b": 1 })])).await.get_i64("deletedCount").ok(), Some(3), "{name}");
+
+        assert_eq!(shell.value(on("items", "createIndex", vec![bson(doc! { "a": 1 })])).await, Bson::String("a_1".into()), "{name}");
+        let both = on("items", "createIndexes", vec![Bson::Array(vec![bson(doc! { "b": 1 }), bson(doc! { "c": -1 })])]);
+        assert_eq!(shell.value(both).await, Bson::Array(vec![Bson::String("b_1".into()), Bson::String("c_-1".into())]), "{name}");
+        assert_eq!(index_names(&client, db, "items").await, ["_id_", "a_1", "b_1", "c_-1"], "{name}");
+        assert_eq!(shell.reply(on("items", "dropIndex", vec![Bson::String("a_1".into())])).await.get_f64("ok").ok(), Some(1.0), "{name}");
+        shell.reply(on("items", "dropIndexes", vec![])).await;
+        assert_eq!(index_names(&client, db, "items").await, ["_id_"], "{name}");
+
+        shell.reply(call(None, "createCollection", vec![Bson::String("made".into())], vec![])).await;
+        shell.reply(on("made", "renameCollection", vec![Bson::String("renamed".into())])).await;
+        let names = client.database(db).list_collection_names().await.unwrap();
+        assert!(names.contains(&"renamed".to_string()) && !names.contains(&"made".to_string()), "{name}: {names:?}");
+        shell.reply(on("renamed", "drop", vec![])).await;
+        let inserted = shell.reply(call(None, "runCommand", vec![bson(doc! { "insert": "items", "documents": [{ "_id": 50 }] })], vec![])).await;
+        assert_eq!(inserted.get_i32("n").ok(), Some(1), "{name}: {inserted}");
+        shell.reply(call(None, "dropDatabase", vec![], vec![])).await;
+        assert!(!client.list_database_names().await.unwrap().contains(&db.to_string()), "{name}");
+        shell.manager.disconnect(&shell.id).await.unwrap();
+    });
+    futures::future::join_all(checks).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn bulk_write_runs_in_order_and_stops_at_the_first_error_on_every_server() {
+    let db = "sqlmate_console_bulk";
+    let checks = SERVERS.map(|(name, port)| async move {
+        let client = client(&admin_uri(port), None).await;
+        client.database(db).drop().await.unwrap();
+        let shell = Shell::open(name, port, db).await;
+        let operations = |items: Vec<Document>| Bson::Array(items.into_iter().map(Bson::Document).collect());
+
+        let fine = operations(vec![
+            doc! { "insertOne": { "document": { "_id": 1 } } },
+            doc! { "insertOne": { "document": { "_id": 2 } } },
+            doc! { "updateMany": { "filter": {}, "update": { "$set": { "z": 1 } } } },
+            doc! { "replaceOne": { "filter": { "_id": 2 }, "replacement": { "y": 1 } } },
+            doc! { "updateOne": { "filter": { "_id": 7 }, "update": { "$set": { "a": 1 } }, "upsert": true } },
+            doc! { "deleteMany": { "filter": { "_id": 7 } } },
+        ]);
+        let result = shell.written(on("items", "bulkWrite", vec![fine])).await;
+        let expected = doc! {
+            "acknowledged": true, "insertedCount": 2_i64, "matchedCount": 3_i64, "modifiedCount": 3_i64, "deletedCount": 1_i64,
+            "upsertedCount": 1_i64, "insertedIds": { "0": 1, "1": 2 }, "upsertedIds": { "4": 7 },
+        };
+        assert_eq!(result, expected, "{name}");
+
+        let failing = operations(vec![
+            doc! { "insertOne": { "document": { "_id": 3 } } },
+            doc! { "updateOne": { "filter": { "_id": 3 }, "update": { "$set": { "a": 1 } } } },
+            doc! { "insertOne": { "document": { "_id": 3 } } },
+            doc! { "deleteOne": { "filter": { "_id": 3 } } },
+        ]);
+        let error = shell.run(on("items", "bulkWrite", vec![failing])).await.unwrap_err();
+        assert!(error.starts_with("Operation 3 of 4 (insertOne) failed: E11000"), "{name}: {error}");
+        assert!(error.ends_with("\nWritten before it: 1 inserted, 1 matched, 1 modified, 0 upserted, 0 deleted."), "{name}: {error}");
+        assert_eq!(stored(&client, db, "items", 3).await, Some(doc! { "_id": 3, "a": 1 }), "{name}: the delete after the error did not run");
+
+        let unordered = on("items", "bulkWrite", vec![operations(vec![doc! { "deleteOne": { "filter": {} } }]), bson(doc! { "ordered": false })]);
+        let error = shell.run(unordered).await.unwrap_err();
+        assert!(error.contains("ordered: false is not available"), "{name}: {error}");
+        assert_eq!(count(&client, db, "items").await, 3, "{name}");
+        client.database(db).drop().await.unwrap();
+        shell.manager.disconnect(&shell.id).await.unwrap();
+    });
+    futures::future::join_all(checks).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn console_writes_follow_the_safety_mode_on_every_server() {
+    let db = "sqlmate_console_modes";
+    let checks = SERVERS.map(|(name, port)| async move {
+        let client = client(&admin_uri(port), None).await;
+        client.database(db).drop().await.unwrap();
+        let shell = Shell::open(name, port, db).await;
+        let insert = |id: i32| on("items", "insertOne", vec![bson(doc! { "_id": id })]);
+        let read = on("items", "countDocuments", vec![]);
+        let pipeline_out = on("items", "aggregate", vec![Bson::Array(vec![bson(doc! { "$out": "copied" })])]);
+
+        shell.mode(SafetyMode::Safe).await;
+        let error = shell.run(insert(1)).await.unwrap_err();
+        assert!(error.starts_with("Read-only mode blocks data changes"), "{name}: {error}");
+        assert!(shell.run(pipeline_out.clone()).await.unwrap_err().starts_with("Read-only mode"), "{name}: $out is a write");
+        assert_eq!(shell.value(read.clone()).await, Bson::Int32(0), "{name}: reads run in Safe mode");
+
+        shell.mode(SafetyMode::Alert).await;
+        assert!(shell.run(insert(1)).await.is_err(), "{name}: Alert needs an approval");
+        let other = shell.approve(&insert(2)).await;
+        assert!(shell.send(&shell.request(insert(1)), Some(other)).await.is_err(), "{name}: an approval is for the statement reviewed");
+        let token = shell.approve(&insert(1)).await;
+        assert!(shell.send(&shell.request(insert(1)), Some(token)).await.is_ok(), "{name}");
+        assert!(shell.send(&shell.request(insert(3)), Some(token)).await.is_err(), "{name}: an approval is used once");
+        let mut elsewhere = shell.request(insert(4));
+        let token = shell.approve(&insert(4)).await;
+        elsewhere.db = "sqlmate_console_other".into();
+        assert!(shell.send(&elsewhere, Some(token)).await.is_err(), "{name}: an approval is for the database reviewed");
+        assert_eq!(shell.value(read.clone()).await, Bson::Int32(1), "{name}");
+
+        shell.mode(SafetyMode::Silent).await;
+        shell.written(insert(5)).await;
+        assert_eq!(shell.value(read).await, Bson::Int32(2), "{name}");
+        client.database(db).drop().await.unwrap();
+        shell.manager.disconnect(&shell.id).await.unwrap();
+    });
+    futures::future::join_all(checks).await;
+}
+
+/// The server's idle cursor a console statement left open, by its comment.
+async fn idle_cursor(client: &Client, query_id: Uuid) -> Option<i64> {
+    let pipeline = [
+        doc! { "$currentOp": { "idleCursors": true } },
+        doc! { "$match": { "type": "idleCursor", "cursor.originatingCommand.comment": format!("sqlmate:{query_id}") } },
+    ];
+    let ops: Vec<Document> = client.database("admin").aggregate(pipeline).await.unwrap().try_collect().await.unwrap();
+    ops.first().map(|op| op.get_document("cursor").unwrap().get_i64("cursorId").unwrap())
+}
+
+async fn until_gone(client: &Client, query_id: Uuid) -> usize {
+    let mut left = running(client, query_id).await;
+    for _ in 0..100 {
+        if left == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        left = running(client, query_id).await;
+    }
+    left
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn stop_ends_a_slow_console_statement_on_the_server_on_every_server() {
+    let db = "sqlmate_console_stop";
+    let checks = SERVERS.map(|(name, port)| async move {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        database.collection::<Document>("slow").insert_many((0..200).map(|i| doc! { "_id": i })).await.unwrap();
+        let shell = Shell::open(name, port, db).await;
+
+        // A slow aggregation, stopped while it runs.
+        let sleepy = doc! { "$match": { "$expr": { "$function": { "body": "function() { sleep(50); return true; }", "args": [], "lang": "js" } } } };
+        let request = shell.request(on("slow", "aggregate", vec![Bson::Array(vec![bson(sleepy.clone())])]));
+        let stop = async {
+            until_running(&client, request.query_id).await;
+            shell.active.lock().await.remove(&request.query_id).unwrap().cancel();
+        };
+        let (result, ()) = tokio::join!(shell.send(&request, None), stop);
+        assert_eq!(result.unwrap_err(), "Cancelled", "{name}");
+        assert_eq!(until_gone(&client, request.query_id).await, 0, "{name}: the aggregation still runs on the server");
+
+        // Each statement carries SQLMate's comment, so killOp finds it without the connection closing.
+        let request = shell.request(on("slow", "aggregate", vec![Bson::Array(vec![bson(sleepy.clone())])]));
+        let kill = async {
+            until_running(&client, request.query_id).await;
+            shell.manager.document_driver(&shell.id).await.unwrap().kill(request.query_id).await.unwrap();
+        };
+        let (result, ()) = tokio::join!(shell.send(&request, None), kill);
+        let error = result.unwrap_err();
+        assert!(error.starts_with("Interrupted (11601): "), "{name}: {error}");
+
+        // More, stopped while the next documents are read: the first 51 come at once, the rest slowly.
+        let lazy = doc! { "$where": "this._id < 51 || sleep(100) || true" };
+        let chain = vec![("sort", vec![bson(doc! { "_id": 1 })]), ("batchSize", vec![Bson::Int32(51)])];
+        let find = shell.request(call(Some("slow"), "find", vec![bson(lazy.clone())], chain.clone()));
+        let (header, docs) = shell.send(&find, None).await.unwrap();
+        assert_eq!((header.get_bool("more").ok(), docs.len()), (Some(true), 50), "{name}");
+        let more_id = Uuid::new_v4();
+        let stop = async {
+            // A find's later batches carry its comment.
+            until_running(&client, find.query_id).await;
+            shell.active.lock().await.remove(&more_id).unwrap().cancel();
+        };
+        let more = QueryEngine::mongo_more(&shell.manager, &shell.active, shell.id, shell.tab, more_id);
+        let (result, ()) = tokio::join!(more, stop);
+        assert_eq!(result.unwrap_err(), "Cancelled", "{name}");
+        assert_eq!(until_gone(&client, find.query_id).await, 0, "{name}: More still reads on the server");
+        assert_eq!(shell.more().await.unwrap_err(), MORE, "{name}: a stopped result is closed");
+
+        // killOp alone finds More too, though its batches carry the statement's comment, not More's.
+        let find = shell.request(call(Some("slow"), "find", vec![bson(lazy)], chain));
+        shell.send(&find, None).await.unwrap();
+        let more_id = Uuid::new_v4();
+        let kill = async {
+            until_running(&client, find.query_id).await;
+            shell.manager.document_driver(&shell.id).await.unwrap().kill(more_id).await.unwrap();
+        };
+        let more = QueryEngine::mongo_more(&shell.manager, &shell.active, shell.id, shell.tab, more_id);
+        let (result, ()) = tokio::join!(more, kill);
+        let error = result.unwrap_err();
+        assert!(error.starts_with("Interrupted (11601): "), "{name}: {error}");
+        database.drop().await.unwrap();
+        shell.manager.disconnect(&shell.id).await.unwrap();
+    });
+    futures::future::join_all(checks).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn an_expired_result_says_so_and_closing_the_tab_closes_it_on_every_server() {
+    let db = "sqlmate_console_expired";
+    let checks = SERVERS.map(|(name, port)| async move {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        database.collection::<Document>("items").insert_many((0..200).map(|i| doc! { "_id": i })).await.unwrap();
+        let shell = Shell::open(name, port, db).await;
+        let find = || shell.request(call(Some("items"), "find", vec![], vec![("batchSize", vec![Bson::Int32(51)])]));
+
+        // The server drops the cursor (as it does after 10 idle minutes): More says so.
+        let request = find();
+        assert_eq!(shell.send(&request, None).await.unwrap().0.get_bool("more").ok(), Some(true), "{name}");
+        let cursor = idle_cursor(&client, request.query_id).await.unwrap_or_else(|| panic!("{name}: no idle cursor"));
+        database.run_command(doc! { "killCursors": "items", "cursors": [cursor] }).await.unwrap();
+        assert_eq!(shell.more().await.unwrap_err(), "The results expired on the server. Run again.", "{name}");
+        assert_eq!(shell.more().await.unwrap_err(), MORE, "{name}: the expired result is forgotten");
+
+        // Closing the tab closes its result on the server too.
+        let request = find();
+        shell.send(&request, None).await.unwrap();
+        assert!(idle_cursor(&client, request.query_id).await.is_some(), "{name}");
+        shell.manager.close_tab_session(&shell.id, &shell.tab).await;
+        assert_eq!(shell.more().await.unwrap_err(), MORE, "{name}");
+        let mut open = true;
+        for _ in 0..60 {
+            open = idle_cursor(&client, request.query_id).await.is_some();
+            if !open {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!open, "{name}: the cursor is still open on the server");
+        database.drop().await.unwrap();
+        shell.manager.disconnect(&shell.id).await.unwrap();
+    });
+    futures::future::join_all(checks).await;
 }

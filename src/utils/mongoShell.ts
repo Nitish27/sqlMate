@@ -1,7 +1,7 @@
 import * as acorn from 'acorn';
 import type { CallExpression, Expression, Literal, NewExpression, Node, ObjectExpression, SpreadElement, Token } from 'acorn';
 import { Binary, BSONRegExp, BSONSymbol, Code, Decimal128, Double, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp, UUID } from 'bson';
-import type { BsonDocument } from './bsonView';
+import { packDocument, type BsonDocument } from './bsonView.ts';
 
 // The MongoDB console's statements and the values in them, parsed without running any JavaScript.
 // Values become js-bson values, never JavaScript numbers for Int64 or Decimal128, so the console,
@@ -81,7 +81,7 @@ export const COLLECTION_METHODS: Readonly<Record<string, MethodSpec>> = {
   findOneAndReplace: spec([doc, doc, doc], 2, 'findOneAndReplace(filter, replacement, options?)', 'Replace one document and return it'),
   findOneAndDelete: spec([doc, doc], 1, 'findOneAndDelete(filter, options?)', 'Delete one document and return it'),
   createIndex: spec([doc, doc], 1, 'createIndex(keys, options?)', 'Create an index'),
-  createIndexes: spec([list, doc], 1, 'createIndexes(indexes, options?)', 'Create several indexes'),
+  createIndexes: spec([list, doc], 1, 'createIndexes(keyPatterns, options?)', 'Create several indexes, one per key pattern'),
   dropIndex: spec([['string', 'document']], 1, 'dropIndex(index)', 'Drop an index by name or keys'),
   dropIndexes: spec([['string', 'array', 'document']], 0, 'dropIndexes(indexes?)', 'Drop indexes; all but _id without an argument'),
   renameCollection: spec([text, ['boolean']], 1, 'renameCollection(newName, dropTarget?)', 'Rename the collection'),
@@ -868,4 +868,34 @@ export function statementAt(statements: Statement[], offset: number): Statement 
     if (statement.range.from <= offset && offset <= statement.range.to) return statement;
   }
   return best;
+}
+
+/** A statement as `mongo_run_statement` takes it: each argument packed as BSON `{ v: value }`. */
+export type WireStatement =
+  | { kind: 'showDbs' }
+  | { kind: 'showCollections' }
+  | { kind: 'it' }
+  | { kind: 'use'; db: string }
+  | { kind: 'call'; db: string | null; collection: string | null; method: string; args: string[]; chain: { method: string; args: string[] }[] };
+
+const packArg = (value: unknown) => packDocument({ v: value } as BsonDocument);
+
+export function toWire(statement: Statement): WireStatement {
+  switch (statement.kind) {
+    case 'showDbs':
+    case 'showCollections':
+    case 'it':
+      return { kind: statement.kind };
+    case 'use':
+      return { kind: 'use', db: statement.db };
+    case 'call':
+      return {
+        kind: 'call',
+        db: statement.db,
+        collection: statement.collection,
+        method: statement.method,
+        args: statement.args.map(packArg),
+        chain: statement.chain.map(link => ({ method: link.method, args: link.args.map(packArg) })),
+      };
+  }
 }
