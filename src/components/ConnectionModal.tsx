@@ -11,7 +11,7 @@ import { parseRowDraftContext } from '../utils/rowDrafts';
 import { connectionTargetChanged } from '../utils/connectionTarget';
 import { connectionIdentity, safetyModeDescription, safetyModeLabel, requiresProtectionDowngradeConfirmation } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
-import { connectionErrorText } from '../utils/connectionCredentials';
+import { connectionErrorText, passwordPlaceholder } from '../utils/connectionCredentials';
 import { resolveOpenTransactions } from '../utils/openTransactions';
 import { aiAccessAfterEnvironmentChange, effectiveAiAccess } from '../utils/aiConnectionPolicy';
 import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection, type ConnectionType, engineCan, isFileConnection } from '../utils/connectionTypes';
@@ -923,7 +923,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         </div>
                         <div className="space-y-1.5">
                           <label htmlFor="connection-password" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isRedis ? 'Password (optional)' : 'Password'}</label>
-                          <input id="connection-password" type="password" autoComplete="new-password" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" value={password} onChange={(e) => setPassword(e.target.value)} />
+                          <input id="connection-password" type="password" autoComplete="new-password" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500"
+                            placeholder={passwordPlaceholder({ editing: Boolean(editingId), remembered: previouslyRemembered && rememberCredentials, optional: isRedis })}
+                            value={password} onChange={(e) => setPassword(e.target.value)} />
                         </div>
                       </div>
                       )}

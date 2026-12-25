@@ -26,6 +26,17 @@ export const needsCredentialPrompt = (
   return Boolean(connection.ssh_enabled && (connection.ssh_auth_method ?? 'password') === 'password' && !status.ssh);
 };
 
+/**
+ * The Password box's placeholder. Editing never fills in the saved password, so an empty box
+ * keeps the keychain password when there is one (it is sent as null) and is sent as an empty
+ * password when there is none. `optional`: an empty password is valid (Redis).
+ */
+export const passwordPlaceholder = ({ editing, remembered, optional }: { editing: boolean; remembered: boolean; optional: boolean }): string | undefined => {
+  if (!editing) return undefined;
+  if (remembered) return 'Saved in keychain. Leave empty to keep it.';
+  return optional ? 'Not saved. Enter it if the server needs one.' : 'Not saved. Enter it to test or reconnect.';
+};
+
 /** What to ask for when signing in to the SSH server, or null when it needs nothing from the user. */
 export const sshSecretLabel = (
   connection: Pick<SavedConnection, 'ssh_enabled' | 'ssh_auth_method'>,

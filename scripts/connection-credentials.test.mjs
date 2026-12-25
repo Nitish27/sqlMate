@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 });
-const { sanitizeConnections, needsCredentialPrompt, sshSecretLabel, sshSecretToSend, needsKeyPassphrase, connectionErrorText } = await import(
+const { sanitizeConnections, needsCredentialPrompt, sshSecretLabel, sshSecretToSend, needsKeyPassphrase, connectionErrorText, passwordPlaceholder } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
 );
 
@@ -46,6 +46,13 @@ test('MongoDB asks for a password only when it signs in with one', () => {
     assert.equal(needsCredentialPrompt({ type: 'MongoDb', mongo: { auth } }, null), true, auth);
   }
   assert.equal(needsCredentialPrompt({ type: 'MongoDb' }, null), false);
+});
+
+test('editing says what an empty Password box means, since the saved password is never filled in', () => {
+  assert.equal(passwordPlaceholder({ editing: false, remembered: false, optional: false }), undefined, 'a new connection has no hint');
+  assert.equal(passwordPlaceholder({ editing: true, remembered: true, optional: false }), 'Saved in keychain. Leave empty to keep it.');
+  assert.equal(passwordPlaceholder({ editing: true, remembered: false, optional: false }), 'Not saved. Enter it to test or reconnect.');
+  assert.equal(passwordPlaceholder({ editing: true, remembered: false, optional: true }), 'Not saved. Enter it if the server needs one.');
 });
 
 test('only SSH sign-ins that need a secret ask for one', () => {
