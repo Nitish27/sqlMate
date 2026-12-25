@@ -68,12 +68,13 @@ const rowTitle = (info: CollectionInfo) =>
 /**
  * Sorted by name, system collections last. A bucket's `.files` and `.chunks` become one row, and
  * the `system.buckets.*` collections behind time-series collections are left out: the time-series
- * collection is their row.
+ * collection is their row. `system.views` is left out too: MongoDB lets no built-in role find in
+ * it, root included, and each view it defines has its own row.
  */
 export function collectionRows(db: string, collections: CollectionInfo[]): CollectionRow[] {
   const rows = new Map<string, CollectionRow>();
   for (const info of collections) {
-    if (info.name.startsWith('system.buckets.')) continue;
+    if (info.name.startsWith('system.buckets.') || info.name === 'system.views') continue;
     const row: CollectionRow = info.bucket !== null
       ? { id: `${db}\u0000bucket\u0000${info.bucket}`, db, name: info.bucket, bucket: true, kind: 'collection', system: false, badges: ['bucket'], title: rowTitle(info) }
       : { id: `${db}\u0000${info.name}`, db, name: info.name, bucket: false, kind: info.kind, system: info.system, badges: badges(info), title: rowTitle(info) };

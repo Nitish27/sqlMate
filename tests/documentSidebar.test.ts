@@ -20,6 +20,7 @@ const collection = (name: string, extra: Partial<CollectionInfo> = {}): Collecti
 
 const listing: CollectionInfo[] = [
   collection('system.views', { readOnly: 'System collections are read-only.' }),
+  collection('system.js', { readOnly: 'System collections are read-only.' }),
   collection('orders', { shardKey: ['region', '_id'] }),
   collection('fs.chunks', { bucket: 'fs', readOnly: 'GridFS buckets are read-only in this version.' }),
   collection('metrics', { kind: 'timeSeries', readOnly: 'Time-series collections are read-only. Use Attempt edit to insert or delete documents.' }),
@@ -29,9 +30,10 @@ const listing: CollectionInfo[] = [
   collection('Recent', { kind: 'view', readOnly: 'Views are read-only.' }),
 ];
 
-test('collections become rows: one row per bucket, time-series internals hidden, system collections last', () => {
+test('collections become rows: one row per bucket, time-series internals and system.views hidden, system collections last', () => {
   const rows = collectionRows('app', listing);
-  assert.deepEqual(rows.map(row => row.name), ['fs', 'log', 'metrics', 'orders', 'Recent', 'system.views']);
+  // system.views is left out: MongoDB lets no built-in role find in it, root included, and each view has its own row.
+  assert.deepEqual(rows.map(row => row.name), ['fs', 'log', 'metrics', 'orders', 'Recent', 'system.js']);
   const bucket = rows[0];
   assert.equal(bucket.bucket, true);
   assert.equal(bucket.id, 'app\u0000bucket\u0000fs');
@@ -66,7 +68,7 @@ test('writes are blocked in read-only mode and on MongoDB\'s own databases; rows
   const row = (name: string) => rows.find(candidate => candidate.name === name)!;
   assert.deepEqual(rowBlocks(row('orders'), false), { drop: null, truncate: null });
   assert.deepEqual(rowBlocks(row('Recent'), false), { drop: null, truncate: 'A view holds no documents of its own.' });
-  assert.deepEqual(rowBlocks(row('system.views'), false),
+  assert.deepEqual(rowBlocks(row('system.js'), false),
     { drop: 'SQLMate does not change system collections.', truncate: 'SQLMate does not change system collections.' });
   assert.deepEqual(rowBlocks(row('orders'), true), { drop: 'Read-only mode', truncate: 'Read-only mode' });
   assert.deepEqual(rowBlocks(collectionRows('local', [collection('oplog.rs')])[0], false),

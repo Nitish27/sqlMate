@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_DOC_QUERY, badgeText, cellDisplay, countText, currentPage, documentsTab, findDocumentsTab, firstPage, gridColumns, goToPage, nextPage,
-  pageCursor, previousPage, sizeText, wasStopped, type Paging, type SampleResult, type ViewCell,
+  pageCursor, previousPage, sizeText, unreadableText, wasStopped, wasUnauthorized, type Paging, type SampleResult, type ViewCell,
 } from '../src/utils/documentTabs.ts';
 import { captureWorkspace, restoreWorkspace } from '../src/utils/workspaceRecovery.ts';
 import type { Tab } from '../src/store/databaseStore.ts';
@@ -127,6 +127,16 @@ test('Stop is told apart from other errors', () => {
   assert.equal(wasStopped(new Error('Cancelled')), true);
   assert.equal(wasStopped('Execution cancelled by the user'), false);
   assert.equal(wasStopped('The connection was closed'), false);
+});
+
+test('a read the server refuses (Unauthorized, code 13) is told apart from other errors', () => {
+  const refused = 'Command failed: Error code 13 (Unauthorized): not authorized on sqlmate_counts to execute command { find: "system.views" }';
+  assert.equal(wasUnauthorized(refused), true);
+  assert.equal(wasUnauthorized(new Error(refused)), true);
+  assert.equal(wasUnauthorized('Command failed: Error code 18 (AuthenticationFailed): Authentication failed.'), false);
+  assert.equal(wasUnauthorized('Command failed: Error code 133 (FailedToSatisfyReadPreference): No primary'), false);
+  assert.equal(wasUnauthorized('Cancelled'), false);
+  assert.equal(unreadableText('sqlmate_counts', 'system.views'), 'Your MongoDB user may not read sqlmate_counts.system.views.');
 });
 
 test('a column badge names the sampled type and how many documents have the field', () => {

@@ -32,7 +32,8 @@ import { parseQueryText } from '../utils/mongoShell';
 import { filterDocument, filterText, sampledType } from '../utils/mongoFilter';
 import {
   DEFAULT_DOC_QUERY, DOCUMENT_VIEWS, badgeText, countText, currentPage, firstPage, goToPage, gridColumns, nextPage, pageCursor, previousPage,
-  wasStopped, type DocQuery, type DocumentView, type ExactCount, type FindPage, type PageSize, type Paging, type SampleResult,
+  unreadableText, wasStopped, wasUnauthorized, type DocQuery, type DocumentView, type ExactCount, type FindPage, type PageSize, type Paging,
+  type SampleResult,
 } from '../utils/documentTabs';
 
 /** The query as the backend gets it, parsed from the tab's texts. */
@@ -752,6 +753,8 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
   };
 
   const busy = loading;
+  // The server refused the read itself: the count and the sample ask for the same privilege, so their failures add nothing.
+  const unreadable = loaded.error !== null && wasUnauthorized(loaded.error);
   const label = `Documents in ${db}.${collection}`;
   const badge = (field: string) => {
     const text = badgeText(sample.result, field);
@@ -791,7 +794,9 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
         <div className="p-4 text-xs">
           <div role="alert">
             <div className="font-medium text-text-primary">Could not load documents</div>
-            <p className="mt-1 break-words text-text-secondary">{loaded.error}</p>
+            <p className="mt-1 break-words text-text-secondary" title={unreadable ? loaded.error : undefined}>
+              {unreadable ? unreadableText(db, collection) : loaded.error}
+            </p>
           </div>
           {target && (
             <button type="button" onClick={() => void load(target, loaded.paging)}
@@ -892,13 +897,13 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
             {attempt ? 'Stop attempting edits' : 'Attempt edit'}
           </button>
         )}
-        <span role="status" className="min-w-0 truncate">{target ? countText(loaded.count) : ''}</span>
-        {loaded.count.exact === 'running' && loaded.count.uncapped && (
+        <span role="status" className="min-w-0 truncate">{target && !unreadable ? countText(loaded.count) : ''}</span>
+        {!unreadable && loaded.count.exact === 'running' && loaded.count.uncapped && (
           <button type="button" className={toolButton} onClick={() => counting.current && void invoke('cancel_query', { queryId: counting.current })}>
             <Square size={10} /><span>Stop count</span>
           </button>
         )}
-        {target && ['timeout', 'stopped', 'error'].includes(String(loaded.count.exact)) && (
+        {target && !unreadable && ['timeout', 'stopped', 'error'].includes(String(loaded.count.exact)) && (
           <button type="button" className={toolButton} onClick={() => void count(target.filter, false)} title="Count without the 5 s limit">Count again</button>
         )}
         {(busy || (view !== 'grid' && whole !== null && whole.documents === null && whole.error === null)) && (
@@ -906,12 +911,14 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
         )}
         <span className="shrink-0 text-[11px] text-text-muted" role="status"
           title={sample.status === 'error' ? sample.error : 'Column badges and field names come from up to 1,000 sampled documents.'}>
-          {sample.status === 'running' ? 'Sampling…' : sample.status === 'error' ? 'Sampling failed.' : ''}
+          {unreadable ? '' : sample.status === 'running' ? 'Sampling…' : sample.status === 'error' ? 'Sampling failed.' : ''}
         </span>
-        <button type="button" className={toolButton} onClick={() => void sampleAgain()} disabled={sample.status === 'running'}
-          title="Sample up to 1,000 documents again for the column badges and field names">
-          <RefreshCw size={11} /><span>Resample</span>
-        </button>
+        {!unreadable && (
+          <button type="button" className={toolButton} onClick={() => void sampleAgain()} disabled={sample.status === 'running'}
+            title="Sample up to 1,000 documents again for the column badges and field names">
+            <RefreshCw size={11} /><span>Resample</span>
+          </button>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {rows.length > 0 && <span className="tabular-nums">{`${first.toLocaleString('en-US')}–${(first + rows.length - 1).toLocaleString('en-US')}`}</span>}
           <button type="button" aria-label="Previous page" className={toolButton} disabled={busy || pageNumber <= 1} onClick={previous}><ChevronLeft size={12} /></button>

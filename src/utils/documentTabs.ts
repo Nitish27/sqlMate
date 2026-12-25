@@ -146,6 +146,12 @@ export function sizeText(bytes: number): string {
 /** Stop in the tab: the backend ends the read and answers "Cancelled". */
 export const wasStopped = (error: unknown) => String(error).replace(/^Error: /, '') === 'Cancelled';
 
+/** MongoDB's Unauthorized (code 13) as the driver words it: the signed-in user may not run the command here. */
+export const wasUnauthorized = (error: unknown) => /\bError code 13\b/.test(String(error));
+
+/** What a documents tab says in place of the server's command dump when the user may not read the collection. */
+export const unreadableText = (db: string, collection: string) => `Your MongoDB user may not read ${db}.${collection}.`;
+
 export type CellTone = 'missing' | 'null' | 'string' | 'number' | 'boolean' | 'date' | 'id' | 'structure' | 'other';
 
 export interface CellDisplay {
