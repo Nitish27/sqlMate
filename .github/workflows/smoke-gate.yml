@@ -59,13 +59,23 @@ jobs:
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
+      # The MongoDB servers start only for their own tests. With all eight mongod running, the
+      # runner was slow enough that the SSH tunnel test missed its 5 s wait for new pool connections.
       - name: Start disposable databases and SSH server
-        run: docker compose -f smoke/compose.yml up -d --build --wait
+        run: docker compose -f smoke/compose.yml up -d --build --wait postgres mysql mariadb redis redis6 valkey redis-tls ssh
 
       - name: Run PostgreSQL, MySQL, MariaDB, Redis and SSH tunnel smoke tests
         env:
           SQLMATE_SMOKE: "1"
         run: cargo test --manifest-path src-tauri/Cargo.toml --test cross_engine_smoke --test data_fidelity --test sql_import --test sessions --test ssh_tunnel --test structure_edit --test redis -- --ignored --skip benchmark
+
+      - name: Start MongoDB servers
+        run: docker compose -f smoke/compose.yml up -d --wait mongo44 mongo7 mongo8 mongo9 mongo-tls mongo-rs1 mongo-rs2 mongo-rs3
+
+      - name: Run MongoDB smoke tests
+        env:
+          SQLMATE_SMOKE: "1"
+        run: cargo test --manifest-path src-tauri/Cargo.toml --test mongodb -- --ignored
 
       - name: Stop disposable databases
         if: always()
