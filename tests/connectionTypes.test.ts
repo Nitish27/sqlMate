@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CONNECTION_TYPES, connectionUsesSql, engineModel, isSqlConnection } from '../src/utils/connectionTypes.ts';
+import {
+  CONNECTION_TYPES, assertNever, connectionUsesSql, engineModel, isDocumentConnection, isKeyValueConnection, isSqlConnection,
+} from '../src/utils/connectionTypes.ts';
 
-test('every engine but Redis holds tables and runs SQL', () => {
+test('every engine but Redis and MongoDB holds tables and runs SQL', () => {
+  const models: Record<string, string> = { Redis: 'keyValue', MongoDb: 'document' };
   for (const type of CONNECTION_TYPES) {
-    assert.equal(engineModel(type.id), type.id === 'Redis' ? 'keyValue' : 'sql', type.id);
+    assert.equal(engineModel(type.id), models[type.id] ?? 'sql', type.id);
   }
 });
 
@@ -26,4 +29,15 @@ test('SQL-only loaders skip connections without SQL', () => {
   assert.equal(connectionUsesSql(connections, 'cache'), false);
   // Unknown connections keep today's behaviour.
   assert.equal(connectionUsesSql(connections, 'missing'), true);
+});
+
+test('only Redis holds keys and values, and only MongoDB holds documents', () => {
+  for (const type of CONNECTION_TYPES) {
+    assert.equal(isKeyValueConnection(type.id), type.id === 'Redis', type.id);
+    assert.equal(isDocumentConnection(type.id), type.id === 'MongoDb', type.id);
+  }
+});
+
+test('an engine model nobody handles is an error', () => {
+  assert.throws(() => assertNever('graph' as never), /Unhandled engine model: graph/);
 });

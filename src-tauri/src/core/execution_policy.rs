@@ -30,6 +30,13 @@ pub enum Operation {
     KeyAction(serde_json::Value),
     /// One console line that writes: `{ "db": 0, "line": "SET a 1" }`.
     RedisCommand(serde_json::Value),
+    /// Creating, dropping or emptying a MongoDB collection, or dropping a database.
+    CollectionAction(serde_json::Value),
+    /// One Save in a MongoDB documents tab: edits, inserts and deletes, as the interface sent them.
+    DocumentChanges(serde_json::Value),
+    /// One MongoDB console statement that writes: `{ "db": "shop", "statement": { … } }`, the
+    /// statement as the interface sent it.
+    MongoStatement(serde_json::Value),
 }
 
 #[derive(Clone)]
@@ -194,6 +201,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn collection_actions_are_refused_read_only_and_approved_only_as_reviewed() {
+        let policy = ExecutionPolicy::default();
+        let connection_id = Uuid::new_v4();
+        let drop = |collection: &str| Operation::CollectionAction(json!({"action": "drop", "db": "app", "collection": collection}));
+        let reviewed = drop("orders");
+        assert!(policy.authorize(SafetyMode::Safe, connection_id, "", "", &reviewed, None).await.is_err());
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, None).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &drop("users"), Some(token)).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_ok());
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_err(), "a token is used once");
+        assert!(policy.authorize(SafetyMode::Silent, connection_id, "", "", &reviewed, None).await.is_ok());
+        let from_interface: Operation = serde_json::from_value(json!({"kind": "collection_action", "payload": {"action": "drop"}})).unwrap();
+        assert!(matches!(from_interface, Operation::CollectionAction(_)));
+    }
+
+    #[tokio::test]
+    async fn document_changes_are_refused_read_only_and_approved_only_as_reviewed() {
+        let policy = ExecutionPolicy::default();
+        let connection_id = Uuid::new_v4();
+        let changes = |value: &str| Operation::DocumentChanges(json!({"db": "app", "collection": "orders", "edits": [{"id": "x", "changes": [{"op": "set", "value": value}]}]}));
+        let reviewed = changes("a");
+        assert!(policy.authorize(SafetyMode::Safe, connection_id, "", "", &reviewed, None).await.is_err());
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, None).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &changes("b"), Some(token)).await.is_err());
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_ok());
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_err(), "a token is used once");
+        assert!(policy.authorize(SafetyMode::Silent, connection_id, "", "", &reviewed, None).await.is_ok());
+        let from_interface: Operation = serde_json::from_value(json!({"kind": "document_changes", "payload": {"db": "app"}})).unwrap();
+        assert!(matches!(from_interface, Operation::DocumentChanges(_)));
+    }
+
+    #[tokio::test]
     async fn console_writes_are_approved_only_for_the_reviewed_line_and_database() {
         let policy = ExecutionPolicy::default();
         let connection_id = Uuid::new_v4();
@@ -211,6 +254,27 @@ mod tests {
         let from_interface: Operation =
             serde_json::from_value(json!({"kind": "redis_command", "payload": {"db": 4, "line": "SET a 1"}})).unwrap();
         assert_eq!(from_interface, reviewed);
+    }
+
+    #[tokio::test]
+    async fn mongo_statements_are_approved_only_as_reviewed_on_their_database() {
+        let policy = ExecutionPolicy::default();
+        let connection_id = Uuid::new_v4();
+        let statement = |db: &str, filter: &str| {
+            Operation::MongoStatement(json!({"db": db, "statement": {"kind": "call", "db": null, "collection": "users", "method": "deleteOne", "args": [filter], "chain": []}}))
+        };
+        let reviewed = statement("shop", "a");
+        assert!(policy.authorize(SafetyMode::Safe, connection_id, "", "", &reviewed, None).await.unwrap_err().contains("Read-only"));
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, None).await.is_err());
+        for other in [statement("shop", "b"), statement("sales", "a")] {
+            let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+            assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &other, Some(token)).await.is_err());
+        }
+        let token = policy.prepare(SafetyMode::Alert, connection_id, "", reviewed.clone()).await.unwrap();
+        assert!(policy.authorize(SafetyMode::Alert, connection_id, "", "", &reviewed, Some(token)).await.is_ok());
+        assert!(policy.authorize(SafetyMode::Silent, connection_id, "", "", &reviewed, None).await.is_ok());
+        let from_interface: Operation = serde_json::from_value(json!({"kind": "mongo_statement", "payload": {"db": "shop"}})).unwrap();
+        assert!(matches!(from_interface, Operation::MongoStatement(_)));
     }
 
     #[tokio::test]

@@ -2,8 +2,9 @@ import type { HistoryItem, SavedConnection, SidebarItem, Tab } from '../store/da
 import type { SavedQuery } from './savedQueries';
 import { connectionIdentity } from './connectionClarity';
 import { sidebarTableName, tableDisplayName } from './sqlIdentifiers';
+import { collectionRows, collectionToOpen, type CollectionInfo } from './mongoCollections';
 
-export type QuickOpenKind = 'connection' | 'database' | 'table' | 'tab' | 'saved' | 'history';
+export type QuickOpenKind = 'connection' | 'database' | 'table' | 'collection' | 'tab' | 'saved' | 'history';
 
 export interface QuickOpenItem {
   id: string;
@@ -24,13 +25,15 @@ interface QuickOpenState {
   savedConnections: SavedConnection[];
   databases: string[];
   sidebarItems: Record<string, SidebarItem[]>;
+  /** MongoDB collections the sidebar has loaded, by connection and database. */
+  mongoCollections?: Record<string, Record<string, CollectionInfo[]>>;
   tabs: Tab[];
   savedQueries: SavedQuery[];
   queryHistory: HistoryItem[];
 }
 
 const kindOrder: Record<QuickOpenKind, number> = {
-  table: 0, tab: 1, database: 2, connection: 3, saved: 4, history: 5,
+  table: 0, collection: 0, tab: 1, database: 2, connection: 3, saved: 4, history: 5,
 };
 
 export function buildQuickOpenItems(state: QuickOpenState): QuickOpenItem[] {
@@ -62,6 +65,14 @@ export function buildQuickOpenItems(state: QuickOpenState): QuickOpenItem[] {
         detail: `${item.item_type} | ${activeConnection.name} / ${state.activeDatabase || activeConnection.database || ''}`,
         searchText: `${item.name} ${item.schema || ''} ${activeConnection.name}`,
         connectionId: activeId, targetId: tableName, database: state.activeDatabase || undefined });
+    }
+    for (const [database, collections] of Object.entries(state.mongoCollections?.[activeId] ?? {})) {
+      for (const row of collectionRows(database, collections)) {
+        const what = row.bucket ? 'Bucket' : row.kind === 'view' ? 'View' : row.kind === 'timeSeries' ? 'Time series' : 'Collection';
+        items.push({ id: `collection:${activeId}:${row.id}`, kind: 'collection', title: row.name,
+          detail: `${what} | ${activeConnection.name} / ${database}`, searchText: `${row.name} ${database} ${activeConnection.name}`,
+          connectionId: activeId, targetId: collectionToOpen(row), database });
+      }
     }
   }
 
@@ -133,6 +144,6 @@ export function searchQuickOpenItems(items: QuickOpenItem[], search: string, lim
 export function resolveQuickOpenTarget(item: QuickOpenItem, state: QuickOpenState): QuickOpenItem | null {
   const current = buildQuickOpenItems(state).find(candidate => candidate.id === item.id);
   if (!current || current.kind !== item.kind || current.connectionId !== item.connectionId) return null;
-  if ((item.kind === 'table' || item.kind === 'database') && current.database !== item.database) return null;
+  if ((item.kind === 'table' || item.kind === 'collection' || item.kind === 'database') && current.database !== item.database) return null;
   return current;
 }

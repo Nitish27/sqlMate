@@ -3,7 +3,9 @@ import { useDatabaseStore } from '../store/databaseStore';
 import { ConnectionRail } from './ConnectionRail';
 import { SidebarTree } from './SidebarTree';
 import { RedisSidebar } from './RedisSidebar';
-import { isSqlConnection } from '../utils/connectionTypes';
+import { DocumentSidebar } from './DocumentSidebar';
+import { engineModel } from '../utils/connectionTypes';
+import { sidebarScreen, type SidebarScreen } from '../utils/engineScreens';
 import { SidebarSavedQueries } from './SidebarSavedQueries';
 import { Database, Bookmark, History } from 'lucide-react';
 
@@ -50,13 +52,20 @@ export const Sidebar = () => {
             <SidebarHistory />
           ) : sidebarViewMode === 'queries' ? (
             <SidebarSavedQueries />
-          ) : isSqlConnection(selectedType) ? (
-            <SidebarTree />
           ) : (
-            <RedisSidebar />
+            <ConnectionSidebar screen={sidebarScreen(engineModel(selectedType))} />
           )}
         </div>
       </div>
     </div>
   );
+};
+
+/** The tree for the connection's kind of data. */
+const ConnectionSidebar = ({ screen }: { screen: SidebarScreen }) => {
+  switch (screen) {
+    case 'sqlTree': return <SidebarTree />;
+    case 'redis': return <RedisSidebar />;
+    case 'documents': return <DocumentSidebar />;
+  }
 };

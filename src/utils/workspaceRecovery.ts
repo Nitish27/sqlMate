@@ -1,6 +1,7 @@
 import type { Tab } from '../store/databaseStore';
+import { DEFAULT_DOC_QUERY, DOCUMENT_VIEWS, PAGE_SIZES, type DocQuery } from './documentTabs.ts';
 
-export type RecoveryTab = Pick<Tab, 'id' | 'type' | 'title' | 'connectionId' | 'database' | 'tableName' | 'query' | 'savedQueryId' | 'originTabId' | 'filters' | 'isFilterVisible' | 'keyPattern' | 'keyType'>;
+export type RecoveryTab = Pick<Tab, 'id' | 'type' | 'title' | 'connectionId' | 'database' | 'tableName' | 'query' | 'savedQueryId' | 'originTabId' | 'filters' | 'isFilterVisible' | 'keyPattern' | 'keyType' | 'collection' | 'docQuery'>;
 
 export interface RecoverySnapshot {
   version: 1;
@@ -37,13 +38,43 @@ function keysTabDescriptor(tab: Record<string, unknown>, id: string, connectionI
   };
 }
 
+const QUERY_TEXT = 65_536;
+
+/** A box's text, or empty when it was not text or too long to be one typed by hand. */
+const queryText = (value: unknown) => optionalString(value, QUERY_TEXT) ?? '';
+
+function docQuery(value: unknown): DocQuery {
+  const query = record(value);
+  if (!query) return { ...DEFAULT_DOC_QUERY };
+  const pageSize = PAGE_SIZES.find(size => size === query.pageSize) ?? DEFAULT_DOC_QUERY.pageSize;
+  const view = DOCUMENT_VIEWS.find(view => view === query.view) ?? DEFAULT_DOC_QUERY.view;
+  return { filter: queryText(query.filter), sort: queryText(query.sort), projection: queryText(query.projection), pageSize, view };
+}
+
+/** A documents tab carries its own MongoDB database and collection; without either it is dropped. */
+function documentsTabDescriptor(tab: Record<string, unknown>, id: string, connectionId: string): RecoveryTab | null {
+  const database = optionalString(tab.database, 256);
+  const collection = optionalString(tab.collection, 1024);
+  if (!database || !collection || collection.includes('\u0000')) return null;
+  return {
+    id,
+    connectionId,
+    type: 'documents',
+    title: optionalString(tab.title, 2048) || collection,
+    database,
+    collection,
+    docQuery: docQuery(tab.docQuery),
+  };
+}
+
 function tabDescriptor(value: unknown): RecoveryTab | null {
   const tab = record(value);
-  if (!tab || (tab.type !== 'table' && tab.type !== 'query' && tab.type !== 'keys')) return null;
+  if (!tab || (tab.type !== 'table' && tab.type !== 'query' && tab.type !== 'keys' && tab.type !== 'documents')) return null;
   const id = optionalString(tab.id, 128);
   const connectionId = optionalString(tab.connectionId, 128);
   if (!id || !connectionId) return null;
   if (tab.type === 'keys') return keysTabDescriptor(tab, id, connectionId);
+  if (tab.type === 'documents') return documentsTabDescriptor(tab, id, connectionId);
   const tableName = optionalString(tab.tableName, 2048);
   if (tab.type === 'table' && !tableName) return null;
   const originTabId = tab.type === 'table' ? optionalString(tab.originTabId, 128) : undefined;

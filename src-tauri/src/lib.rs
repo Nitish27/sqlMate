@@ -14,6 +14,8 @@ use crate::core::ai_review::{self, AiAction, AiReviewPreview, FailedAiQuery};
 use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
+use crate::core::document::{ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo};
+use crate::core::mongo_console::{self, ConsoleRequest as MongoConsoleRequest, StatementClass};
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation, SafetyMode};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::redis_changes;
@@ -852,6 +854,127 @@ async fn redis_apply_action(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn mongo_collections(state: State<'_, AppState>, connection_id: Uuid, database: String) -> Result<Vec<CollectionInfo>, String> {
+    QueryEngine::mongo_collections(&state.connection_manager, &connection_id, &database).await.map_err(|e| e.to_string())
+}
+
+/// One page of a collection tab. Stop goes through `cancel_query` with the request's `query_id`.
+#[tauri::command]
+async fn mongo_find(state: State<'_, AppState>, connection_id: Uuid, request: FindRequest) -> Result<FindPage, String> {
+    QueryEngine::mongo_find(&state.connection_manager, &state.active_queries, connection_id, &request).await
+}
+
+/// None when a capped count ran out of its 5 s. Stop goes through `cancel_query`.
+#[tauri::command]
+async fn mongo_count(state: State<'_, AppState>, connection_id: Uuid, request: CountRequest) -> Result<Option<u64>, String> {
+    QueryEngine::mongo_count(&state.connection_manager, &state.active_queries, connection_id, &request).await
+}
+
+/// Documents as framed BSON bytes, which reach the interface as an ArrayBuffer. With the tab's
+/// projection the JSON and tree views show what the grid shows.
+#[tauri::command]
+async fn mongo_documents(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    database: String,
+    collection: String,
+    ids: Vec<Packed>,
+    projection: Option<Packed>,
+) -> Result<tauri::ipc::Response, String> {
+    QueryEngine::mongo_documents(&state.connection_manager, &connection_id, &database, &collection, &ids, projection.as_ref())
+        .await
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| e.to_string())
+}
+
+/// The server a MongoDB connection signed in to, for the console's completion.
+#[tauri::command]
+async fn mongo_server_info(state: State<'_, AppState>, connection_id: Uuid) -> Result<ServerInfo, String> {
+    let driver = state.connection_manager.document_driver(&connection_id).await.map_err(|e| e.to_string())?;
+    Ok(driver.server())
+}
+
+/// Read-only and offline: what the console confirms before a statement runs.
+/// `mongo_run_statement` parses and decides again.
+#[tauri::command]
+async fn mongo_classify(statement: serde_json::Value, db: String) -> Result<StatementClass, String> {
+    mongo_console::class_of(&statement, &db).map_err(|e| e.to_string())
+}
+
+/// One console statement on the tab's own connection, framed as BSON bytes: a header, then
+/// documents. Writes are authorized on `{ db, statement }`.
+#[tauri::command]
+async fn mongo_run_statement(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    request: MongoConsoleRequest,
+    approval_token: Option<Uuid>,
+) -> Result<tauri::ipc::Response, String> {
+    QueryEngine::run_mongo_statement(&state.connection_manager, &state.execution_policy, &state.active_queries, connection_id, &request, approval_token)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+/// More of a console tab's open find or aggregate.
+#[tauri::command]
+async fn mongo_more(state: State<'_, AppState>, connection_id: Uuid, tab_id: Uuid, query_id: Uuid) -> Result<tauri::ipc::Response, String> {
+    QueryEngine::mongo_more(&state.connection_manager, &state.active_queries, connection_id, tab_id, query_id)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn mongo_sample(state: State<'_, AppState>, connection_id: Uuid, database: String, collection: String) -> Result<SampleResult, String> {
+    QueryEngine::mongo_sample(&state.connection_manager, &connection_id, &database, &collection).await.map_err(|e| e.to_string())
+}
+
+/// The review of a Save in a documents tab: what will run, with the guards marked. Planned from
+/// what the server says about the collection now.
+#[tauri::command]
+async fn mongo_plan_changes(state: State<'_, AppState>, connection_id: Uuid, set: DocChangeSet) -> Result<DocPlan, String> {
+    QueryEngine::mongo_plan_changes(&state.connection_manager, &connection_id, &set).await.map_err(|e| e.to_string())
+}
+
+/// Saves a documents tab's changes, authorized on the change set as the interface sent it, then
+/// planned again in Rust from what the server says now.
+#[tauri::command]
+async fn mongo_apply_changes(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    set: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<ApplyReport, String> {
+    let (_guard, _) =
+        authorize_execution(&state, connection_id, &expected_database, &Operation::DocumentChanges(set.clone()), approval_token).await?;
+    let set: DocChangeSet = serde_json::from_value(set).map_err(|e| e.to_string())?;
+    QueryEngine::mongo_apply_changes(&state.connection_manager, &connection_id, &set).await.map_err(|e| e.to_string())
+}
+
+/// Reads the collections the action touches, so the review shows what will run.
+#[tauri::command]
+async fn mongo_plan_action(state: State<'_, AppState>, connection_id: Uuid, action: CollectionAction) -> Result<ActionPlan, String> {
+    QueryEngine::plan_collection_action(&state.connection_manager, &connection_id, &action).await.map_err(|e| e.to_string())
+}
+
+/// Authorized on the action as the interface sent it, then planned again from what the server says now.
+#[tauri::command]
+async fn mongo_apply_action(
+    state: State<'_, AppState>,
+    connection_id: Uuid,
+    action: serde_json::Value,
+    expected_database: String,
+    approval_token: Option<Uuid>,
+) -> Result<(), String> {
+    let (_guard, _) =
+        authorize_execution(&state, connection_id, &expected_database, &Operation::CollectionAction(action.clone()), approval_token).await?;
+    let action: CollectionAction = serde_json::from_value(action).map_err(|e| e.to_string())?;
+    QueryEngine::apply_collection_action(&state.connection_manager, &connection_id, &action)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Read-only: tells the console what to ask before it runs a line. `redis_run_command` decides again.
 #[tauri::command]
 async fn redis_classify(state: State<'_, AppState>, connection_id: Uuid, line: String) -> Result<ConsoleClass, String> {
@@ -1470,7 +1593,7 @@ async fn prepare_ai_request(
         DatabaseType::MySql => "MySQL",
         DatabaseType::Sqlite => "SQLite",
         DatabaseType::DuckDb => "DuckDB",
-        DatabaseType::SqlServer | DatabaseType::ClickHouse | DatabaseType::Redis => {
+        DatabaseType::SqlServer | DatabaseType::ClickHouse | DatabaseType::Redis | DatabaseType::MongoDb => {
             return Err("AI assistance is not available for this connection".to_string())
         }
     };
@@ -1596,6 +1719,8 @@ fn workspace_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tau
 
 /// Picks ring for TLS. The app also builds aws-lc (for the updater), and rustls refuses to choose
 /// between two providers on its own: without a default, building a client config panics.
+/// An engine that brings its own provider must pass it explicitly and never install a default;
+/// MongoDB's driver passes aws-lc-rs for its own sockets.
 pub fn install_crypto_provider() {
     // Deprecated in rustls 0.23.48 for its lack of post-quantum key exchange, but it is the provider
     // sqlx and russh use, and the one the updater installs when none is set.
@@ -1642,6 +1767,9 @@ pub fn run() {
             if let Ok(config_dir) = app.path().app_config_dir() {
                 dotenvy::from_path(config_dir.join(".env")).ok();
             }
+            if let Ok(cache_dir) = app.path().app_cache_dir() {
+                core::mongo_adapter::set_cache_folder(cache_dir);
+            }
             #[cfg(desktop)]
             app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
@@ -1678,9 +1806,22 @@ pub fn run() {
             redis_apply_changes,
             redis_plan_action,
             redis_apply_action,
+            mongo_collections,
+            mongo_find,
+            mongo_count,
+            mongo_documents,
+            mongo_sample,
+            mongo_plan_action,
+            mongo_plan_changes,
+            mongo_apply_changes,
+            mongo_apply_action,
             redis_classify,
             redis_run_command,
             redis_command_docs,
+            mongo_server_info,
+            mongo_classify,
+            mongo_run_statement,
+            mongo_more,
             get_tables,
             get_table_data,
             get_table_count,

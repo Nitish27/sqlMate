@@ -1,0 +1,261 @@
+[
+  {
+    "ejson": {
+      "$numberInt": "3"
+    },
+    "shell": "Int32(3)"
+  },
+  {
+    "ejson": {
+      "$numberInt": "-5"
+    },
+    "shell": "Int32(-5)"
+  },
+  {
+    "ejson": {
+      "$numberLong": "9007199254740993"
+    },
+    "shell": "Long(\"9007199254740993\")"
+  },
+  {
+    "ejson": {
+      "$numberLong": "-5"
+    },
+    "shell": "Long(\"-5\")"
+  },
+  {
+    "ejson": {
+      "$numberDouble": "2.0"
+    },
+    "shell": "Double(2)"
+  },
+  {
+    "ejson": {
+      "$numberDouble": "-0.0"
+    },
+    "shell": "Double(-0)"
+  },
+  {
+    "ejson": {
+      "$numberDouble": "1.5"
+    },
+    "shell": "1.5"
+  },
+  {
+    "ejson": {
+      "$numberDouble": "1.5E-7"
+    },
+    "shell": "1.5e-7"
+  },
+  {
+    "ejson": {
+      "$numberDouble": "1.0E+21"
+    },
+    "shell": "Double(1e+21)"
+  },
+  {
+    "ejson": {
+      "$numberDouble": "NaN"
+    },
+    "shell": "NaN"
+  },
+  {
+    "ejson": {
+      "$numberDouble": "Infinity"
+    },
+    "shell": "Infinity"
+  },
+  {
+    "ejson": {
+      "$numberDouble": "-Infinity"
+    },
+    "shell": "-Infinity"
+  },
+  {
+    "ejson": {
+      "$numberDecimal": "1.50"
+    },
+    "shell": "Decimal128(\"1.50\")"
+  },
+  {
+    "ejson": "a\"b\n",
+    "shell": "\"a\\\"b\\n\""
+  },
+  {
+    "ejson": true,
+    "shell": "true"
+  },
+  {
+    "ejson": null,
+    "shell": "null"
+  },
+  {
+    "ejson": {
+      "$date": {
+        "$numberLong": "1700000000123"
+      }
+    },
+    "shell": "ISODate(\"2023-11-14T22:13:20.123Z\")"
+  },
+  {
+    "ejson": {
+      "$oid": "65a1b2c3d4e5f60718293a4b"
+    },
+    "shell": "ObjectId(\"65a1b2c3d4e5f60718293a4b\")"
+  },
+  {
+    "ejson": {
+      "$binary": {
+        "base64": "DkuMKj9hTC6de1pvHi08Sw==",
+        "subType": "04"
+      }
+    },
+    "shell": "UUID(\"0e4b8c2a-3f61-4c2e-9d7b-5a6f1e2d3c4b\")"
+  },
+  {
+    "ejson": {
+      "$binary": {
+        "base64": "AQID",
+        "subType": "00"
+      }
+    },
+    "shell": "BinData(0, \"AQID\")"
+  },
+  {
+    "ejson": {
+      "$binary": {
+        "base64": "AAECAwQFBgcICQoLDA0ODw==",
+        "subType": "06"
+      }
+    },
+    "shell": "BinData(6, \"AAECAwQFBgcICQoLDA0ODw==\")"
+  },
+  {
+    "ejson": {
+      "$timestamp": {
+        "t": 1700000000,
+        "i": 7
+      }
+    },
+    "shell": "Timestamp({ t: 1700000000, i: 7 })"
+  },
+  {
+    "ejson": {
+      "$regularExpression": {
+        "pattern": "^a/b",
+        "options": "i"
+      }
+    },
+    "shell": "/^a\\/b/i"
+  },
+  {
+    "ejson": {
+      "$regularExpression": {
+        "pattern": "^a",
+        "options": "x"
+      }
+    },
+    "shell": "BSONRegExp(\"^a\", \"x\")"
+  },
+  {
+    "ejson": {
+      "$minKey": 1
+    },
+    "shell": "MinKey()"
+  },
+  {
+    "ejson": {
+      "$maxKey": 1
+    },
+    "shell": "MaxKey()"
+  },
+  {
+    "ejson": {
+      "$code": "function () {}"
+    },
+    "shell": "Code(\"function () {}\")"
+  },
+  {
+    "ejson": {
+      "$code": "x",
+      "$scope": {
+        "a": {
+          "$numberInt": "1"
+        }
+      }
+    },
+    "shell": "Code(\"x\", { a: Int32(1) })"
+  },
+  {
+    "ejson": {
+      "$symbol": "old"
+    },
+    "shell": "BSONSymbol(\"old\")"
+  },
+  {
+    "ejson": {
+      "$ref": "users",
+      "$id": {
+        "$oid": "65a1b2c3d4e5f60718293a4b"
+      }
+    },
+    "shell": "DBRef(\"users\", ObjectId(\"65a1b2c3d4e5f60718293a4b\"))"
+  },
+  {
+    "ejson": {
+      "a": {
+        "$numberInt": "1"
+      },
+      "b": [
+        {
+          "$numberInt": "1"
+        },
+        "x"
+      ],
+      "c": {}
+    },
+    "shell": "{ a: Int32(1), b: [Int32(1), \"x\"], c: {} }"
+  },
+  {
+    "ejson": {
+      "a.b": {
+        "$numberInt": "1"
+      },
+      "x y": {
+        "$numberInt": "2"
+      }
+    },
+    "shell": "{ \"a.b\": Int32(1), \"x y\": Int32(2) }"
+  },
+  {
+    "ejson": [],
+    "shell": "[]"
+  },
+  {
+    "ejson": {
+      "$date": {
+        "$numberLong": "-1"
+      }
+    },
+    "shell": "ISODate(\"1969-12-31T23:59:59.999Z\")"
+  },
+  {
+    "ejson": {
+      "$date": {
+        "$numberLong": "253402300800000"
+      }
+    },
+    "shell": "ISODate(\"+010000-01-01T00:00:00.000Z\")"
+  },
+  {
+    "ejson": {
+      "$dbPointer": {
+        "$ref": "app.users",
+        "$id": {
+          "$oid": "65a1b2c3d4e5f60718293a4b"
+        }
+      }
+    },
+    "shell": "DBRef(\"users\", ObjectId(\"65a1b2c3d4e5f60718293a4b\"), \"app\")"
+  }
+]

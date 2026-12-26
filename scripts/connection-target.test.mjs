@@ -41,6 +41,15 @@ test('DuckDB target identity uses only the file path', () => {
   assert.equal(connectionTargetFingerprint(previous), connectionTargetFingerprint({ ...previous, username: 'unused' }));
 });
 
+test('MongoDB sign-in, SRV and options are part of the target', () => {
+  const previous = { type: 'MongoDb', host: 'db.example.com', mongo: { srv: false, auth: 'password', options: 'replicaSet=rs0' } };
+  assert.equal(connectionTargetChanged(previous, { ...previous, name: 'Shop', mongo: { options: 'replicaSet=rs0', auth: 'password', srv: false } }), false);
+  for (const mongo of [{ ...previous.mongo, srv: true }, { ...previous.mongo, auth: 'x509' }, { ...previous.mongo, options: 'replicaSet=rs1' }, { ...previous.mongo, authDatabase: 'reports' }]) {
+    assert.equal(connectionTargetChanged(previous, { ...previous, mongo }), true, JSON.stringify(mongo));
+  }
+  assert.notEqual(connectionTargetFingerprint(previous), connectionTargetFingerprint({ ...previous, mongo: { ...previous.mongo, srv: true } }));
+});
+
 test('saved-query target fingerprint ignores labels but detects a new destination', () => {
   const previous = { type: 'MySql', host: 'db.example.com', port: 3306, username: 'app', database: 'main', ssh_enabled: true, ssh_host: 'bastion-a' };
   assert.equal(connectionTargetFingerprint(previous), connectionTargetFingerprint({ ...previous, name: 'Renamed', safetyMode: 'Safe' }));

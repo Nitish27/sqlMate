@@ -4,6 +4,7 @@
 //! once, in `src/shared/engines.json`, which the interface reads too.
 mod clickhouse;
 pub mod duckdb;
+mod mongodb;
 mod mysql;
 mod postgres;
 mod redis;
@@ -12,7 +13,11 @@ mod sqlite;
 mod sqlx_rows;
 
 use crate::core::dialect::Browse;
+use crate::core::document::{
+    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo,
+};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
+use crate::core::mongo_console::Statement;
 use crate::core::{
     connection_manager::ConnectionManager, read_only_sql::validate_read_only_sql, AiSchemaTable,
     DatabaseType, FilterConfig, ForeignKeyStructure, QueryResult, SidebarItem, SidebarItemType,
@@ -32,6 +37,7 @@ use uuid::Uuid;
 pub enum EngineModel {
     Sql,
     KeyValue,
+    Document,
 }
 
 /// What the interface may offer for an engine.
@@ -77,6 +83,7 @@ impl DatabaseType {
             Self::SqlServer => "SqlServer",
             Self::ClickHouse => "ClickHouse",
             Self::Redis => "Redis",
+            Self::MongoDb => "MongoDb",
         }
     }
 }
@@ -154,6 +161,51 @@ pub trait KeyValueDriver: Driver {
     async fn act(&self, action: &KeyAction) -> Result<()>;
 }
 
+/// Engines with databases of collections of documents.
+#[async_trait]
+pub trait DocumentDriver: Driver {
+    /// The server signed in to, as found when connecting.
+    fn server(&self) -> ServerInfo;
+
+    /// The collections and views of a database, sorted by name.
+    async fn collections(&self, db: &str) -> Result<Vec<CollectionInfo>>;
+
+    /// What `act` would run now, for the review.
+    async fn plan_action(&self, action: &CollectionAction) -> Result<ActionPlan>;
+
+    /// Creates, drops or empties collections, or drops a database.
+    async fn act(&self, action: &CollectionAction) -> Result<()>;
+
+    /// What saving these document changes would run now, for the review.
+    async fn plan_changes(&self, set: &DocChangeSet) -> Result<DocPlan>;
+
+    /// Plans again from what the server says now, then runs each step. A step the server refuses
+    /// is reported for its documents and the rest still run; nothing is retried.
+    async fn apply_changes(&self, set: &DocChangeSet) -> Result<ApplyReport>;
+
+    /// One page of a collection tab, as the grid shows it.
+    async fn find(&self, request: &FindRequest) -> Result<FindPage>;
+
+    /// How many documents match. None when a capped count ran out of time.
+    async fn count(&self, request: &CountRequest) -> Result<Option<u64>>;
+
+    /// Documents by `_id`, whole or with the tab's projection, framed as `mongo_query::Frames` describes.
+    async fn documents(&self, db: &str, collection: &str, ids: &[Packed], projection: Option<&Packed>) -> Result<Vec<u8>>;
+
+    /// What up to 1,000 documents say about the collection's fields.
+    async fn sample(&self, db: &str, collection: &str) -> Result<SampleResult>;
+
+    /// Stops on the server what the request with this id started.
+    async fn kill(&self, query_id: Uuid) -> Result<()>;
+
+    /// One console statement, framed as a header and documents. A find or aggregate keeps its
+    /// cursor for the tab's More, closing the tab's earlier one.
+    async fn run(&self, tab: Uuid, query_id: Uuid, statement: &Statement) -> Result<Vec<u8>>;
+
+    /// The next documents of the tab's open result. `query_id` is this More's, for Stop.
+    async fn more(&self, tab: Uuid, query_id: Uuid) -> Result<Vec<u8>>;
+}
+
 const NOT_SQL: &str = "This connection does not use SQL.";
 
 impl ConnectionManager {
@@ -163,6 +215,16 @@ impl ConnectionManager {
         match config.db_type.capabilities().model {
             EngineModel::Sql => Ok(self.sql_driver(id).await?),
             EngineModel::KeyValue => Ok(self.key_value_driver(id).await?),
+            EngineModel::Document => Ok(self.document_driver(id).await?),
+        }
+    }
+
+    /// The driver for a connection with documents. Refuses every other kind.
+    pub async fn document_driver(&self, id: &Uuid) -> Result<Box<dyn DocumentDriver + '_>> {
+        let config = self.get_config(id).await.map_err(|_| anyhow!("Connection not found"))?;
+        match config.db_type {
+            DatabaseType::MongoDb => Ok(Box::new(mongodb::MongoDb { session: self.mongo_session(id).await? })),
+            _ => bail!("This connection does not hold documents."),
         }
     }
 
@@ -206,7 +268,7 @@ impl ConnectionManager {
                 session: self.clickhouse_session(id).await?,
                 database: config.database,
             }),
-            DatabaseType::Redis => bail!(NOT_SQL),
+            DatabaseType::Redis | DatabaseType::MongoDb => bail!(NOT_SQL),
         })
     }
 }
@@ -275,20 +337,29 @@ fn set_foreign_key_actions(
 mod tests {
     use super::*;
 
-    const ENGINES: [DatabaseType; 7] = [
+    const ENGINES: [DatabaseType; 8] = [
         DatabaseType::Postgres, DatabaseType::MySql, DatabaseType::Sqlite, DatabaseType::DuckDb,
-        DatabaseType::SqlServer, DatabaseType::ClickHouse, DatabaseType::Redis,
+        DatabaseType::SqlServer, DatabaseType::ClickHouse, DatabaseType::Redis, DatabaseType::MongoDb,
     ];
 
     #[test]
     fn every_engine_declares_every_capability() {
         for engine in &ENGINES {
             let can = engine.capabilities();
-            let model = if matches!(engine, DatabaseType::Redis) { EngineModel::KeyValue } else { EngineModel::Sql };
+            let model = match engine {
+                DatabaseType::Redis => EngineModel::KeyValue,
+                DatabaseType::MongoDb => EngineModel::Document,
+                _ => EngineModel::Sql,
+            };
             assert_eq!(can.model, model, "{}", engine.name());
             assert_eq!(engine.is_read_only_preview(), !can.writes, "{}", engine.name());
             assert!(!(can.ssh && can.file), "{}", engine.name());
         }
+    }
+
+    #[test]
+    fn the_document_model_is_named_document() {
+        assert_eq!(serde_json::from_str::<EngineModel>("\"document\"").unwrap(), EngineModel::Document);
     }
 
     #[test]

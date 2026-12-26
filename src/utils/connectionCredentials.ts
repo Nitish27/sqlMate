@@ -15,12 +15,26 @@ export const sanitizeConnections = (connections: SavedConnection[]): SavedConnec
   });
 
 export const needsCredentialPrompt = (
-  connection: Pick<SavedConnection, 'type' | 'rememberCredentials' | 'ssh_enabled' | 'ssh_auth_method'>,
+  connection: Pick<SavedConnection, 'type' | 'rememberCredentials' | 'ssh_enabled' | 'ssh_auth_method' | 'mongo'>,
   status: CredentialStatus | null,
 ): boolean => {
   if (isFileConnection(connection.type)) return false;
+  // MongoDB without a password (None or X.509) has nothing to ask for, until it can use SSH.
+  const mongoAuth = connection.mongo?.auth ?? 'none';
+  if (connection.type === 'MongoDb' && mongoAuth !== 'password' && mongoAuth !== 'ldap' && !connection.ssh_enabled) return false;
   if (!connection.rememberCredentials || !status?.database) return true;
   return Boolean(connection.ssh_enabled && (connection.ssh_auth_method ?? 'password') === 'password' && !status.ssh);
+};
+
+/**
+ * The Password box's placeholder. Editing never fills in the saved password, so an empty box
+ * keeps the keychain password when there is one (it is sent as null) and is sent as an empty
+ * password when there is none. `optional`: an empty password is valid (Redis).
+ */
+export const passwordPlaceholder = ({ editing, remembered, optional }: { editing: boolean; remembered: boolean; optional: boolean }): string | undefined => {
+  if (!editing) return undefined;
+  if (remembered) return 'Saved in keychain. Leave empty to keep it.';
+  return optional ? 'Not saved. Enter it if the server needs one.' : 'Not saved. Enter it to test or reconnect.';
 };
 
 /** What to ask for when signing in to the SSH server, or null when it needs nothing from the user. */

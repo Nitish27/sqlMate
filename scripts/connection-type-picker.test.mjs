@@ -14,7 +14,7 @@ const { CONNECTION_TYPES, OTHER_DATABASES, defaultConnectionPort, engineCan, fil
 );
 
 test('the chooser offers only supported drivers', () => {
-  assert.deepEqual(CONNECTION_TYPES.map(type => type.id), ['Postgres', 'MySql', 'Sqlite', 'DuckDb', 'SqlServer', 'ClickHouse', 'Redis']);
+  assert.deepEqual(CONNECTION_TYPES.map(type => type.id), ['Postgres', 'MySql', 'Sqlite', 'DuckDb', 'SqlServer', 'ClickHouse', 'Redis', 'MongoDb']);
 });
 
 test('ClickHouse is an HTTPS driver with locked read-only mode', () => {
@@ -63,7 +63,15 @@ test('Redis is a server driver that Valkey users can find', () => {
 });
 
 test('unsupported databases are discoverable but never offered as working drivers', () => {
-  assert.deepEqual(filterOtherDatabases('mongo'), ['MongoDB']);
-  assert.ok(OTHER_DATABASES.includes('MongoDB'));
+  assert.deepEqual(filterOtherDatabases('snow'), ['Snowflake']);
+  assert.ok(OTHER_DATABASES.includes('Snowflake'));
   assert.ok(CONNECTION_TYPES.every(type => !OTHER_DATABASES.includes(type.name)));
+});
+
+test('MongoDB is a server driver that Atlas users can find', () => {
+  assert.deepEqual(filterConnectionTypes('atlas').map(type => type.id), ['MongoDb']);
+  assert.deepEqual(filterConnectionTypes('mongo').map(type => type.id), ['MongoDb']);
+  assert.equal(defaultConnectionPort('MongoDb'), 27017);
+  assert.equal(isReadOnlyPreview('MongoDb'), false);
+  assert.deepEqual(filterOtherDatabases('mongo'), []);
 });

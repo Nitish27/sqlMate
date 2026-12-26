@@ -1,17 +1,22 @@
 import type { SavedConnection } from '../store/databaseStore';
+import { MONGO_DEFAULT_PORT, mongoFormBlocker, parseMongoUrl, type MongoSettings } from './mongoConnection';
 
 export const MAX_BULK_CONNECTIONS = 100;
 const MAX_INPUT_LENGTH = 128_000;
 const tlsModes = ['disable', 'prefer', 'require', 'verify-ca', 'verify-full'] as const;
 
 export interface BulkConnectionProfile {
-  type: 'Postgres' | 'MySql' | 'Redis';
+  type: 'Postgres' | 'MySql' | 'Redis' | 'MongoDb';
+  /** For MongoDB, one host or a list `h1:27017,h2`. */
   host: string;
   port: number;
-  /** Empty for a Redis server that signs in as `default`. */
+  /** Empty for a Redis server that signs in as `default`, and for MongoDB without a password. */
   username: string;
   database?: string;
   ssl_mode: typeof tlsModes[number];
+  mongo?: MongoSettings;
+  ssl_ca_path?: string;
+  ssl_cert_path?: string;
 }
 
 type RowResult =
@@ -28,10 +33,10 @@ export const BULK_TLS_LABELS: Record<BulkConnectionProfile['ssl_mode'], string> 
   'verify-full': 'Verify server identity',
 };
 
-const defaultPort = (type: SavedConnection['type']) => type === 'Postgres' ? 5432 : type === 'Redis' ? 6379 : 3306;
-const defaultUser = (type: SavedConnection['type']) => type === 'Postgres' ? 'postgres' : type === 'Redis' ? 'default' : 'root';
+const defaultPort = (type: SavedConnection['type']) => type === 'Postgres' ? 5432 : type === 'Redis' ? 6379 : type === 'MongoDb' ? MONGO_DEFAULT_PORT : 3306;
+const defaultUser = (type: SavedConnection['type']) => type === 'Postgres' ? 'postgres' : type === 'Redis' ? 'default' : type === 'MongoDb' ? '' : 'root';
 const defaultDatabase = (type: SavedConnection['type']) => type === 'Postgres' ? 'postgres' : type === 'Redis' ? '0' : '';
-const bulkTypes: ReadonlyArray<SavedConnection['type']> = ['Postgres', 'MySql', 'Redis'];
+const bulkTypes: ReadonlyArray<SavedConnection['type']> = ['Postgres', 'MySql', 'Redis', 'MongoDb'];
 const normalizeHost = (host: string) => host.replace(/^\[(.*)\]$/, '$1').toLowerCase();
 const targetKey = (connection: Pick<SavedConnection, 'type' | 'host' | 'port' | 'username' | 'database'>) => JSON.stringify([
   connection.type, normalizeHost(connection.host || 'localhost'), connection.port || defaultPort(connection.type),
@@ -59,10 +64,11 @@ const visibleIdentifier = (value: string) => value === value.trim() && !/[\p{Cc}
 function parseProfile(input: string): RowResult {
   const scheme = /^([a-z][a-z\d+.-]*):/i.exec(input)?.[1].toLowerCase();
   if (!scheme) return invalid('Use a connection URL, one per line.');
+  if (scheme === 'mongodb' || scheme === 'mongodb+srv') return parseMongoProfile(input);
   const type = ['postgres', 'postgresql'].includes(scheme) ? 'Postgres'
     : ['mysql', 'mariadb'].includes(scheme) ? 'MySql'
     : ['redis', 'rediss'].includes(scheme) ? 'Redis' : null;
-  if (!type) return { status: 'unsupported', reason: 'Only PostgreSQL, MySQL, MariaDB and Redis URLs are supported.' };
+  if (!type) return { status: 'unsupported', reason: 'Only PostgreSQL, MySQL, MariaDB, Redis and MongoDB URLs are supported.' };
 
   try {
     // Read the original path so URL normalization cannot silently change the database name.
@@ -104,6 +110,27 @@ function parseRedisProfile(url: URL, tls: boolean, host: string, port: number, u
   if (database && !/^\d+$/.test(database)) return invalid('A Redis database is a number, such as 0.');
   if ([...url.searchParams.keys()].length) return invalid('Redis URLs take no options. Configure them in the connection editor.');
   return { status: 'ready', profile: { type: 'Redis', host, port, username, database: database || '0', ssl_mode: tls ? 'verify-full' : 'disable' } };
+}
+
+/** Host lists and SRV names are kept as written; the password is dropped like every other engine's. */
+function parseMongoProfile(input: string): RowResult {
+  const parsed = parseMongoUrl(input);
+  if (!parsed.ok) return invalid(parsed.error);
+  const { host, port, username, database, tls, caFile, clientPem, mongo } = parsed.value;
+  const signsIn = mongo.auth === 'password' || mongo.auth === 'ldap';
+  const blocker = mongoFormBlocker({
+    host, srv: mongo.srv, auth: mongo.auth, tls, clientPem: clientPem ?? '', user: username ?? '',
+    mechanism: mongo.mechanism ?? '', options: mongo.options ?? '', database: database ?? '',
+    // Imported profiles have no SSH; it is set in the connection editor.
+    ssh: false, route: mongo.route ?? 'replicaSet',
+  });
+  if (blocker) return invalid(blocker);
+  if (username && !visibleIdentifier(username)) return invalid('Use a valid MongoDB user.');
+  return { status: 'ready', profile: {
+    type: 'MongoDb', host, port: port ?? MONGO_DEFAULT_PORT, username: signsIn ? username ?? '' : '',
+    ...(database ? { database } : {}), ssl_mode: tls ? 'verify-full' : 'disable', mongo,
+    ...(caFile ? { ssl_ca_path: caFile } : {}), ...(clientPem ? { ssl_cert_path: clientPem } : {}),
+  } };
 }
 
 export function previewBulkConnections(input: string, saved: SavedConnection[]): { rows: BulkConnectionRow[]; error?: string } {

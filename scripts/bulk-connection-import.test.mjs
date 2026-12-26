@@ -78,6 +78,32 @@ test('imports Redis URLs with an optional user and a numbered database', () => {
   assert.equal(previewBulkConnections('redis://cache.example.com', existing).rows[0].status, 'existing');
 });
 
+test('imports MongoDB URLs with their sign-in settings and without the password', () => {
+  const preview = previewBulkConnections([
+    'mongodb://app:mongo-secret@db.example.com:27018/shop?replicaSet=rs0',
+    'mongodb+srv://u:mongo-secret@cluster0.ab1cd.mongodb.net/?retryWrites=true&w=majority',
+    'mongodb://h1:27017,h2:27018/?authMechanism=MONGODB-X509&tls=true&tlsCertificateKeyFile=%2Ftmp%2Fclient.pem',
+    'mongodb://alice:mongo-secret@db.example.com/?authMechanism=PLAIN',
+    'mongodb://db.example.com/?tlsInsecure=true',
+    'mongodb://u@db.example.com/?authMechanism=MONGODB-AWS',
+  ].join('\n'), []);
+  assert.deepEqual(preview.rows.map(row => row.status), ['ready', 'ready', 'ready', 'invalid', 'invalid', 'invalid']);
+  const [plain, srv, x509] = preview.rows.map(row => row.profile);
+  assert.deepEqual(plain, {
+    type: 'MongoDb', host: 'db.example.com', port: 27018, username: 'app', database: 'shop', ssl_mode: 'disable',
+    mongo: { srv: false, auth: 'password', route: 'replicaSet', options: 'replicaSet=rs0' },
+  });
+  assert.equal(srv.ssl_mode, 'verify-full');
+  assert.equal(srv.mongo.srv, true);
+  assert.equal(srv.port, 27017);
+  assert.deepEqual([x509.host, x509.username, x509.mongo.auth, x509.ssl_cert_path], ['h1:27017,h2:27018', '', 'x509', '/tmp/client.pem']);
+  assert.equal(preview.rows[3].reason, 'LDAP sends the password as plain text. Turn on TLS.');
+  assert.match(preview.rows[4].reason, /tlsInsecure/);
+  assert.doesNotMatch(JSON.stringify(preview), /mongo-secret/);
+  const existing = [{ id: 'saved', name: 'Saved', type: 'MongoDb', host: 'db.example.com', port: 27018, username: 'app', database: 'shop' }];
+  assert.equal(previewBulkConnections('mongodb://app@db.example.com:27018/shop', existing).rows[0].status, 'existing');
+});
+
 test('bounds the number of lines and input characters', () => {
   assert.match(previewBulkConnections(' '.repeat(129_000), []).error, /large/i);
   assert.match(previewBulkConnections('mysql://u@db.example.com\n'.repeat(101), []).error, /100/);
@@ -117,6 +143,23 @@ test('saves selected profiles in one write without connecting or overwriting dup
     assert.equal(store.getState().activeConnectionId, null);
     assert.deepEqual(writes, [['sqlmate_saved_connections', [original, imported]]]);
     assert.doesNotMatch(JSON.stringify(writes), /sacrificial|password|private_key/i);
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test('imported MongoDB profiles keep their settings and are named after the host', async () => {
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } });
+  try {
+    const { useDatabaseStore: store } = await load('export * from "./src/store/databaseStore";');
+    store.setState({ savedConnections: [] });
+    const [profile] = previewBulkConnections('mongodb+srv://u:pw@cluster0.ab1cd.mongodb.net/shop?appName=reports', []).rows.map(row => row.profile);
+    assert.equal(store.getState().importConnections([profile]), 1);
+    const [imported] = store.getState().savedConnections;
+    assert.equal(imported.name, 'MongoDB @ cluster0.ab1cd.mongodb.net');
+    assert.deepEqual(imported.mongo, { srv: true, auth: 'password', route: 'replicaSet', options: 'appName=reports' });
+    assert.equal(imported.ssl_enabled, true);
+    assert.equal(imported.database, 'shop');
   } finally {
     delete globalThis.localStorage;
   }

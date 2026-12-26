@@ -11,11 +11,12 @@ import { parseRowDraftContext } from '../utils/rowDrafts';
 import { connectionTargetChanged } from '../utils/connectionTarget';
 import { connectionIdentity, safetyModeDescription, safetyModeLabel, requiresProtectionDowngradeConfirmation } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
-import { connectionErrorText } from '../utils/connectionCredentials';
+import { connectionErrorText, passwordPlaceholder } from '../utils/connectionCredentials';
 import { resolveOpenTransactions } from '../utils/openTransactions';
 import { aiAccessAfterEnvironmentChange, effectiveAiAccess } from '../utils/aiConnectionPolicy';
 import { CONNECTION_TYPES, defaultConnectionPort, filterConnectionTypes, filterOtherDatabases, isReadOnlyPreview, moveConnectionTypeSelection, type ConnectionType, engineCan, isFileConnection } from '../utils/connectionTypes';
 import { SshHostVerification } from './SshHostVerification';
+import { MONGO_MECHANISMS, mongoFormBlocker, mongoFormError, mongoRouteBlocker, parseMongoUrl, type MongoAuth, type MongoRoute, type MongoSettings } from '../utils/mongoConnection';
 import type { HostKeyCheck } from '../utils/sshHostTrust';
 
 const cn = (...inputs: any[]) => twMerge(clsx(inputs));
@@ -27,6 +28,7 @@ const driverColor: Record<ConnectionType, string> = {
   SqlServer: 'bg-red-500/15 text-red-400',
   ClickHouse: 'bg-yellow-500/15 text-yellow-400',
   Redis: 'bg-rose-500/15 text-rose-400',
+  MongoDb: 'bg-green-500/15 text-green-400',
 };
 /** The same text as the backend's refusal, shown before the user tries. */
 const REDIS_TLS_OVER_SSH = 'TLS over SSH is not supported for Redis yet: the tunnel ends at localhost, so the server certificate cannot be checked. Use one or the other.';
@@ -41,6 +43,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const isSqlServer = selectedType === 'SqlServer';
   const isClickHouse = selectedType === 'ClickHouse';
   const isRedis = selectedType === 'Redis';
+  const isMongo = selectedType === 'MongoDb';
   const readOnlyPreview = isReadOnlyPreview(selectedType);
   const aiAvailable = engineCan(selectedType).ai;
   const requiresVerifiedTls = readOnlyPreview;
@@ -75,9 +78,31 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const [sslCA, setSslCA] = useState('');
   const [sslCert, setSslCert] = useState('');
   const [sslKey, setSslKey] = useState('');
-  /** Redis always checks the server certificate; there is no mode to pick. */
-  const effectiveSslMode = requiresVerifiedTls || isRedis ? 'verify-full' : sslMode;
+  /** Redis and MongoDB always check the server certificate; there is no mode to pick. */
+  const effectiveSslMode = requiresVerifiedTls || isRedis || isMongo ? 'verify-full' : sslMode;
   const redisTlsOverSsh = isRedis && sslEnabled && sshEnabled;
+
+  // MongoDB Fields
+  const [mongoSrv, setMongoSrv] = useState(false);
+  const [mongoAuth, setMongoAuth] = useState<MongoAuth>('password');
+  const [mongoMechanism, setMongoMechanism] = useState('');
+  const [mongoAuthDb, setMongoAuthDb] = useState('');
+  const [mongoOptions, setMongoOptions] = useState('');
+  const [mongoRoute, setMongoRoute] = useState<MongoRoute>('replicaSet');
+  const mongoSignsIn = mongoAuth === 'password' || mongoAuth === 'ldap';
+  const mongoForm = { host, srv: mongoSrv, auth: mongoAuth, tls: sslEnabled, clientPem: sslCert, user: mongoSignsIn ? user : '', mechanism: mongoMechanism, options: mongoOptions, database, ssh: supportsSsh && sshEnabled, route: mongoRoute };
+  /** A conflict the backend would refuse, shown at once; Test and Connect wait until it is fixed. */
+  const mongoBlocker = isMongo ? mongoFormBlocker(mongoForm) : null;
+  /** Shown beside SSH and TLS, where it is caused, rather than with the other MongoDB fields. */
+  const mongoRouteConflict = isMongo ? mongoRouteBlocker(mongoForm) : null;
+  const mongoSettings = (): MongoSettings => ({
+    srv: mongoSrv,
+    auth: mongoAuth,
+    mechanism: mongoAuth === 'password' ? mongoMechanism || null : null,
+    authDatabase: mongoAuth === 'password' ? mongoAuthDb.trim() || null : null,
+    route: mongoRoute,
+    options: mongoOptions.trim() || null,
+  });
 
   const [loading, setLoading] = useState<'test' | 'connect' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -92,10 +117,10 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const { setActiveConnection, addConnection, updateConnection, savedConnections, tabs, prefilledConfig, setPrefilledConfig, connectionModalMode, setConnectionModalMode } = useDatabaseStore();
   const drafts = useRecoveryStore(state => state.drafts);
   const [testStatus, setTestStatus] = useState<{ result: 'success' | 'error'; fingerprint: string; target: string; message?: string } | null>(null);
-  const testFingerprintFor = (sshHostKey: string) => JSON.stringify([editingId, selectedType, tag, host, port, user, password, database, rememberCredentials, sshEnabled, sshHost, sshPort, sshHostKey, sshUser, sshAuth, sshPass, sshKey, sslEnabled, sslMode, sslCA, sslCert, sslKey]);
+  const testFingerprintFor = (sshHostKey: string) => JSON.stringify([editingId, selectedType, tag, host, port, user, password, database, rememberCredentials, sshEnabled, sshHost, sshPort, sshHostKey, sshUser, sshAuth, sshPass, sshKey, sslEnabled, sslMode, sslCA, sslCert, sslKey, mongoSrv, mongoAuth, mongoMechanism, mongoAuthDb, mongoOptions, mongoRoute]);
   const testFingerprint = testFingerprintFor(sshFingerprint);
   const currentTestStatus = testStatus?.fingerprint === testFingerprint ? testStatus : null;
-  const identity = connectionIdentity({ name, type: selectedType, environment: tag, host, port: Number(port), database });
+  const identity = connectionIdentity({ name, type: selectedType, environment: tag, host, port: Number(port), database, mongo: isMongo ? { srv: mongoSrv } : null });
   const previousEnvironment = editingId ? savedConnections.find(connection => connection.id === editingId)?.environment : undefined;
   const pendingProductionTransition = Boolean(editingId && previousEnvironment !== 'production' && tag === 'production');
   const choosingType = step === 'choose' && !prefilledConfig && connectionModalMode !== 'url';
@@ -104,7 +129,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
   const activeChoice = visibleTypes.find(type => type.id === selectedType) || visibleTypes[0];
 
   const chooseType = (type: ConnectionType) => {
-    if (selectedType !== type && (isLocalFile || isFileConnection(type) || isRedis || type === 'Redis')) setDatabase(type === 'Redis' ? '0' : '');
+    if (selectedType !== type && (isLocalFile || isFileConnection(type) || isRedis || type === 'Redis' || isMongo || type === 'MongoDb')) setDatabase(type === 'Redis' ? '0' : '');
     setSelectedType(type);
     if (!isFileConnection(type)) setPort(String(defaultConnectionPort(type)));
     setError(null);
@@ -146,6 +171,12 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     setSslCA('');
     setSslCert('');
     setSslKey('');
+    setMongoSrv(false);
+    setMongoAuth('password');
+    setMongoMechanism('');
+    setMongoAuthDb('');
+    setMongoOptions('');
+    setMongoRoute('replicaSet');
     setLoading(null);
     setEditingId(null);
     setRememberCredentials(false);
@@ -201,6 +232,13 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       setSslCA(prefilledConfig.ssl_ca_path || '');
       setSslCert(prefilledConfig.ssl_cert_path || '');
       setSslKey(prefilledConfig.ssl_key_path || '');
+      const mongo: MongoSettings | undefined = prefilledConfig.mongo;
+      setMongoSrv(Boolean(mongo?.srv));
+      setMongoAuth(mongo?.auth ?? (prefilledConfig.username ? 'password' : 'none'));
+      setMongoMechanism(mongo?.mechanism || '');
+      setMongoAuthDb(mongo?.authDatabase || '');
+      setMongoOptions(mongo?.options || '');
+      setMongoRoute(mongo?.route ?? 'replicaSet');
       setRememberCredentials(Boolean(prefilledConfig.rememberCredentials));
       setPreviouslyRemembered(Boolean(prefilledConfig.rememberCredentials));
       setSafetyMode(prefilledConfig.safety_mode || 'Silent');
@@ -216,14 +254,16 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     name: name || 'Untitled Connection',
     db_type: selectedType,
     host: isLocalFile ? null : host,
-    port: isLocalFile ? null : parseInt(port),
-    username: isLocalFile ? null : isRedis ? user.trim() || null : user,
-    database: isRedis ? database.trim() || '0' : database,
+    // An SRV name carries its own ports.
+    port: isLocalFile || (isMongo && mongoSrv) ? null : parseInt(port),
+    username: isLocalFile ? null : isRedis ? user.trim() || null : isMongo ? mongoUser() : user,
+    database: isRedis ? database.trim() || '0' : isMongo ? database.trim() || null : database,
     ssl_enabled: requiresVerifiedTls || (!isLocalFile && sslEnabled),
     ssl_mode: effectiveSslMode,
     ssl_ca_path: sslCA || null,
     ssl_cert_path: !requiresVerifiedTls ? sslCert || null : null,
-    ssl_key_path: !requiresVerifiedTls ? sslKey || null : null,
+    // MongoDB takes the certificate and its key as one PEM file.
+    ssl_key_path: !requiresVerifiedTls && !isMongo ? sslKey || null : null,
     ssh_enabled: supportsSsh && sshEnabled,
     ssh_host: supportsSsh && sshEnabled ? sshHost.trim() || null : null,
     ssh_port: supportsSsh && sshEnabled ? Number(sshPort) : null,
@@ -236,32 +276,42 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     color_tag: color,
     safety_mode: readOnlyPreview ? 'Safe' : safetyMode,
     ai_enabled: readOnlyPreview || !aiAvailable ? false : aiEnabled,
+    mongo: isMongo ? mongoSettings() : null,
   });
+
+  /** X.509 takes the user from the certificate, and None has none. */
+  function mongoUser() {
+    return mongoSignsIn ? user.trim() || null : null;
+  }
 
   const validateForm = (): string | null => {
     if (isRedis) {
       if (!/^\d+$/.test(database.trim())) return 'Enter a database index, such as 0.';
       if (redisTlsOverSsh) return REDIS_TLS_OVER_SSH;
+    } else if (isMongo) {
+      const problem = mongoFormError(mongoForm);
+      if (problem) return problem;
     } else if (!database.trim()) return isLocalFile ? 'Choose a database file.' : 'Enter a database name.';
     if (!isLocalFile) {
       if (!host.trim()) return 'Enter a database host.';
-      if (!Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535) return 'Enter a valid database port (1-65535).';
-      // Redis signs in as `default` without a user.
-      if (!isRedis && !user.trim()) return 'Enter a database user.';
+      if (!(isMongo && mongoSrv) && (!Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535)) return 'Enter a valid database port (1-65535).';
+      // Redis signs in as `default` without a user; MongoDB checked its own sign-in above.
+      if (!isRedis && !isMongo && !user.trim()) return 'Enter a database user.';
       if (supportsSsh && sshEnabled) {
         if (!sshHost.trim() || !sshUser.trim()) return 'Enter an SSH host and user.';
         if (!Number.isInteger(Number(sshPort)) || Number(sshPort) < 1 || Number(sshPort) > 65535) return 'Enter a valid SSH port (1-65535).';
         if (sshAuth === 'key' && !sshKey.trim()) return 'Choose an SSH private key.';
       }
-      if (!requiresVerifiedTls && sslEnabled && Boolean(sslCert) !== Boolean(sslKey)) return 'Choose both a client certificate and private key.';
+      if (!requiresVerifiedTls && !isMongo && sslEnabled && Boolean(sslCert) !== Boolean(sslKey)) return 'Choose both a client certificate and private key.';
       if (supportsSsh && sslEnabled && sshEnabled && sslMode === 'verify-full') return 'Verify-full is not supported over SSH forwarding. Use verify-ca or connect directly.';
     }
     return null;
   };
 
   const targetCandidate = (previous: typeof savedConnections[number]) => ({
-    ...previous, type: selectedType, host, port: Number(port), username: user,
-    database, ssh_enabled: supportsSsh && sshEnabled,
+    ...previous, type: selectedType, host, port: Number(port), username: isMongo ? mongoUser() ?? undefined : user,
+    database: isMongo ? database.trim() || undefined : database, ssh_enabled: supportsSsh && sshEnabled,
+    mongo: isMongo ? mongoSettings() : undefined,
     ssh_host: sshHost, ssh_port: Number(sshPort), ssh_username: sshUser,
     ssh_auth_method: sshAuth, ssh_private_key_path: sshKey,
   });
@@ -279,7 +329,32 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
       && (previous.ssl_key_path || '') === sslKey;
   };
 
+  const importMongoUrl = () => {
+    const parsed = parseMongoUrl(importUrl);
+    if (!parsed.ok) { setError(parsed.error); return; }
+    const { value } = parsed;
+    chooseType('MongoDb');
+    setHost(value.host);
+    setPort(String(value.port ?? defaultConnectionPort('MongoDb')));
+    setUser(value.username ?? '');
+    setPassword(value.password ?? '');
+    setDatabase(value.database ?? '');
+    setSslEnabled(value.tls);
+    setSslCA(value.caFile ?? '');
+    setSslCert(value.clientPem ?? '');
+    setSslKey('');
+    setMongoSrv(value.mongo.srv);
+    setMongoAuth(value.mongo.auth);
+    setMongoMechanism(value.mongo.mechanism ?? '');
+    setMongoAuthDb(value.mongo.authDatabase ?? '');
+    setMongoOptions(value.mongo.options ?? '');
+    setShowImportUrl(false);
+    setImportUrl('');
+    setError(null);
+  };
+
   const handleUrlImport = async () => {
+    if (/^mongodb(\+srv)?:\/\//i.test(importUrl.trim())) { importMongoUrl(); return; }
     const { parseConnectionUrl } = await import('../utils/urlParser');
     const parsed = parseConnectionUrl(importUrl);
     if (!parsed) {
@@ -403,6 +478,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
         safetyMode: config.safety_mode,
         aiEnabled: config.ai_enabled,
         rememberCredentials: shouldRemember,
+        mongo: config.mongo ?? undefined,
       };
       if (previous && canSaveMetadataOnly(previous, sshHostKey)) {
         if (useDatabaseStore.getState().openConnectionIds.includes(previous.id)
@@ -628,7 +704,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   <div className="space-y-2">
                     <h2 className="text-lg font-semibold text-white">Import from URL</h2>
                     <p className="text-xs text-text-muted leading-relaxed">
-                      Paste a standard database connection string (e.g., <code className="text-accent/80">postgres://user:pass@host:port/db</code> or <code className="text-accent/80">redis://user:pass@host:6379/0</code>). 
+                      Paste a standard database connection string (e.g., <code className="text-accent/80">postgres://user:pass@host:port/db</code>, <code className="text-accent/80">redis://user:pass@host:6379/0</code> or <code className="text-accent/80">mongodb+srv://user:pass@cluster.example.net/db</code>). 
                       The form will be automatically populated based on the URL provided.
                     </p>
                   </div>
@@ -800,17 +876,46 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                   {/* Connection Core Fields */}
                   {!isLocalFile ? (
                     <>
-                      <div className="grid grid-cols-3 gap-3">
-                        <div className="col-span-2 space-y-1.5">
-                          <label htmlFor="connection-host" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Host</label>
-                          <input id="connection-host" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="127.0.0.1" value={host} onChange={(e) => setHost(e.target.value)} />
+                      {isMongo && (
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <label htmlFor="mongo-connection" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Connection</label>
+                            <select id="mongo-connection" value={mongoSrv ? 'srv' : 'standard'} onChange={(e) => {
+                              const srv = e.target.value === 'srv';
+                              setMongoSrv(srv);
+                              // SRV records usually point at TLS servers, such as every Atlas cluster.
+                              if (srv) setSslEnabled(true);
+                            }} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                              <option value="standard">Standard (host list)</option>
+                              <option value="srv">SRV (mongodb+srv)</option>
+                            </select>
+                          </div>
+                          <div className="space-y-1.5">
+                            <label htmlFor="mongo-auth" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Authentication</label>
+                            <select id="mongo-auth" value={mongoAuth} onChange={(e) => setMongoAuth(e.target.value as MongoAuth)} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                              <option value="none">None</option>
+                              <option value="password">Username and password</option>
+                              <option value="x509">X.509 certificate</option>
+                              <option value="ldap">LDAP (PLAIN)</option>
+                            </select>
+                          </div>
                         </div>
+                      )}
+                      <div className="grid grid-cols-3 gap-3">
+                        <div className={cn(isMongo && mongoSrv ? 'col-span-3' : 'col-span-2', 'space-y-1.5')}>
+                          <label htmlFor="connection-host" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isMongo ? (mongoSrv ? 'SRV host name' : 'Hosts') : 'Host'}</label>
+                          <input id="connection-host" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isMongo ? (mongoSrv ? 'cluster0.example.mongodb.net' : '127.0.0.1 or h1:27017,h2:27017') : '127.0.0.1'} value={host} onChange={(e) => setHost(e.target.value)} />
+                        </div>
+                        {!(isMongo && mongoSrv) && (
                         <div className="space-y-1.5">
                           <label htmlFor="connection-port" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isClickHouse ? 'HTTPS port' : 'Port'}</label>
                           <input id="connection-port" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={String(defaultConnectionPort(selectedType))} value={port} onChange={(e) => setPort(e.target.value)} />
                         </div>
+                        )}
                       </div>
+                      {isMongo && !mongoSrv && <p className="-mt-2 text-[11px] text-gray-500">The port applies to hosts listed without one.</p>}
 
+                      {(!isMongo || mongoSignsIn) && (
                       <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                           <label htmlFor="connection-user" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isRedis ? 'Username (optional)' : 'User'}</label>
@@ -818,9 +923,29 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         </div>
                         <div className="space-y-1.5">
                           <label htmlFor="connection-password" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isRedis ? 'Password (optional)' : 'Password'}</label>
-                          <input id="connection-password" type="password" autoComplete="new-password" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" value={password} onChange={(e) => setPassword(e.target.value)} />
+                          <input id="connection-password" type="password" autoComplete="new-password" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500"
+                            placeholder={passwordPlaceholder({ editing: Boolean(editingId), remembered: previouslyRemembered && rememberCredentials, optional: isRedis })}
+                            value={password} onChange={(e) => setPassword(e.target.value)} />
                         </div>
                       </div>
+                      )}
+                      {isMongo && mongoAuth === 'password' && (
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <label htmlFor="mongo-mechanism" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Mechanism</label>
+                            <select id="mongo-mechanism" value={mongoMechanism} onChange={(e) => setMongoMechanism(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                              <option value="">Automatic</option>
+                              {MONGO_MECHANISMS.map(mechanism => <option key={mechanism} value={mechanism}>{mechanism}</option>)}
+                            </select>
+                          </div>
+                          <div className="space-y-1.5">
+                            <label htmlFor="mongo-auth-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Auth database</label>
+                            <input id="mongo-auth-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="admin" value={mongoAuthDb} onChange={(e) => setMongoAuthDb(e.target.value)} />
+                          </div>
+                        </div>
+                      )}
+                      {isMongo && mongoAuth === 'x509' && <p className="text-[11px] text-gray-500">Signs in as the subject of the client certificate. Turn on TLS and choose the PEM file below.</p>}
+                      {isMongo && mongoAuth === 'ldap' && <p className="text-[11px] text-gray-500">Signs in on $external. LDAP needs TLS, because it sends the password as plain text.</p>}
 
                       {isRedis ? (
                         <div className="space-y-1.5">
@@ -828,6 +953,22 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           <input id="connection-database" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="0" value={database} onChange={(e) => setDatabase(e.target.value.replace(/\D/g, ''))} />
                           <p className="text-[11px] text-gray-500">The database new tabs open in. Every database stays available in the sidebar.</p>
                         </div>
+                      ) : isMongo ? (
+                        <>
+                          <div className="space-y-1.5">
+                            <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Default database (optional)</label>
+                            <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" value={database} onChange={(e) => setDatabase(e.target.value)} />
+                            <p className="text-[11px] text-gray-500">Opens first, and is listed when this user may not list databases.</p>
+                          </div>
+                          <div className="space-y-1.5">
+                            <label htmlFor="mongo-options" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Options</label>
+                            <input id="mongo-options" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="replicaSet=rs0&readPreference=secondaryPreferred" value={mongoOptions} onChange={(e) => setMongoOptions(e.target.value)} />
+                            <p className="text-[11px] text-gray-500">Extra connection-string options. Sign-in and TLS have fields of their own.</p>
+                          </div>
+                          {mongoBlocker && mongoBlocker !== mongoRouteConflict && (
+                            <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{mongoBlocker}</p>
+                          )}
+                        </>
                       ) : (
                         <div className="space-y-1.5">
                           <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database</label>
@@ -919,6 +1060,21 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                               <input id="ssh-passphrase" type="password" autoComplete="new-password" placeholder="Only if the key has one" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPass} onChange={(e) => setSshPass(e.target.value)} />
                             </div>
                           </>)}
+                          {isMongo && (
+                            <div className="space-y-1.5">
+                              <label htmlFor="mongo-route" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Route</label>
+                              <select id="mongo-route" value={mongoRoute} onChange={(e) => setMongoRoute(e.target.value as MongoRoute)} aria-describedby="mongo-route-note"
+                                className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                                <option value="replicaSet">Replica set (SOCKS5)</option>
+                                <option value="direct">Single host (direct)</option>
+                              </select>
+                              <p id="mongo-route-note" className="text-[11px] text-gray-500">
+                                {mongoRoute === 'replicaSet'
+                                  ? 'Reaches every server through the SSH server by its own name, follows failover, and allows TLS.'
+                                  : 'Forwards one port to the first host. No failover: writes fail if that server is or becomes a secondary. No TLS.'}
+                              </p>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -944,16 +1100,19 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           sslEnabled ? "bg-purple-500/10 border-purple-500/50 text-purple-400" : "bg-transparent border-[#333] text-gray-500 hover:text-gray-300"
                         )}
                       >
-                        {isRedis ? (sslEnabled ? 'TLS on' : 'Use TLS') : sslEnabled ? "SSL Enabled" : "Settings (SSL)"}
+                        {isRedis || isMongo ? (sslEnabled ? 'TLS on' : 'Use TLS') : sslEnabled ? "SSL Enabled" : "Settings (SSL)"}
                       </button>
 
                       {redisTlsOverSsh && (
                         <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{REDIS_TLS_OVER_SSH}</p>
                       )}
+                      {mongoRouteConflict && (
+                        <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{mongoRouteConflict}</p>
+                      )}
 
                       {sslEnabled && (
                         <div className="p-4 bg-[#1a1a1a] border border-[#333] rounded-md space-y-4 animate-in slide-in-from-top-2">
-                          {isRedis ? (
+                          {isRedis || isMongo ? (
                             <p className="text-[11px] text-gray-400">The server certificate is always checked. Without a CA file, the certificates your system trusts are used.</p>
                           ) : (
                           <div className="space-y-1.5">
@@ -975,14 +1134,15 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                                 <button onClick={() => pickFile(setSslCA)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">CA...</button>
                               </div>
                             </div>
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className={cn('grid gap-3', isMongo ? 'grid-cols-1' : 'grid-cols-2')}>
                               <div className="space-y-1.5">
-                                <label htmlFor="ssl-cert" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Client Cert</label>
+                                <label htmlFor="ssl-cert" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isMongo ? 'Client certificate and key (one PEM file)' : 'Client Cert'}</label>
                                 <div className="flex gap-2">
                                   <input id="ssl-cert" className="flex-1 bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-[11px] text-white" value={sslCert} onChange={(e) => setSslCert(e.target.value)} />
                                   <button onClick={() => pickFile(setSslCert)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">Cert...</button>
                                 </div>
                               </div>
+                              {!isMongo && (
                               <div className="space-y-1.5">
                                 <label htmlFor="ssl-key" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Client Key</label>
                                 <div className="flex gap-2">
@@ -990,6 +1150,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                                   <button onClick={() => pickFile(setSslKey)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">Key...</button>
                                 </div>
                               </div>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1026,7 +1187,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
               <button
                 onClick={handleTestConnection}
                 className="px-4 py-1.5 text-xs text-gray-400 hover:text-white transition-colors flex items-center gap-2"
-                disabled={Boolean(loading) || showImportUrl || redisTlsOverSsh}
+                disabled={Boolean(loading) || showImportUrl || redisTlsOverSsh || Boolean(mongoBlocker)}
               >
                 {loading === 'test' ? <Loader2 size={12} className="animate-spin" /> : null}
                 {loading === 'test' ? 'Testing...' : 'Test Connection'}
@@ -1037,7 +1198,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                <Dialog.Close className="px-4 py-1.5 text-xs text-gray-400 hover:bg-[#2a2a2a] rounded transition-colors" disabled={Boolean(loading)}>Cancel</Dialog.Close>
                <button 
                 onClick={handleConnect}
-                disabled={Boolean(loading) || showImportUrl || redisTlsOverSsh}
+                disabled={Boolean(loading) || showImportUrl || redisTlsOverSsh || Boolean(mongoBlocker)}
                 className="px-6 py-1.5 text-xs bg-accent text-white font-bold rounded hover:bg-accent/90 transition-all shadow-lg flex items-center gap-2"
                >
                  {loading === 'connect' && <Loader2 size={12} className="animate-spin" />}

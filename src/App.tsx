@@ -7,9 +7,11 @@ import { TabManager } from "./components/TabManager";
 import { RecoveryBar } from "./components/RecoveryBar";
 import { TabContentTable } from "./components/TabContentTable";
 import { TabContentKeys } from "./components/TabContentKeys";
+import { TabContentDocuments } from "./components/TabContentDocuments";
 import { TabContentQuery } from "./components/TabContentQuery";
 import { RedisConsole } from "./components/RedisConsole";
-import { isSqlConnection } from "./utils/connectionTypes";
+import { engineModel } from "./utils/connectionTypes";
+import { queryScreen } from "./utils/engineScreens";
 import { TabContentNewTable } from "./components/TabContentNewTable";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { ConnectionModal } from "./components/ConnectionModal";
@@ -27,7 +29,10 @@ import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useWorkspaceRecovery } from "./hooks/useWorkspaceRecovery";
 import { useTransactionEvents } from "./hooks/useTransactionEvents";
 import { useTransactionStore } from "./store/transactionStore";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+
+// The MongoDB console brings its operator and stage lists; they load with the first console.
+const MongoConsole = lazy(() => import("./components/MongoConsole").then(module => ({ default: module.MongoConsole })));
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { ActionReviewDialog } from './components/ActionReviewDialog';
 import { getReview } from './utils/actionReview';
@@ -226,21 +231,29 @@ function App() {
                           {activeTab?.type === 'keys' && (
                             <TabContentKeys key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />
                           )}
+                          {activeTab?.type === 'documents' && (
+                            <TabContentDocuments key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />
+                          )}
                           {activeTab?.type === 'new_table' && (
                             <TabContentNewTable key={activeTab.id} tabId={activeTab.id} connectionId={activeTab.connectionId} />
                           )}
                           {/* A running query keeps its tab mounted, so switching tabs does not cancel it. */}
                           {tabs.filter(tab => tab.type === 'query' && (tab.id === activeTab?.id || runningTabs[tab.id])).map(tab => (
                             <div key={tab.id} className={tab.id === activeTab?.id ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-                              {isSqlConnection(savedConnections.find(saved => saved.id === tab.connectionId)?.type) ? (
-                                <TabContentQuery
-                                  id={tab.id}
-                                  initialQuery={tab.query}
-                                  connectionId={tab.connectionId}
-                                />
-                              ) : (
-                                <RedisConsole id={tab.id} connectionId={tab.connectionId} />
-                              )}
+                              {(() => {
+                                switch (queryScreen(engineModel(savedConnections.find(saved => saved.id === tab.connectionId)?.type))) {
+                                  case 'sqlEditor':
+                                    return <TabContentQuery id={tab.id} initialQuery={tab.query} connectionId={tab.connectionId} />;
+                                  case 'redisConsole':
+                                    return <RedisConsole id={tab.id} connectionId={tab.connectionId} />;
+                                  case 'mongoConsole':
+                                    return (
+                                      <Suspense fallback={<div role="status" className="flex h-full items-center justify-center text-xs text-text-muted">Loading console...</div>}>
+                                        <MongoConsole id={tab.id} connectionId={tab.connectionId} />
+                                      </Suspense>
+                                    );
+                                }
+                              })()}
                             </div>
                           ))}
                         </div>

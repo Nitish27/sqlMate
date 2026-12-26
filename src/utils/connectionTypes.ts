@@ -1,6 +1,6 @@
 import engines from '../shared/engines.json' with { type: 'json' };
 
-export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer' | 'ClickHouse' | 'Redis';
+export type ConnectionType = 'Postgres' | 'MySql' | 'Sqlite' | 'DuckDb' | 'SqlServer' | 'ClickHouse' | 'Redis' | 'MongoDb';
 
 /** What each engine can do. The backend reads the same file. */
 export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ?? engines.Postgres;
@@ -9,15 +9,21 @@ export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ??
 export const isReadOnlyPreview = (type?: ConnectionType) => !engineCan(type).writes;
 export const isFileConnection = (type?: ConnectionType) => engineCan(type).file;
 
-export type EngineModel = 'sql' | 'keyValue';
-/** Tables and SQL, or keys and values. Decides which sidebar, tabs and editor a connection gets. */
+export type EngineModel = 'sql' | 'keyValue' | 'document';
+/** Tables and SQL, keys and values, or documents. Decides which sidebar, tabs and editor a connection gets. */
 export const engineModel = (type?: ConnectionType): EngineModel => engineCan(type).model as EngineModel;
 export const isSqlConnection = (type?: ConnectionType) => engineModel(type) === 'sql';
+export const isKeyValueConnection = (type?: ConnectionType) => engineModel(type) === 'keyValue';
+export const isDocumentConnection = (type?: ConnectionType) => engineModel(type) === 'document';
+/** Fails to compile when a model is added and a caller forgets it. */
+export function assertNever(value: never): never {
+  throw new Error(`Unhandled engine model: ${String(value)}`);
+}
 /** False for a saved connection without SQL, so SQL-only loaders skip it. Unknown ids count as SQL. */
 export const connectionUsesSql = (connections: ReadonlyArray<{ id: string; type?: ConnectionType }>, id: string) =>
   isSqlConnection(connections.find(connection => connection.id === id)?.type);
 
-export const defaultConnectionPort = (type?: ConnectionType) => type === 'Redis' ? 6379 : type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
+export const defaultConnectionPort = (type?: ConnectionType) => type === 'MongoDb' ? 27017 : type === 'Redis' ? 6379 : type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 
 export const CONNECTION_TYPES: ReadonlyArray<{
   id: ConnectionType;
@@ -33,6 +39,7 @@ export const CONNECTION_TYPES: ReadonlyArray<{
   { id: 'SqlServer', name: 'Microsoft SQL Server', description: 'Connect with SQL authentication and verified TLS, read-only preview', kind: 'server', keywords: 'mssql sql server tsql t-sql' },
   { id: 'ClickHouse', name: 'ClickHouse', description: 'Connect over HTTPS with a read-only account, preview', kind: 'server', keywords: 'clickhouse cloud analytics' },
   { id: 'Redis', name: 'Redis', description: 'Connect to a Redis or Valkey server', kind: 'server', keywords: 'redis valkey cache key value' },
+  { id: 'MongoDb', name: 'MongoDB', description: 'Connect to a MongoDB server, replica set or Atlas cluster', kind: 'server', keywords: 'mongodb mongo atlas document nosql' },
 ];
 
 export const filterConnectionTypes = (query: string) => {
@@ -45,7 +52,7 @@ export const filterConnectionTypes = (query: string) => {
 export const OTHER_DATABASES = [
   'Amazon Redshift', 'Cassandra',
   'BigQuery', 'DynamoDB', 'Elasticsearch', 'libSQL', 'Cloudflare D1',
-  'MongoDB', 'Snowflake', 'Oracle', 'CockroachDB',
+  'Snowflake', 'Oracle', 'CockroachDB',
   'Greenplum', 'Vertica', 'SingleStore',
 ] as const;
 
