@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ListPlus, X } from 'lucide-react';
 import { useDatabaseStore } from '../store/databaseStore';
-import { BULK_TLS_LABELS, MAX_BULK_CONNECTIONS, previewBulkConnections, type BulkConnectionRow } from '../utils/bulkConnectionImport';
+import { BULK_TLS_LABELS, MAX_BULK_CONNECTIONS, bulkProfileSummary, previewBulkConnections, type BulkConnectionRow } from '../utils/bulkConnectionImport';
 
 const secondaryButton = 'rounded-md border border-border-strong px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
 const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
@@ -15,15 +15,15 @@ const statusLabels = {
 function ImportRow({ row, checked, onToggle }: { row: BulkConnectionRow; checked: boolean; onToggle: () => void }) {
   const { line, status } = row;
   const profile = 'profile' in row ? row.profile : null;
-  const host = profile?.host.includes(':') ? `[${profile.host}]` : profile?.host;
+  const summary = profile ? bulkProfileSummary(profile) : null;
 
   return <li className="flex items-start gap-3 px-3 py-2.5">
     <div className="min-w-16 text-[11px] text-text-secondary">Line {line}</div>
     <div className="min-w-0 flex-1 break-words">
-      {profile ? <>
-        <p className="text-xs font-medium">{profile.type === 'Postgres' ? 'PostgreSQL' : 'MySQL / MariaDB'} <span className="font-mono">{host}:{profile.port}</span></p>
+      {profile && summary ? <>
+        <p className="text-xs font-medium">{summary.engine} <span className="font-mono">{summary.address}</span></p>
         <p className="mt-1 text-[11px] text-text-secondary">
-          User: {profile.username || 'default'} · {profile.database ? `Database: ${profile.database}` : 'No default database'} · TLS: {BULK_TLS_LABELS[profile.ssl_mode]}
+          User: {summary.user} · {profile.database ? `Database: ${profile.database}` : 'No default database'} · TLS: {BULK_TLS_LABELS[profile.ssl_mode]}
         </p>
       </> : <p className="text-xs text-text-secondary">{'reason' in row && row.reason}</p>}
       <p className={`mt-1 text-[11px] ${status === 'ready' ? 'text-accent' : 'text-text-secondary'}`}>{statusLabels[status]}</p>
@@ -97,7 +97,7 @@ export function BulkConnectionImportDialog() {
           <div className="rounded-lg border border-border bg-background p-2 text-accent"><ListPlus size={18} aria-hidden="true" /></div>
           <div className="min-w-0 flex-1">
             <Dialog.Title className="text-sm font-semibold">Bulk Import Connections</Dialog.Title>
-            <Dialog.Description className="mt-1 text-xs text-text-secondary">Save PostgreSQL, MySQL and MariaDB profiles without connecting.</Dialog.Description>
+            <Dialog.Description className="mt-1 text-xs text-text-secondary">Save PostgreSQL, MySQL, MariaDB, Redis and MongoDB profiles without connecting.</Dialog.Description>
           </div>
           <Dialog.Close type="button" aria-label="Close bulk connection import" className="rounded p-1 text-text-secondary hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"><X size={16} aria-hidden="true" /></Dialog.Close>
         </header>
@@ -105,7 +105,7 @@ export function BulkConnectionImportDialog() {
           {step === 'paste' && <>
             <label htmlFor={inputId} className="text-xs font-semibold">Connection URLs</label>
             <p id={`${inputId}-hint`} className="my-2 text-xs leading-relaxed text-text-secondary">
-              Paste one URL per line, up to {MAX_BULK_CONNECTIONS}. Passwords are discarded at preview. TLS verifies server identity unless the URL specifies a different <code>sslmode</code>.
+              Paste one URL per line, up to {MAX_BULK_CONNECTIONS}. Passwords are discarded at preview. PostgreSQL and MySQL TLS verifies server identity unless the URL specifies a different <code>sslmode</code>; Redis and MongoDB take TLS from the URL and always verify the server.
             </p>
             <textarea ref={inputRef} id={inputId} aria-describedby={`${inputId}-hint${error ? ` ${inputId}-error` : ''}`} value={input}
               onChange={event => { setInput(event.target.value); if (error) setError(null); }} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
