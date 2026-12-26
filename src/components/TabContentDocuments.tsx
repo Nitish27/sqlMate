@@ -33,7 +33,7 @@ import {
 import { parseQueryText } from '../utils/mongoShell';
 import { filterDocument, filterText, sampledType } from '../utils/mongoFilter';
 import {
-  DEFAULT_DOC_QUERY, DOCUMENT_VIEWS, badgeText, countText, currentPage, firstPage, goToPage, gridColumns, nextPage, pageCursor, previousPage,
+  DEFAULT_DOC_QUERY, DOCUMENT_VIEWS, badgeText, countText, countToRun, currentPage, firstPage, goToPage, gridColumns, needsWhole, nextPage, pageCursor, previousPage,
   unreadableText, wasStopped, wasUnauthorized, type DocQuery, type DocumentView, type ExactCount, type FindPage, type PageSize, type Paging,
   type SampleResult,
 } from '../utils/documentTabs';
@@ -183,6 +183,8 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
   const requests = useRef(0);
   const countRequests = useRef(0);
   const wholeRequests = useRef(0);
+  /** Whether this mounted tab has a whole-document load in flight; one left by an earlier mount is stale. */
+  const wholeLoading = useRef(false);
   const sampleRequests = useRef(0);
   const finding = useRef<string | null>(null);
   const counting = useRef<string | null>(null);
@@ -279,6 +281,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
   /** The page's whole documents for the JSON and tree views, as the projection shows them. */
   const loadWhole = useCallback(async (page: FindPage, target: Applied) => {
     const request = ++wholeRequests.current;
+    wholeLoading.current = true;
     const sent = page.rows.flatMap((row, index) => (row.id ? [index] : []));
     setLoaded(current => (current.page === page ? { ...current, whole: { page, documents: null, error: null } } : current));
     let whole: NonNullable<Loaded['whole']>;
@@ -291,6 +294,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
       whole = { page, documents: null, error: message(error) };
     }
     if (request !== wholeRequests.current) return;
+    wholeLoading.current = false;
     setLoaded(current => (current.page === page ? { ...current, whole } : current));
   }, [connectionId, db, collection]);
 
@@ -319,11 +323,11 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
     void load(target, firstPage());
   }, [tabId, query, load]);
 
-  // One count per filter, capped at 5 s; paging does not count again.
+  // One count per filter, capped at 5 s; paging does not count again. A count stopped when the tab lost focus runs again.
   useEffect(() => {
     const filter = query.value?.filter;
-    if (filter === undefined || loadedByTab.get(tabId)?.count.filter === filter) return;
-    void count(filter, true);
+    const run = filter === undefined ? null : countToRun(loadedByTab.get(tabId)?.count, filter, counting.current !== null);
+    if (filter !== undefined && run) void count(filter, run.capped);
   }, [tabId, query, count]);
 
   // The boxes follow the tab when it changes from elsewhere, such as Reset or a restored workspace.
@@ -339,7 +343,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
 
   useEffect(() => {
     const target = query.value;
-    if (view === 'grid' || !page || page.rows.length === 0 || !target || loaded.key !== target.key || loaded.whole?.page === page) return;
+    if (view === 'grid' || !page || page.rows.length === 0 || !target || loaded.key !== target.key || !needsWhole(loaded.whole, page, wholeLoading.current)) return;
     void loadWhole(page, target);
   }, [view, page, loaded.whole, loaded.key, query, loadWhole]);
 

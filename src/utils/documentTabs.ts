@@ -115,6 +115,21 @@ export function countText({ estimated, exact }: { estimated: number | null; exac
 }
 
 /** The page's top-level fields in the order they first appear, `_id` first. */
+/**
+ * Whether a tab counts `filter` now, and with the 5 s cap. A tab's find and count stop on the server when it loses focus,
+ * and their answer never reaches the tab, so a count it left running (with none of its own in flight) runs again.
+ */
+export function countToRun(stored: { filter: string | null; exact: ExactCount; uncapped: boolean } | undefined, filter: string, inFlight: boolean): { capped: boolean } | null {
+  if (stored?.filter !== filter) return { capped: true };
+  return stored.exact === 'running' && !inFlight ? { capped: !stored.uncapped } : null;
+}
+
+/** Whether the JSON and tree views load the page's whole documents: none for this page, or a load the tab left pending when it lost focus. */
+export function needsWhole<P>(whole: { page: P; documents: unknown; error: string | null } | null, page: P, inFlight: boolean): boolean {
+  if (whole?.page !== page) return true;
+  return whole.documents === null && whole.error === null && !inFlight;
+}
+
 export function gridColumns(rows: { fields: { name: string }[] }[]): string[] {
   const seen = new Set<string>();
   for (const row of rows) for (const field of row.fields) seen.add(field.name);

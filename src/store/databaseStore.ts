@@ -922,7 +922,11 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     tableStructureCache.invalidate(id);
     set((state) => {
       const without = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
-      return { mongoDatabases: without(state.mongoDatabases), mongoCollections: without(state.mongoCollections), mongoSelection: without(state.mongoSelection) };
+      // The load errors go too: a tab fetches collections only while there is no error, so a kept one would outlive a reconnect.
+      return {
+        mongoDatabases: without(state.mongoDatabases), mongoCollections: without(state.mongoCollections), mongoSelection: without(state.mongoSelection),
+        mongoDatabaseErrors: without(state.mongoDatabaseErrors), mongoCollectionErrors: without(state.mongoCollectionErrors),
+      };
     });
     get().tabs.filter(tab => tab.connectionId === id).forEach(tab => tablePageCache.dropTab(tab.id));
     set((state) => {

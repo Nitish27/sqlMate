@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_DOC_QUERY, badgeText, cellDisplay, countText, currentPage, documentsTab, findDocumentsTab, firstPage, gridColumns, goToPage, nextPage,
-  pageCursor, previousPage, sizeText, unreadableText, wasStopped, wasUnauthorized, type Paging, type SampleResult, type ViewCell,
+  DEFAULT_DOC_QUERY, badgeText, cellDisplay, countText, countToRun, currentPage, documentsTab, findDocumentsTab, firstPage, gridColumns, goToPage, nextPage,
+  needsWhole, pageCursor, previousPage, sizeText, unreadableText, wasStopped, wasUnauthorized, type Paging, type SampleResult, type ViewCell,
 } from '../src/utils/documentTabs.ts';
 import { captureWorkspace, restoreWorkspace } from '../src/utils/workspaceRecovery.ts';
 import type { Tab } from '../src/store/databaseStore.ts';
@@ -164,4 +164,23 @@ test('document sizes read in bytes, KB or MB', () => {
   assert.equal(sizeText(2_048), '2 KB');
   assert.equal(sizeText(13_002_342), '12.4 MB');
   assert.equal(sizeText(16 * 1024 * 1024), '16 MB');
+});
+
+test('a count or whole-document load cut short when the tab lost focus runs again when it comes back', () => {
+  const counted = { filter: 'f', exact: 5, uncapped: false };
+  assert.deepEqual(countToRun(undefined, 'f', false), { capped: true }, 'a new tab counts');
+  assert.deepEqual(countToRun({ ...counted, filter: 'old' }, 'f', false), { capped: true }, 'a new filter counts');
+  assert.equal(countToRun(counted, 'f', false), null, 'paging does not count again');
+  assert.equal(countToRun({ ...counted, exact: 'running' }, 'f', true), null, 'a count of this tab still running');
+  assert.deepEqual(countToRun({ ...counted, exact: 'running' }, 'f', false), { capped: true }, 'stopped when the tab lost focus');
+  assert.deepEqual(countToRun({ ...counted, exact: 'running', uncapped: true }, 'f', false), { capped: false }, 'Count again stays uncapped');
+  assert.equal(countToRun({ ...counted, exact: 'timeout' }, 'f', false), null, 'a timeout waits for Count again');
+
+  const page = {}, other = {};
+  assert.equal(needsWhole(null, page, false), true);
+  assert.equal(needsWhole({ page: other, documents: null, error: null }, page, false), true, 'another page');
+  assert.equal(needsWhole({ page, documents: {}, error: null }, page, false), false, 'loaded');
+  assert.equal(needsWhole({ page, documents: null, error: 'refused' }, page, false), false, 'failed: Retry decides');
+  assert.equal(needsWhole({ page, documents: null, error: null }, page, true), false, 'still loading in this tab');
+  assert.equal(needsWhole({ page, documents: null, error: null }, page, false), true, 'left loading when the tab lost focus');
 });
