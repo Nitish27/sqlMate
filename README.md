@@ -30,8 +30,9 @@
 
 ## Features
 
-- **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, Microsoft SQL Server, ClickHouse, and Redis or Valkey.
+- **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, Microsoft SQL Server, ClickHouse, Redis or Valkey, and MongoDB.
 - **Redis and Valkey**: Browse the keys of each database with filters by pattern and type, view and edit strings, hashes, lists, sets, and sorted sets, view streams, and run commands in a console. Changes follow the connection's safety setting. See [Redis](#redis).
+- **MongoDB**: Browse databases and collections, page through documents in grid, JSON, or tree views, edit them with a review of the exact update and a check that nobody changed them first, run shell statements in a console, and export to JSON or CSV. Works with MongoDB 4.4 and later, including replica sets, sharded clusters, and Atlas. See [MongoDB](#mongodb).
 - **ClickHouse (read-only preview)**: Use verified HTTPS to browse tables and views, inspect columns, page through rows, and run bounded SELECT queries. Chart and export loaded query results using the existing result tools.
 - **SQL Server (read-only preview)**: Connect to one database per profile using a SQL login with read-only permissions. Browse schema-qualified tables and views, inspect columns, page through rows, and run one bounded T-SQL `SELECT` at a time.
 - **DuckDB**: Open an existing `.duckdb` file to run any SQL, filter and edit rows, inspect query plans, import CSV and SQL files, and export tables as CSV, JSON, SQL, or Parquet. See [DuckDB Files](#duckdb-files).
@@ -49,7 +50,7 @@
   - **Replay**: Instant replay of any historical query into a new editor tab.
 - **Unified Quick Open**: Press `Cmd+P` on macOS or `Ctrl+P` on Windows to find open connections, databases, tables, tabs, saved SQL, and recent history. Opening a query fills an editor for review; it never runs automatically.
 - **Persistence**: Your connection settings and query history are saved on this computer. Query history is encrypted with a key in the OS keychain; you can pause it or clear it at any time.
-- **Bulk Connection Import**: On the welcome screen, paste up to 100 PostgreSQL, MySQL, MariaDB, or Redis URLs (one per line). Preview new profiles and skipped lines before saving. Passwords are discarded and nothing connects automatically. Imported profiles verify the server identity by default; use `sslmode` to specify a different TLS mode.
+- **Bulk Connection Import**: On the welcome screen, paste up to 100 PostgreSQL, MySQL, MariaDB, Redis, or MongoDB URLs (one per line), including `mongodb+srv://` URLs. Preview new profiles and skipped lines before saving. Passwords are discarded and nothing connects automatically. Imported profiles verify the server identity by default; use `sslmode` to specify a different TLS mode.
 - **Unsaved SQL Protection**: Modified query tabs show a dot and offer to save a library copy before closing. Use `Cmd/Ctrl+W` to close the active tab and `Cmd/Ctrl+Shift+T` to reopen a recently closed tab in the current database during the same session.
 - **Connection Removal Review**: Deleting a saved connection requires confirmation and review of unsaved SQL. It removes the profile and stored credentials, not the database or local database file.
 - **SSH Host Verification**: SqlMate checks the server's host key before it sends SSH credentials. Keys already in `~/.ssh/known_hosts` are trusted without asking; a new server takes one click. A changed key blocks the connection until your administrator confirms it.
@@ -139,6 +140,20 @@ Choose **Redis** in the connection picker, or paste a `redis://` or `rediss://` 
 
 The AI Assistant, Schema Compare, Data Compare, and the Relationship Map do not support Redis.
 
+### MongoDB
+
+Choose **MongoDB** in the connection picker, or paste a `mongodb://` or `mongodb+srv://` URL into the form. SqlMate works with MongoDB 4.4 and later: a single server, a replica set, or a sharded cluster, including MongoDB Atlas. Compatible services such as Amazon DocumentDB, Azure Cosmos DB for MongoDB, and FerretDB are not blocked, but what they lack fails with their own error.
+
+- **Connecting**: Enter one host or a list such as `h1:27017,h2:27017`, or an SRV name, which turns TLS on. Sign in with a username and password (SCRAM), an X.509 client certificate, or LDAP (which requires TLS, because it sends the password as plain text). With TLS, the server certificate is always checked, against the certificates your system trusts or your own CA file; options that skip the check are refused. Encrypted client keys are not supported yet. Extra connection-string options, such as `readPreference`, go in **Options**.
+- **SSH**: Choose a route. **Replica set** (the default) passes every connection through the SSH server, so SqlMate finds all members, follows a failover, and can check TLS certificates against each member's real name. **Single host** forwards one port to the first host only, with no failover, and cannot use TLS, because the certificate cannot be checked against a forwarded port. SRV records are looked up on this computer, so Atlas works through a bastion.
+- **Browsing**: The sidebar lists databases and their collections, with badges for views, time series, capped collections, and GridFS buckets. Opening a collection opens a **Documents** tab with **Filter**, **Sort**, and **Projection** boxes in MongoDB shell syntax and a filter builder for those who prefer fields and operators. Pages hold 25 to 200 documents. Counts are exact when the server answers within five seconds, with an estimate first when there is no filter; a slower count can be run again without the limit. Switch between **Grid**, **JSON** (in shell syntax, such as `ObjectId("...")` and `Long("...")`), and **Tree** views. Values keep their BSON types: a 64-bit integer is never rounded.
+- **Editing**: Change values, types, and fields in any view, and insert, clone, or delete documents. Changes wait in the footer, which shows the exact `updateOne`, `insertMany`, or `deleteMany` that will run. Each update only applies if the fields you changed still hold the values you loaded; if someone else changed them, SqlMate shows both versions and lets you reload or overwrite your fields only. Views, GridFS buckets, system collections, encrypted fields, and pages loaded with a projection are read-only. On time-series collections, **Attempt edit** allows inserts and deletes, because MongoDB refuses updates to a time-series document found by `_id`. Field names that are whole numbers, such as `"2024"`, must come before other fields in what you type (so they cannot follow another field in a sort yet), and objects that mix them with other fields are edited one field at a time.
+- **Console**: A query tab on a MongoDB connection is a console for MongoDB shell statements: `show dbs`, `use`, `db.orders.find({...}).sort({...})`, `aggregate`, the insert, update, delete, and index methods, `db.runCommand`, and others. Press `Cmd+Enter` (`Ctrl+Enter` on Windows) to run the current statement or the selection, or `Cmd+Shift+Enter` to run every statement. Finds and aggregates show 50 documents at a time, with **More**, and a find can open in the Documents tab. The console runs statements, not JavaScript programs: variables, functions, and loops are refused with the line and the reason. **Stop** ends a running statement on the server.
+- **Export**: **Export...** in the Documents tab or on a console find writes every document the filter returns, with its sort and projection, to a file: a JSON array or JSON Lines (the `mongoexport` format), both in canonical Extended JSON so types survive, or CSV with the columns you choose. Results are written as they arrive, so a large collection does not fill memory, and a stopped export leaves no file.
+- **Safety settings**: Reads run in every mode. Changes follow the connection's safety setting: **Read-only** blocks them, **Confirm queries & writes** shows them first, and **No confirmation** runs them. Deleting documents, truncating or dropping a collection, and dropping a database always ask first.
+
+Not supported yet: managing indexes and explain plans, an aggregation pipeline editor, importing documents, the GridFS file browser, change streams, transactions in the console, AWS IAM, OIDC, and Kerberos sign-in, and decrypting encrypted fields. The AI Assistant, Schema Compare, Data Compare, and the Relationship Map do not support MongoDB.
+
 ### ClickHouse Preview
 
 Choose **ClickHouse** in the connection picker. Enter the server hostname (not a URL), HTTPS port (default `8443`), database, username, and password. ClickHouse Cloud and self-hosted servers use the HTTPS interface, not the native TCP port. If the server uses a private CA, choose its PEM or DER certificate. TLS verification cannot be disabled.
@@ -167,12 +182,12 @@ Generate, Explain, and Fix always show the exact request body and destination fo
 
 For moderated connection testing, use the [disposable database fixture and session script](usability/README.md).
 
-For automated PostgreSQL, MySQL, MariaDB, Redis, and Valkey release checks, use the [cross-engine smoke gate](smoke/README.md).
+For automated PostgreSQL, MySQL, MariaDB, Redis, Valkey, and MongoDB (4.4, 7.0, 8.0, 9.0, a TLS server, and a replica set behind SSH) release checks, use the [cross-engine smoke gate](smoke/README.md).
 
 ## Tech Stack
 
 - **Frontend**: React, TypeScript, Tailwind CSS, Monaco Editor, Lucide Icons.
-- **Backend**: Rust (`sqlx` for PostgreSQL, MySQL, and SQLite; `duckdb` for local DuckDB files; `redis` for Redis and Valkey).
+- **Backend**: Rust (`sqlx` for PostgreSQL, MySQL, and SQLite; `duckdb` for local DuckDB files; `redis` for Redis and Valkey; `mongodb` for MongoDB).
 - **Framework**: [Tauri](https://tauri.app/).
 
 ## Recommended IDE Setup

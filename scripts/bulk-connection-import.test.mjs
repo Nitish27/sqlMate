@@ -14,7 +14,7 @@ async function load(contents) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 }
 
-const { previewBulkConnections } = await load('export * from "./src/utils/bulkConnectionImport";');
+const { bulkProfileSummary, previewBulkConnections } = await load('export * from "./src/utils/bulkConnectionImport";');
 
 test('previews PostgreSQL and MariaDB profiles without retaining credentials or URLs', () => {
   const preview = previewBulkConnections([
@@ -102,6 +102,27 @@ test('imports MongoDB URLs with their sign-in settings and without the password'
   assert.doesNotMatch(JSON.stringify(preview), /mongo-secret/);
   const existing = [{ id: 'saved', name: 'Saved', type: 'MongoDb', host: 'db.example.com', port: 27018, username: 'app', database: 'shop' }];
   assert.equal(previewBulkConnections('mongodb://app@db.example.com:27018/shop', existing).rows[0].status, 'existing');
+});
+
+test('the review names each engine and shows MongoDB host lists and SRV names as written', () => {
+  const rows = previewBulkConnections([
+    'postgres://reader@db.example.com/app',
+    'mariadb://analyst@[::1]:3307/',
+    'redis://cache.example.com',
+    'mongodb://app@db.example.com:27018/shop',
+    'mongodb://h1:27017,h2:27018/?authMechanism=MONGODB-X509&tls=true&tlsCertificateKeyFile=%2Ftmp%2Fclient.pem',
+    'mongodb+srv://u@cluster0.ab1cd.mongodb.net/',
+    'mongodb://db.example.com',
+  ].join('\n'), []).rows;
+  assert.deepEqual(rows.map(row => bulkProfileSummary(row.profile)), [
+    { engine: 'PostgreSQL', address: 'db.example.com:5432', user: 'reader' },
+    { engine: 'MySQL / MariaDB', address: '[::1]:3307', user: 'analyst' },
+    { engine: 'Redis', address: 'cache.example.com:6379', user: 'default' },
+    { engine: 'MongoDB', address: 'db.example.com:27018', user: 'app' },
+    { engine: 'MongoDB', address: 'h1:27017,h2:27018', user: 'X.509 certificate' },
+    { engine: 'MongoDB (SRV)', address: 'cluster0.ab1cd.mongodb.net', user: 'u' },
+    { engine: 'MongoDB', address: 'db.example.com:27017', user: 'No sign-in' },
+  ]);
 });
 
 test('bounds the number of lines and input characters', () => {

@@ -691,13 +691,13 @@ async fn table_definition(
     .with_context(|| format!("Could not read the definition of {table}"))
 }
 
-struct PendingExport {
+pub(crate) struct PendingExport {
     temporary: PathBuf,
     destination: PathBuf,
 }
 
 impl PendingExport {
-    fn create(file_path: &str) -> Result<(Self, File)> {
+    pub(crate) fn create(file_path: &str) -> Result<(Self, File)> {
         let destination = PathBuf::from(file_path);
         let filename = destination
             .file_name()
@@ -720,7 +720,7 @@ impl PendingExport {
         ))
     }
 
-    fn commit(self) -> Result<()> {
+    pub(crate) fn commit(self) -> Result<()> {
         #[cfg(windows)]
         std::fs::copy(&self.temporary, &self.destination)?;
         #[cfg(not(windows))]

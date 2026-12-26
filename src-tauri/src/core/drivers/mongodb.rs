@@ -1,6 +1,6 @@
 use super::{DocumentDriver, Driver};
 use crate::core::document::{
-    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CollectionKind, CountRequest, DocChangeSet, DocPlan, EditResult, EditStatus, FindPage,
+    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CollectionKind, CountRequest, DocChangeSet, DocPlan, EditResult, EditStatus, ExportRequest, FindPage,
     FindRequest, Packed, SampleResult, ServerInfo, Topology,
 };
 use crate::core::mongo_actions::{self, Facts, Found, Plan, Step};
@@ -9,6 +9,8 @@ use crate::core::mongo_shell::{quote, shell_text};
 use crate::core::mongo_adapter::{check_database_name, is_timeout, is_unauthorized, ConsoleCursor, Session};
 use crate::core::mongo_console::{self, Run, Statement, BATCH};
 use crate::core::mongo_query::{self, Frames, DOCUMENTS_BUDGET};
+use crate::exporter::documents::DocumentWriter;
+use crate::exporter::table_export::PendingExport;
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use futures::TryStreamExt;
@@ -52,21 +54,29 @@ fn write_message(error: &mongodb::error::Error) -> String {
     match error.kind.as_ref() {
         ErrorKind::Write(WriteFailure::WriteError(write)) => described(write.code, &write.message, write.details.as_ref()),
         ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => {
-            format!("The server may have saved this but could not confirm it: {}", concern.message)
+            format!("{UNCONFIRMED}{}", concern.message)
         }
         ErrorKind::InsertMany(insert) => match insert.write_errors.as_ref().and_then(|errors| errors.first()) {
             Some(write) => described(write.code, &write.message, write.details.as_ref()),
-            None => insert.write_concern_error.as_ref().map(|concern| concern.message.clone()).unwrap_or_else(|| error.kind.to_string()),
+            None => insert.write_concern_error.as_ref().map(|concern| format!("{UNCONFIRMED}{}", concern.message)).unwrap_or_else(|| error.kind.to_string()),
         },
         ErrorKind::Command(command) => command.message.clone(),
         other => other.to_string(),
     }
 }
 
-/// How many documents an ordered `insertMany` wrote before it stopped.
-fn inserted_before(error: &mongodb::error::Error) -> usize {
+const UNCONFIRMED: &str = "The server may have saved this but could not confirm it: ";
+
+/// How many of the `sent` documents an ordered `insertMany` wrote before it stopped. With no write error, only a
+/// write-concern error, the server wrote them all but could not confirm it: counting them keeps a Save from inserting
+/// them again under new `_id`s.
+fn inserted_before(error: &mongodb::error::Error, sent: usize) -> usize {
     match error.kind.as_ref() {
-        ErrorKind::InsertMany(insert) => insert.write_errors.as_ref().and_then(|errors| errors.iter().map(|write| write.index).min()).unwrap_or(0),
+        ErrorKind::InsertMany(insert) => match insert.write_errors.as_ref().and_then(|errors| errors.iter().map(|write| write.index).min()) {
+            Some(index) => index,
+            None if insert.write_concern_error.is_some() => sent,
+            None => 0,
+        },
         _ => 0,
     }
 }
@@ -443,7 +453,7 @@ impl DocumentDriver for MongoDb {
                     match collection.insert_many(&docs).ordered(true).await {
                         Ok(_) => report.inserted.extend(ids),
                         Err(error) => {
-                            report.inserted.extend(ids.into_iter().take(inserted_before(&error)));
+                            report.inserted.extend(ids.into_iter().take(inserted_before(&error, docs.len())));
                             report.failures.push(write_message(&error));
                         }
                     }
@@ -552,6 +562,34 @@ impl DocumentDriver for MongoDb {
             }
         }
         Ok(frames.finish())
+    }
+
+    async fn export(&self, request: &ExportRequest) -> Result<u64> {
+        check_names(&request.db, &request.collection)?;
+        let filter = mongo_query::unpack(&request.filter, "filter")?;
+        let sort = request.sort.as_ref().map(|sort| mongo_query::unpack(sort, "sort")).transpose()?;
+        let projection = request.projection.as_ref().map(|projection| mongo_query::unpack(projection, "projection")).transpose()?;
+        mongo_query::check_projection(projection.as_ref())?;
+        // Written beside the file and moved into place at the end: Stop or an error drops it.
+        let (pending, file) = PendingExport::create(&request.path)?;
+        let mut writer = DocumentWriter::new(request.format, &request.fields, std::io::BufWriter::new(file))?;
+        // No time limit, as the whole result is read; Stop ends the find through its comment. A
+        // sort without an index may need more memory than the server allows without disk.
+        let collection = self.raw(&request.db, &request.collection);
+        let mut find = collection.find(filter).comment(comment(request.query_id)).allow_disk_use(true);
+        if let Some(sort) = sort {
+            find = find.sort(sort);
+        }
+        if let Some(projection) = projection {
+            find = find.projection(projection);
+        }
+        let mut cursor = find.await.map_err(failed)?;
+        while let Some(doc) = cursor.try_next().await.map_err(failed)? {
+            writer.write(&doc)?;
+        }
+        let written = writer.finish()?;
+        pending.commit()?;
+        Ok(written)
     }
 
     async fn sample(&self, db: &str, collection: &str) -> Result<SampleResult> {
@@ -720,5 +758,29 @@ impl DocumentDriver for MongoDb {
             self.keep(tab, Some(entry)).await;
         }
         console_reply(doc! { "kind": "documents", "more": more }, &docs, started)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::error::{Error, InsertManyError};
+
+    fn insert_error(failure: Document) -> Error {
+        Error::from(ErrorKind::InsertMany(mongodb::bson::deserialize_from_document::<InsertManyError>(failure).unwrap()))
+    }
+
+    #[test]
+    fn an_insert_the_server_wrote_but_could_not_confirm_counts_as_inserted() {
+        let unconfirmed = insert_error(doc! { "writeConcernError": { "code": 64, "codeName": "WriteConcernTimeout", "errmsg": "waiting for replication timed out" } });
+        assert_eq!(inserted_before(&unconfirmed, 3), 3, "all three were written, so Save must not insert them again");
+        assert_eq!(write_message(&unconfirmed), "The server may have saved this but could not confirm it: waiting for replication timed out");
+
+        let duplicate = insert_error(doc! {
+            "writeErrors": [{ "index": 1, "code": 11000, "errmsg": "E11000 duplicate key" }],
+            "writeConcernError": { "code": 64, "errmsg": "waiting for replication timed out" },
+        });
+        assert_eq!(inserted_before(&duplicate, 3), 1, "an ordered insert stops at its first write error");
+        assert_eq!(write_message(&duplicate), "E11000 duplicate key");
     }
 }

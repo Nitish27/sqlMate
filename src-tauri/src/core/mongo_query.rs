@@ -232,6 +232,15 @@ fn date_text(millis: i64) -> String {
 }
 
 fn text(value: &RawBsonRef) -> String {
+    text_with(value, cut)
+}
+
+/// The grid's text for a value without the 200-character cut, as an export writes it.
+pub fn full_text(value: &RawBsonRef) -> String {
+    text_with(value, |text| text.to_string())
+}
+
+fn text_with(value: &RawBsonRef, cut: fn(&str) -> String) -> String {
     match value {
         RawBsonRef::String(text) | RawBsonRef::Symbol(text) | RawBsonRef::JavaScriptCode(text) => cut(text),
         RawBsonRef::JavaScriptCodeWithScope(code) => cut(code.code),

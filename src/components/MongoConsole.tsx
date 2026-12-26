@@ -2,20 +2,22 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { Monaco } from '@monaco-editor/react';
 import type { editor as MonacoEditor, Position } from 'monaco-editor';
-import { Check, Copy, ExternalLink, ListChecks, LoaderCircle, Lock, Play, Square, Trash2 } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, ListChecks, LoaderCircle, Lock, Play, Square, Trash2 } from 'lucide-react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { v4 as uuidv4 } from 'uuid';
 import Editor from './MonacoEditor';
 import { DocumentGrid } from './DocumentGrid';
 import { DocumentJsonView, documentText, smallButton } from './DocumentJsonView';
 import { DocumentTreeView, type TreeFocus } from './DocumentTreeView';
+import { DocumentExportDialog } from './DocumentExportDialog';
 import { useDatabaseStore } from '../store/databaseStore';
 import { useTransactionStore } from '../store/transactionStore';
 import { requestReview } from '../utils/actionReview';
 import type { BsonDocument } from '../utils/bsonView';
 import { requestExecutionApproval } from '../utils/executionPolicy';
 import { documentDraftCount } from '../utils/documentDrafts';
-import { DOCUMENT_VIEWS, findDocumentsTab, type DocumentView, type SampleResult } from '../utils/documentTabs';
+import { DOCUMENT_VIEWS, findDocumentsTab, gridColumns, type DocumentView, type SampleResult } from '../utils/documentTabs';
+import { packQuery } from '../utils/documentExport';
 import { completionContext, completionItems, type CompletionItem } from '../utils/mongoCompletion';
 import {
   consoleView, decodeConsoleReply, documentTarget, resultText, statementsToRun, writeSummary,
@@ -177,8 +179,8 @@ const Documents = ({ entry, docs, onView }: { entry: Entry; docs: BsonDocument[]
   );
 };
 
-const EntryBlock = ({ entry, canMore, busy, onMore, onOpen, onView }: {
-  entry: Entry; canMore: boolean; busy: boolean; onMore: () => void; onOpen: (target: DocumentTarget) => void; onView: (view: DocumentView) => void;
+const EntryBlock = ({ entry, canMore, busy, onMore, onOpen, onExport, onView }: {
+  entry: Entry; canMore: boolean; busy: boolean; onMore: () => void; onOpen: (target: DocumentTarget) => void; onExport: () => void; onView: (view: DocumentView) => void;
 }) => {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -230,6 +232,11 @@ const EntryBlock = ({ entry, canMore, busy, onMore, onOpen, onView }: {
               <ExternalLink size={11} />Open in document view
             </button>
           )}
+          {entry.target && (
+            <button type="button" className={smallButton} onClick={onExport} title="Write every document this find's filter returns, with its sort and projection, to a file">
+              <Download size={11} />Export...
+            </button>
+          )}
           {entry.moreError && <span className="text-red-400">{entry.moreError}</span>}
         </div>
       )}
@@ -260,6 +267,7 @@ export const MongoConsole = ({ id, connectionId }: { id: string; connectionId: s
   const [owner, setOwner] = useState<number | null>(() => cursorEntry.get(id) ?? null);
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<Entry | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -543,11 +551,19 @@ export const MongoConsole = ({ id, connectionId }: { id: string; connectionId: s
               </div>
             ) : entries.map(entry => (
               <EntryBlock key={entry.id} entry={entry} canMore={owner === entry.id} busy={running}
-                onMore={() => void more(entry.id)} onOpen={target => open(target, entry.db)} onView={view => patch(entry.id, { view })} />
+                onMore={() => void more(entry.id)} onOpen={target => open(target, entry.db)} onExport={() => setExporting(entry)}
+                onView={view => patch(entry.id, { view })} />
             ))}
           </div>
         </Panel>
       </Group>
+      {exporting?.target && (() => {
+        const columns = exporting.result?.kind === 'documents' ? gridColumns(consoleView(exporting.result.docs).rows) : [];
+        return (
+          <DocumentExportDialog connectionId={connectionId} db={exporting.target.db ?? exporting.db} collection={exporting.target.collection}
+            query={packQuery(exporting.target.query)} columns={columns} initialFields={columns} onClose={() => setExporting(null)} />
+        );
+      })()}
     </div>
   );
 };

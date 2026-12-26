@@ -2,6 +2,7 @@ import * as acorn from 'acorn';
 import type { CallExpression, Expression, Literal, NewExpression, Node, ObjectExpression, SpreadElement, Token } from 'acorn';
 import { Binary, BSONRegExp, BSONSymbol, Code, Decimal128, Double, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp, UUID } from 'bson';
 import { packDocument, type BsonDocument } from './bsonView.ts';
+import { movedName } from './keyOrder.ts';
 
 // The MongoDB console's statements and the values in them, parsed without running any JavaScript.
 // Values become js-bson values, never JavaScript numbers for Int64 or Decimal128, so the console,
@@ -221,6 +222,7 @@ const FIELD_KEY = (node: Expression): string | null => {
 function objectValue(node: ObjectExpression): BsonDocument {
   // A Map keeps a repeated key where it first appeared, with its last value, as JavaScript does.
   const fields = new Map<string, unknown>();
+  const keyNodes = new Map<string, Node>();
   for (const property of node.properties) {
     if (property.type === 'SpreadElement') fail(SPREAD, property);
     else {
@@ -229,9 +231,13 @@ function objectValue(node: ObjectExpression): BsonDocument {
       if (property.shorthand) fail(`Write ${(property.key as { name?: string }).name ?? 'the field'}: and its value.`, property);
       const key = FIELD_KEY(property.key as Expression);
       if (key === null) fail(COMPUTED, property.key);
+      if (!keyNodes.has(key as string)) keyNodes.set(key as string, property.key);
       fields.set(key as string, convert(property.value as Expression));
     }
   }
+  // The document is a plain object from here on: a name JavaScript would move would change a sort, an index or a saved document.
+  const moved = movedName([...fields.keys()]);
+  if (moved) fail(`SQLMate cannot keep "${moved.name}" after "${moved.after}": field names that are whole numbers always move to the front. Write it first.`, keyNodes.get(moved.name)!);
   return Object.fromEntries(fields);
 }
 

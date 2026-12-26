@@ -33,6 +33,28 @@ export const BULK_TLS_LABELS: Record<BulkConnectionProfile['ssl_mode'], string> 
   'verify-full': 'Verify server identity',
 };
 
+const ENGINE_LABELS: Record<BulkConnectionProfile['type'], string> = {
+  Postgres: 'PostgreSQL', MySql: 'MySQL / MariaDB', Redis: 'Redis', MongoDb: 'MongoDB',
+};
+
+/** What the review shows for a profile: MongoDB host lists and SRV names as written, IPv6 hosts in brackets. */
+export function bulkProfileSummary(profile: BulkConnectionProfile): { engine: string; address: string; user: string } {
+  const { type, host, port, username, mongo } = profile;
+  if (type === 'MongoDb') {
+    const listed = mongo?.srv || host.includes(',');
+    return {
+      engine: mongo?.srv ? 'MongoDB (SRV)' : 'MongoDB',
+      address: listed ? host : `${host.includes(':') ? `[${host}]` : host}:${port}`,
+      user: mongo?.auth === 'none' ? 'No sign-in' : mongo?.auth === 'x509' ? 'X.509 certificate' : username,
+    };
+  }
+  return {
+    engine: ENGINE_LABELS[type],
+    address: `${host.includes(':') ? `[${host}]` : host}:${port}`,
+    user: username || 'default',
+  };
+}
+
 const defaultPort = (type: SavedConnection['type']) => type === 'Postgres' ? 5432 : type === 'Redis' ? 6379 : type === 'MongoDb' ? MONGO_DEFAULT_PORT : 3306;
 const defaultUser = (type: SavedConnection['type']) => type === 'Postgres' ? 'postgres' : type === 'Redis' ? 'default' : type === 'MongoDb' ? '' : 'root';
 const defaultDatabase = (type: SavedConnection['type']) => type === 'Postgres' ? 'postgres' : type === 'Redis' ? '0' : '';
