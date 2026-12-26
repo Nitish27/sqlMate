@@ -187,16 +187,17 @@ fn target(id: &Packed, shard: Option<&Packed>, info: &CollectionInfo) -> Result<
     Ok(target)
 }
 
-/// What a guard compares, written so the query matches only that value: `{a: null}` would also
-/// match a missing field, and `{a: /x/}` any text that matches.
+/// What a guard compares, written so the query matches only that value. A query value also matches an array that
+/// holds it, so `{a: "x"}` would match `["x", "y"]` and `{a: [1, 2]}` would match `[[1, 2], 3]`: a field someone made
+/// into such an array would be overwritten without a conflict. `{a: null}` would also match a missing field, and
+/// `{a: /x/}` any text that matches.
 fn guard(original: Option<&Bson>) -> Bson {
-    match original {
-        None => Bson::Document(doc! { "$exists": false }),
-        Some(Bson::Null) => Bson::Document(doc! { "$type": "null" }),
-        Some(regex @ Bson::RegularExpression(_)) => Bson::Document(doc! { "$eq": regex.clone() }),
-        Some(Bson::Document(inner)) if inner.keys().any(|key| key.starts_with('$')) => Bson::Document(doc! { "$eq": inner.clone() }),
-        Some(value) => value.clone(),
-    }
+    Bson::Document(match original {
+        None => doc! { "$exists": false },
+        Some(Bson::Null) => doc! { "$type": "null", "$not": { "$type": "array" } },
+        Some(Bson::Array(items)) => doc! { "$eq": items.clone(), "$not": { "$elemMatch": { "$eq": items.clone() } } },
+        Some(value) => doc! { "$eq": value.clone(), "$not": { "$type": "array" } },
+    })
 }
 
 /// A top-level field by name, in an aggregation expression; `"$a.b"` would mean a path.
@@ -568,6 +569,11 @@ mod tests {
         statement.iter().filter(|segment| segment.guard).map(|segment| segment.text.as_str()).collect()
     }
 
+    /// The guard for a value that is not an array: equal, and not an array holding it.
+    fn exact(value: impl Into<Bson>) -> Bson {
+        Bson::Document(doc! { "$eq": value.into(), "$not": { "$type": "array" } })
+    }
+
     fn update_one(step: &Step) -> (&Document, &Update) {
         match step {
             Step::Update { filter, update, .. } => (filter, update),
@@ -583,16 +589,16 @@ mod tests {
             [Step::Update {
                 edit: 0,
                 target: doc! { "_id": oid() },
-                filter: doc! { "_id": oid(), "qty": 5 },
+                filter: doc! { "_id": oid(), "qty": exact(5) },
                 update: Update::Operators(doc! { "$set": { "qty": 6 } }),
             }]
         );
         assert_eq!(text(&display.statements[0]), "use shop");
         assert_eq!(
             text(&display.statements[1]),
-            "db.getCollection(\"orders\").updateOne(\n  { _id: ObjectId(\"65a1b2c3d4e5f60718293a4b\"), qty: Int32(5) },\n  { $set: { qty: Int32(6) } }\n)"
+            "db.getCollection(\"orders\").updateOne(\n  { _id: ObjectId(\"65a1b2c3d4e5f60718293a4b\"), qty: { $eq: Int32(5), $not: { $type: \"array\" } } },\n  { $set: { qty: Int32(6) } }\n)"
         );
-        assert_eq!(guards(&display.statements[1]), [", qty: Int32(5)"]);
+        assert_eq!(guards(&display.statements[1]), [", qty: { $eq: Int32(5), $not: { $type: \"array\" } }"]);
         assert!(display.warnings.is_empty());
     }
 
@@ -606,12 +612,12 @@ mod tests {
         let (filter, update) = update_one(&steps[0]);
         assert_eq!(
             filter,
-            &doc! { "_id": oid(), "note": { "$exists": false }, "old": "gone", "name": "Lamp", "title": { "$exists": false } }
+            &doc! { "_id": oid(), "note": { "$exists": false }, "old": exact("gone"), "name": exact("Lamp"), "title": { "$exists": false } }
         );
         assert_eq!(update, &Update::Operators(doc! { "$set": { "note": "new" }, "$unset": { "old": "" }, "$rename": { "name": "title" } }));
         assert_eq!(
             guards(&display.statements[1]),
-            [", note: { $exists: false }, old: \"gone\", name: \"Lamp\", title: { $exists: false }"]
+            [", note: { $exists: false }, old: { $eq: \"gone\", $not: { $type: \"array\" } }, name: { $eq: \"Lamp\", $not: { $type: \"array\" } }, title: { $exists: false }"]
         );
     }
 
@@ -625,7 +631,7 @@ mod tests {
         let (filter, update) = update_one(&steps[0]);
         assert_eq!(
             filter,
-            &doc! { "_id": oid(), "items.2.qty": 1, "address.city": "Pune", "address.zip": "411001", "address.postcode": { "$exists": false } }
+            &doc! { "_id": oid(), "items.2.qty": exact(1), "address.city": exact("Pune"), "address.zip": exact("411001"), "address.postcode": { "$exists": false } }
         );
         assert_eq!(
             update,
@@ -637,13 +643,13 @@ mod tests {
     fn a_whole_array_is_set_and_checked_as_one_value() {
         let (steps, display) = run(&changes(vec![edit(vec![set(&["tags"], Some(Bson::Array(vec!["a".into(), "b".into()])), vec!["b"])])]));
         let (filter, update) = update_one(&steps[0]);
-        assert_eq!(filter, &doc! { "_id": oid(), "tags": ["a", "b"] });
+        assert_eq!(filter, &doc! { "_id": oid(), "tags": { "$eq": ["a", "b"], "$not": { "$elemMatch": { "$eq": ["a", "b"] } } } });
         assert_eq!(update, &Update::Operators(doc! { "$set": { "tags": ["b"] } }));
         assert!(text(&display.statements[1]).contains("{ $set: { tags: [\"b\"] } }"));
     }
 
     #[test]
-    fn guards_match_null_regex_and_dollar_documents_exactly() {
+    fn guards_match_null_regex_documents_and_arrays_exactly() {
         let regex = Bson::RegularExpression(Regex { pattern: CString::try_from("^a").unwrap(), options: CString::try_from("i").unwrap() });
         let (steps, _) = run(&changes(vec![edit(vec![
             set(&["a"], Some(Bson::Null), 1),
@@ -656,10 +662,10 @@ mod tests {
             filter,
             &doc! {
                 "_id": oid(),
-                "a": { "$type": "null" },
-                "b": { "$eq": regex },
-                "c": { "$eq": { "$gt": 5 } },
-                "d": { "plain": 5 },
+                "a": { "$type": "null", "$not": { "$type": "array" } },
+                "b": exact(regex),
+                "c": exact(doc! { "$gt": 5 }),
+                "d": exact(doc! { "plain": 5 }),
             }
         );
     }
@@ -748,11 +754,11 @@ mod tests {
             Step::Update {
                 edit: 0,
                 target: doc! { "_id": oid(), "region": "eu" },
-                filter: doc! { "_id": oid(), "region": "eu", "qty": 1 },
+                filter: doc! { "_id": oid(), "region": "eu", "qty": exact(1) },
                 update: Update::Operators(doc! { "$set": { "qty": 2 } }),
             }
         );
-        assert_eq!(guards(&display.statements[1]), [", qty: Int32(1)"]);
+        assert_eq!(guards(&display.statements[1]), [", qty: { $eq: Int32(1), $not: { $type: \"array\" } }"]);
 
         assert!(refused(&changes(vec![edit(None)]), &sharded, 25).starts_with("Reload the documents: the collection is sharded"));
         assert!(refused(&changes(vec![edit(Some(packed(doc! { "zone": 1 })))]), &sharded, 25).starts_with("Reload the documents: the collection's shard key changed"));
@@ -922,7 +928,7 @@ mod tests {
         let all = review.statements.iter().map(|statement| text(statement)).collect::<Vec<_>>().join("\n");
         for part in [
             r#"db.getCollection("items").updateOne("#,
-            r#"region: "eu", name: "Lamp", color: { $exists: false }"#,
+            r#"region: "eu", name: { $eq: "Lamp", $not: { $type: "array" } }, color: { $exists: false }"#,
             r#"$rename: { old: "legacy" }"#,
             r#""tags.1": "z""#,
             r#"db.getCollection("items").insertMany("#,

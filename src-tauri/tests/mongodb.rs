@@ -1000,6 +1000,38 @@ async fn a_change_made_meanwhile_is_kept_and_only_overwrite_replaces_it_on_every
 
 #[tokio::test]
 #[ignore = "requires the smoke Compose stack"]
+async fn a_field_made_into_an_array_holding_the_loaded_value_is_a_conflict_on_every_server() {
+    let manager = ConnectionManager::new();
+    let db = "sqlmate_array_guards";
+    // What was loaded, and what another client made of it: an array that holds the loaded value, which a plain
+    // equality query would still match.
+    let cases: [(&str, Bson, Bson); 4] = [
+        ("text", Bson::from("x"), Bson::Array(vec!["x".into(), "y".into()])),
+        ("list", Bson::Array(vec![1.into(), 2.into()]), Bson::Array(vec![Bson::Array(vec![1.into(), 2.into()]), 3.into()])),
+        ("object", Bson::Document(doc! { "k": 1 }), Bson::Array(vec![Bson::Document(doc! { "k": 1 })])),
+        ("nothing", Bson::Null, Bson::Array(vec![Bson::Null])),
+    ];
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        let database = client.database(db);
+        database.drop().await.unwrap();
+        let other = database.collection::<Document>("fields");
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        for (index, (field, loaded, theirs)) in cases.iter().enumerate() {
+            let key = index as i32;
+            other.insert_one(doc! { "_id": key, *field: loaded.clone() }).await.unwrap();
+            let edit = one_edit(db, "fields", key, json!([{ "op": "set", "path": [field], "original": pv(loaded.clone()), "value": pv("mine") }]));
+            other.update_one(doc! { "_id": key }, doc! { "$set": { *field: theirs.clone() } }).await.unwrap();
+            let report = QueryEngine::mongo_apply_changes(&manager, &id, &edit).await.unwrap();
+            assert_eq!(statuses(&report), [EditStatus::Conflict], "{name} {field}");
+            assert_eq!(stored(&client, db, "fields", key).await.unwrap().get(*field), Some(theirs), "{name} {field}: their array stays");
+        }
+        manager.disconnect(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
 async fn top_level_names_with_dots_are_edited_from_mongodb_5_and_refused_on_4_4() {
     let manager = ConnectionManager::new();
     let db = "sqlmate_odd_names";
