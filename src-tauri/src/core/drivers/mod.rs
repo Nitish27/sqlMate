@@ -14,7 +14,7 @@ mod sqlx_rows;
 
 use crate::core::dialect::Browse;
 use crate::core::document::{
-    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo,
+    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, ExportRequest, FindPage, FindRequest, Packed, SampleResult, ServerInfo,
 };
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyRead, Keyspace, ReadRequest, ScanRequest};
 use crate::core::mongo_console::Statement;
@@ -194,6 +194,10 @@ pub trait DocumentDriver: Driver {
 
     /// What up to 1,000 documents say about the collection's fields.
     async fn sample(&self, db: &str, collection: &str) -> Result<SampleResult>;
+
+    /// Every document the request finds, streamed to its file; the number written. A stopped or
+    /// failed export leaves no file behind.
+    async fn export(&self, request: &ExportRequest) -> Result<u64>;
 
     /// Stops on the server what the request with this id started.
     async fn kill(&self, query_id: Uuid) -> Result<()>;

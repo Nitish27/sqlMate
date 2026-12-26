@@ -116,6 +116,33 @@ pub struct FindRequest {
     pub query_id: uuid::Uuid,
 }
 
+/// How an export writes documents: canonical Extended JSON as one array or one document per line
+/// (the `mongoexport` format), or CSV of chosen fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportFormat {
+    Json,
+    JsonLines,
+    Csv,
+}
+
+/// Every document the tab's filter, sort and projection find, written by Rust straight to a file.
+/// Stop goes through `cancel_query` with `query_id`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportRequest {
+    pub db: String,
+    pub collection: String,
+    pub filter: Packed,
+    pub sort: Option<Packed>,
+    pub projection: Option<Packed>,
+    pub format: ExportFormat,
+    /// CSV only: the columns, in order, each a field path (`["address", "city"]`).
+    pub fields: Vec<Vec<String>>,
+    pub path: String,
+    pub query_id: uuid::Uuid,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FindPage {

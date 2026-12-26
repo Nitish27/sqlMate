@@ -14,7 +14,7 @@ use crate::core::ai_review::{self, AiAction, AiReviewPreview, FailedAiQuery};
 use crate::core::data_compare::{
     get_comparison_rows as read_comparison_rows, ComparisonRows, PrimaryKeyRange,
 };
-use crate::core::document::{ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult, ServerInfo};
+use crate::core::document::{ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, ExportRequest, FindPage, FindRequest, Packed, SampleResult, ServerInfo};
 use crate::core::mongo_console::{self, ConsoleRequest as MongoConsoleRequest, StatementClass};
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation, SafetyMode};
 use crate::core::key_value::{KeyAction, KeyChangeSet, KeyPage, KeyPlan, KeyRead, Keyspace, ReadRequest, ScanRequest};
@@ -869,6 +869,13 @@ async fn mongo_find(state: State<'_, AppState>, connection_id: Uuid, request: Fi
 #[tauri::command]
 async fn mongo_count(state: State<'_, AppState>, connection_id: Uuid, request: CountRequest) -> Result<Option<u64>, String> {
     QueryEngine::mongo_count(&state.connection_manager, &state.active_queries, connection_id, &request).await
+}
+
+/// The documents a tab or a console `find` shows, every page, written to the chosen file; the
+/// number written. Stop goes through `cancel_query` with the request's `query_id`.
+#[tauri::command]
+async fn mongo_export(state: State<'_, AppState>, connection_id: Uuid, request: ExportRequest) -> Result<u64, String> {
+    QueryEngine::mongo_export(&state.connection_manager, &state.active_queries, connection_id, &request).await
 }
 
 /// Documents as framed BSON bytes, which reach the interface as an ArrayBuffer. With the tab's
@@ -1809,6 +1816,7 @@ pub fn run() {
             mongo_collections,
             mongo_find,
             mongo_count,
+            mongo_export,
             mongo_documents,
             mongo_sample,
             mongo_plan_action,

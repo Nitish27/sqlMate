@@ -14,7 +14,7 @@ use rustls::crypto::CryptoProvider;
 use serde_json::{json, Value};
 use sqlmate_db_lib::core::connection_manager::ConnectionManager;
 use sqlmate_db_lib::core::document::{
-    ApplyReport, CollectionAction, CollectionKind, CountRequest, DocChangeSet, EditStatus, FindRequest, Packed, Topology,
+    ApplyReport, CollectionAction, CollectionKind, CountRequest, DocChangeSet, EditStatus, ExportFormat, ExportRequest, FindRequest, Packed, Topology,
 };
 use sqlmate_db_lib::core::execution_policy::{ExecutionPolicy, Operation, SafetyMode};
 use sqlmate_db_lib::core::mongo_adapter;
@@ -1640,4 +1640,129 @@ async fn an_expired_result_says_so_and_closing_the_tab_closes_it_on_every_server
         shell.manager.disconnect(&shell.id).await.unwrap();
     });
     futures::future::join_all(checks).await;
+}
+
+/// 10,000 documents holding every type an export must keep, with fields in an order that is not
+/// alphabetical (`address` has `zip` before `city`).
+async fn fill_kinds(client: &Client, db: &str) {
+    use mongodb::bson::spec::BinarySubtype;
+    use mongodb::bson::{Binary, Decimal128, Timestamp};
+    let database = client.database(db);
+    database.drop().await.unwrap();
+    let pattern = Bson::try_from(json!({ "$regularExpression": { "pattern": "^a.*", "options": "i" } })).unwrap();
+    let uuid = Binary { subtype: BinarySubtype::Uuid, bytes: Uuid::from_u128(7).as_bytes().to_vec() };
+    let docs: Vec<Document> = (0..10_000_i32)
+        .map(|n| {
+            doc! {
+                "_id": n,
+                "name": format!("Smith, \"{n}\"\nJr ✓"),
+                "long": i64::from(n) * 1_000_000_000,
+                "ratio": f64::from(n) / 4.0,
+                "price": "12.50".parse::<Decimal128>().unwrap(),
+                "when": DateTime::from_millis(1_700_000_000_000 + i64::from(n)),
+                "oid": ObjectId::parse_str("65a1b2c3d4e5f60718293a4b").unwrap(),
+                "uuid": uuid.clone(),
+                "bytes": Binary { subtype: BinarySubtype::Generic, bytes: vec![0, 1, 2, 255] },
+                "flag": n % 2 == 0,
+                "nothing": Bson::Null,
+                "address": { "zip": "411001", "city": "Pune" },
+                "tags": ["a", n],
+                "pattern": pattern.clone(),
+                "stamp": Timestamp { time: 1, increment: n as u32 },
+                "low": Bson::MinKey,
+            }
+        })
+        .collect();
+    database.collection::<Document>("kinds").insert_many(docs).await.unwrap();
+}
+
+fn export_request(db: &str, format: ExportFormat, path: &std::path::Path, query: [Option<Document>; 3], fields: &[&[&str]]) -> ExportRequest {
+    let [filter, sort, projection] = query;
+    ExportRequest {
+        db: db.into(),
+        collection: "kinds".into(),
+        filter: packed(filter.unwrap_or_default()),
+        sort: sort.map(packed),
+        projection: projection.map(packed),
+        format,
+        fields: fields.iter().map(|path| path.iter().map(|name| name.to_string()).collect()).collect(),
+        path: path.to_str().unwrap().into(),
+        query_id: Uuid::new_v4(),
+    }
+}
+
+/// Extended JSON read back with bson's own parser, as `mongoimport` would.
+fn parsed(value: Value) -> Document {
+    match Bson::try_from(value).unwrap() {
+        Bson::Document(doc) => doc,
+        other => panic!("not a document: {other:?}"),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the smoke Compose stack"]
+async fn export_writes_every_document_in_each_format_and_reads_back_with_its_types() {
+    let manager = ConnectionManager::new();
+    let queries = Queries::default();
+    let db = "sqlmate_export";
+    let dir = tempfile::tempdir().unwrap();
+    for (name, port) in SERVERS {
+        let client = client(&admin_uri(port), None).await;
+        fill_kinds(&client, db).await;
+        let stored: Vec<Document> =
+            client.database(db).collection("kinds").find(doc! {}).sort(doc! { "_id": 1 }).await.unwrap().try_collect().await.unwrap();
+        let id = connect(&manager, config(port, json!({})), PASSWORD).await.unwrap();
+        let by_id = [None, Some(doc! { "_id": 1 }), None];
+
+        let json_path = dir.path().join(format!("{port}.json"));
+        let request = export_request(db, ExportFormat::Json, &json_path, by_id.clone(), &[]);
+        assert_eq!(QueryEngine::mongo_export(&manager, &queries, id, &request).await.unwrap(), 10_000, "{name}");
+        let array: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let read: Vec<Document> = array.into_iter().map(parsed).collect();
+        assert!(read == stored, "{name}: the JSON array differs from the collection");
+
+        let lines_path = dir.path().join(format!("{port}.jsonl"));
+        let request = export_request(db, ExportFormat::JsonLines, &lines_path, by_id.clone(), &[]);
+        assert_eq!(QueryEngine::mongo_export(&manager, &queries, id, &request).await.unwrap(), 10_000, "{name}");
+        let text = std::fs::read_to_string(&lines_path).unwrap();
+        let read: Vec<Document> = text.lines().map(|line| parsed(serde_json::from_str(line).unwrap())).collect();
+        assert!(read == stored, "{name}: the JSON Lines differ from the collection");
+        // The text keeps each document's own field order, which serde_json alone would sort.
+        let first = text.lines().next().unwrap();
+        assert!(first.starts_with(r#"{"_id":{"$numberInt":"0"},"name":"Smith, \"0\"\nJr ✓","long":"#), "{name}: {first}");
+        assert!(first.contains(r#""address":{"zip":"411001","city":"Pune"}"#), "{name}: {first}");
+
+        let csv_path = dir.path().join(format!("{port}.csv"));
+        let fields: &[&[&str]] = &[&["_id"], &["name"], &["address", "city"], &["tags"], &["when"], &["bytes"]];
+        let request = export_request(db, ExportFormat::Csv, &csv_path, by_id.clone(), fields);
+        assert_eq!(QueryEngine::mongo_export(&manager, &queries, id, &request).await.unwrap(), 10_000, "{name}");
+        let mut reader = csv::Reader::from_path(&csv_path).unwrap();
+        assert_eq!(reader.headers().unwrap(), vec!["_id", "name", "address.city", "tags", "when", "bytes"]);
+        let rows: Vec<csv::StringRecord> = reader.records().map(Result::unwrap).collect();
+        assert_eq!(rows.len(), 10_000, "{name}");
+        assert_eq!(&rows[1], vec![
+            "1", "Smith, \"1\"\nJr ✓", "Pune", r#"["a",{"$numberInt":"1"}]"#, "2023-11-14T22:13:20.001Z",
+            r#"{"$binary":{"base64":"AAEC/w==","subType":"00"}}"#,
+        ], "{name}");
+
+        // The tab's filter, sort and projection decide what is written.
+        let some_path = dir.path().join(format!("{port}-some.jsonl"));
+        let query = [Some(doc! { "_id": { "$lt": 100 } }), Some(doc! { "_id": -1 }), Some(doc! { "name": 1 })];
+        let request = export_request(db, ExportFormat::JsonLines, &some_path, query, &[]);
+        assert_eq!(QueryEngine::mongo_export(&manager, &queries, id, &request).await.unwrap(), 100, "{name}");
+        let first = std::fs::read_to_string(&some_path).unwrap().lines().next().unwrap().to_string();
+        assert_eq!(first, r#"{"_id":{"$numberInt":"99"},"name":"Smith, \"99\"\nJr ✓"}"#, "{name}");
+
+        // A refused export leaves no file, and no temporary file next to it.
+        let refused = dir.path().join(format!("{port}-refused.csv"));
+        let request = export_request(db, ExportFormat::Csv, &refused, by_id.clone(), &[]);
+        let error = QueryEngine::mongo_export(&manager, &queries, id, &request).await.unwrap_err();
+        assert!(error.contains("Choose at least one field"), "{name}: {error}");
+        assert!(!refused.exists(), "{name}");
+
+        client.database(db).drop().await.unwrap();
+        manager.disconnect(&id).await.unwrap();
+    }
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert!(left.iter().all(|name| !name.to_string_lossy().ends_with(".tmp")), "temporary files left: {left:?}");
 }

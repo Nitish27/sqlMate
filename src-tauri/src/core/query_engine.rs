@@ -1,6 +1,6 @@
 //! What the rest of the app calls to read a database. The work is done by `drivers`.
 use crate::core::dialect::{browse_order_clause, where_clause, Browse, Dialect};
-use crate::core::document::{ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, FindPage, FindRequest, Packed, SampleResult};
+use crate::core::document::{ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CountRequest, DocChangeSet, DocPlan, ExportRequest, FindPage, FindRequest, Packed, SampleResult};
 use crate::core::drivers::DocumentDriver;
 use crate::core::drivers::Page;
 use crate::core::execution_policy::{self, ExecutionPolicy, Operation};
@@ -455,6 +455,18 @@ impl QueryEngine {
     ) -> Result<Vec<u8>> {
         let read = async { manager.document_driver(connection_id).await?.documents(db, collection, ids, projection).await };
         manager.until_closed(connection_id, read).await
+    }
+
+    /// A collection's documents written to a file. Stop goes through `cancel_query`, ends the find
+    /// on the server and leaves no file.
+    pub async fn mongo_export(
+        manager: &ConnectionManager,
+        active_queries: &Mutex<HashMap<Uuid, CancellationToken>>,
+        connection_id: Uuid,
+        request: &ExportRequest,
+    ) -> std::result::Result<u64, String> {
+        let driver = manager.document_driver(&connection_id).await.map_err(|e| e.to_string())?;
+        Self::stoppable(manager, active_queries, connection_id, request.query_id, &*driver, driver.export(request)).await
     }
 
     pub async fn mongo_sample(manager: &ConnectionManager, connection_id: &Uuid, db: &str, collection: &str) -> Result<SampleResult> {

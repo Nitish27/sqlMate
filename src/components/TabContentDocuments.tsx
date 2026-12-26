@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { v4 as uuidv4 } from 'uuid';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import {
-  AlertTriangle, ChevronLeft, ChevronRight, Columns, Copy, Eraser, Eye, FileJson, LoaderCircle, Lock, Pencil, Plus, RefreshCw, RotateCcw, Square, Trash2,
+  AlertTriangle, ChevronLeft, ChevronRight, Columns, Copy, Download, Eraser, Eye, FileJson, LoaderCircle, Lock, Pencil, Plus, RefreshCw, RotateCcw, Square, Trash2,
   type LucideIcon,
 } from 'lucide-react';
 import { useDatabaseStore } from '../store/databaseStore';
@@ -14,6 +14,8 @@ import { DocumentTreeView, type TreeEditing, type TreeFocus } from './DocumentTr
 import { DocumentFilterRow, newCondition, toConditions, type ConditionDraft } from './DocumentFilterRow';
 import { CellValueInspector, type InspectedCell } from './CellValueInspector';
 import { ColumnVisibilityPopover } from './ColumnVisibilityPopover';
+import { DocumentExportDialog } from './DocumentExportDialog';
+import { defaultFields } from '../utils/documentExport';
 import { PendingChanges } from './PendingChanges';
 import { DocumentEditor, type DocumentEditorTarget } from './DocumentEditor';
 import { DocumentConflictDialog } from './DocumentConflictDialog';
@@ -162,6 +164,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
   const [draft, setDraft] = useState<QueryDraft>({ filter: docQuery.filter, sort: docQuery.sort, projection: docQuery.projection });
   const [draftError, setDraftError] = useState<string | null>(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [pageInput, setPageInput] = useState('');
   const [sample, setSample] = useState<Sampled>(() => samplesByTab.get(tabId) ?? { status: 'idle' });
   const [conditions, setConditions] = useState<Conditions>(() => conditionsByTab.get(tabId) ?? noConditions());
@@ -918,6 +921,17 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
             title="Sample up to 1,000 documents again for the column badges and field names">
             <RefreshCw size={11} /><span>Resample</span>
           </button>
+        )}
+        {!unreadable && (
+          <button type="button" className={toolButton} onClick={() => setExportOpen(true)} disabled={!target}
+            title="Write every document this filter finds to a JSON, JSON Lines or CSV file">
+            <Download size={11} /><span>Export...</span>
+          </button>
+        )}
+        {exportOpen && target && (
+          <DocumentExportDialog connectionId={connectionId} db={db} collection={collection}
+            query={{ value: { filter: target.filter, sort: target.sort, projection: target.projection } }}
+            columns={columns} initialFields={defaultFields(columns, hiddenColumns)} onClose={() => setExportOpen(false)} />
         )}
         <div className="ml-auto flex items-center gap-2">
           {rows.length > 0 && <span className="tabular-nums">{`${first.toLocaleString('en-US')}–${(first + rows.length - 1).toLocaleString('en-US')}`}</span>}

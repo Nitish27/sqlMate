@@ -1,6 +1,6 @@
 use super::{DocumentDriver, Driver};
 use crate::core::document::{
-    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CollectionKind, CountRequest, DocChangeSet, DocPlan, EditResult, EditStatus, FindPage,
+    ActionPlan, ApplyReport, CollectionAction, CollectionInfo, CollectionKind, CountRequest, DocChangeSet, DocPlan, EditResult, EditStatus, ExportRequest, FindPage,
     FindRequest, Packed, SampleResult, ServerInfo, Topology,
 };
 use crate::core::mongo_actions::{self, Facts, Found, Plan, Step};
@@ -9,6 +9,8 @@ use crate::core::mongo_shell::{quote, shell_text};
 use crate::core::mongo_adapter::{check_database_name, is_timeout, is_unauthorized, ConsoleCursor, Session};
 use crate::core::mongo_console::{self, Run, Statement, BATCH};
 use crate::core::mongo_query::{self, Frames, DOCUMENTS_BUDGET};
+use crate::exporter::documents::DocumentWriter;
+use crate::exporter::table_export::PendingExport;
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use futures::TryStreamExt;
@@ -552,6 +554,34 @@ impl DocumentDriver for MongoDb {
             }
         }
         Ok(frames.finish())
+    }
+
+    async fn export(&self, request: &ExportRequest) -> Result<u64> {
+        check_names(&request.db, &request.collection)?;
+        let filter = mongo_query::unpack(&request.filter, "filter")?;
+        let sort = request.sort.as_ref().map(|sort| mongo_query::unpack(sort, "sort")).transpose()?;
+        let projection = request.projection.as_ref().map(|projection| mongo_query::unpack(projection, "projection")).transpose()?;
+        mongo_query::check_projection(projection.as_ref())?;
+        // Written beside the file and moved into place at the end: Stop or an error drops it.
+        let (pending, file) = PendingExport::create(&request.path)?;
+        let mut writer = DocumentWriter::new(request.format, &request.fields, std::io::BufWriter::new(file))?;
+        // No time limit, as the whole result is read; Stop ends the find through its comment. A
+        // sort without an index may need more memory than the server allows without disk.
+        let collection = self.raw(&request.db, &request.collection);
+        let mut find = collection.find(filter).comment(comment(request.query_id)).allow_disk_use(true);
+        if let Some(sort) = sort {
+            find = find.sort(sort);
+        }
+        if let Some(projection) = projection {
+            find = find.projection(projection);
+        }
+        let mut cursor = find.await.map_err(failed)?;
+        while let Some(doc) = cursor.try_next().await.map_err(failed)? {
+            writer.write(&doc)?;
+        }
+        let written = writer.finish()?;
+        pending.commit()?;
+        Ok(written)
     }
 
     async fn sample(&self, db: &str, collection: &str) -> Result<SampleResult> {
