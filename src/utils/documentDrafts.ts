@@ -2,6 +2,7 @@ import { BSON, Decimal128, Double, Int32, Long, ObjectId, UUID } from 'bson';
 import type { Binary } from 'bson';
 import { packDocument, shellText, typeTag, type BsonDocument, type TypeTag } from './bsonView.ts';
 import type { SampleResult, ViewCell } from './documentTabs.ts';
+import { isIndexName, mayHaveMoved } from './keyOrder.ts';
 import { parseDocumentText } from './mongoShell.ts';
 import type { ApplyReport } from './mongoWrites.ts';
 
@@ -140,22 +141,37 @@ export function changedPaths(edit: DocumentEdit | undefined): DraftPath[] {
 }
 
 /**
- * js-bson writes some values back differently from how the server sent them: a DBRef whose
- * collection holds a dot is split into db and collection, and an undefined value becomes null.
- * A change holding one would save, or guard on, other bytes than the user sees.
+ * Why a value would not be written back as the server sent it, or null. js-bson splits a DBRef whose collection holds
+ * a dot into db and collection, and turns an undefined value into null. An object lists names that are whole numbers
+ * first, so one holding such a name among others may have had another order. A change holding one would save, or
+ * guard on, other bytes than the user sees.
  */
-export function writesExactly(value: unknown): boolean {
-  if (value === undefined || bsonType(value) === 'DBRef') return false;
-  if (Array.isArray(value)) return value.every(writesExactly);
-  return !isPlainObject(value) || Object.values(value).every(writesExactly);
+export function inexactReason(value: unknown): string | null {
+  if (value === undefined || bsonType(value) === 'DBRef') return INEXACT;
+  if (Array.isArray(value)) return value.map(inexactReason).find(reason => reason !== null) ?? null;
+  if (!isPlainObject(value)) return null;
+  const names = Object.keys(value);
+  if (mayHaveMoved(names)) return movedText(names.find(isIndexName)!);
+  return Object.values(value).map(inexactReason).find(reason => reason !== null) ?? null;
 }
+
+export const writesExactly = (value: unknown) => inexactReason(value) === null;
 
 export const INEXACT = 'Values holding a DBRef or an undefined value cannot be edited here.';
 
+const movedText = (name: string) =>
+  `Objects that mix field names that are whole numbers, such as "${name}", with other fields cannot be saved or checked as a whole here yet: their field order may have changed. Edit the fields inside them one by one.`;
+
+function checkValues(values: readonly unknown[]) {
+  for (const value of values) {
+    const reason = inexactReason(value);
+    if (reason) throw new DraftError(reason);
+  }
+}
+
 function checkExact(changes: readonly DraftChange[]) {
   for (const change of changes) {
-    const values = change.op !== 'set' ? [change.original] : change.original ? [change.value, change.original.value] : [change.value];
-    if (!values.every(writesExactly)) throw new DraftError(INEXACT);
+    checkValues(change.op !== 'set' ? [change.original] : change.original ? [change.value, change.original.value] : [change.value]);
   }
 }
 
@@ -303,12 +319,12 @@ export function renameField(drafts: DocumentDrafts, target: DraftTarget, path: D
 let insertKeys = 0;
 
 export function insertDocument(drafts: DocumentDrafts, doc: BsonDocument): DocumentDrafts {
-  if (!writesExactly(doc)) throw new DraftError(INEXACT);
+  checkValues([doc]);
   return { ...drafts, inserts: [...drafts.inserts, { key: ++insertKeys, doc }] };
 }
 
 export function updateInsert(drafts: DocumentDrafts, key: number, doc: BsonDocument | null): DocumentDrafts {
-  if (doc !== null && !writesExactly(doc)) throw new DraftError(INEXACT);
+  if (doc !== null) checkValues([doc]);
   const inserts = doc === null
     ? drafts.inserts.filter(insert => insert.key !== key)
     : drafts.inserts.map(insert => (insert.key === key ? { key, doc } : insert));

@@ -108,7 +108,8 @@ test('constructors with or without new, and the shell forms mongosh accepts', ()
 });
 
 test('documents keep field order, quoted and numeric keys, comments and trailing commas', () => {
-  assert.deepEqual(value("{ b: 1, 'a.b': 'x', 3: true, \"$gt\": null, }"), { b: { $numberInt: '1' }, 'a.b': 'x', 3: true, $gt: null });
+  assert.deepEqual(value("{ 3: true, b: 1, 'a.b': 'x', \"$gt\": null, }"), { 3: true, b: { $numberInt: '1' }, 'a.b': 'x', $gt: null });
+  assert.deepEqual(Object.keys(parseValue("{ 3: true, 10: 1, b: 1, 'a.b': 'x' }") as object), ['3', '10', 'b', 'a.b']);
   assert.deepEqual(Object.keys(parseValue('{ b: 1, a: 2, b: 3 }') as object), ['b', 'a']);
   assert.deepEqual(value('{ b: 1, a: 2, b: 3 }'), { b: { $numberInt: '3' }, a: { $numberInt: '2' } });
   assert.deepEqual(value('{ // a comment\n  a: [1, /* two */ 2,], }'), { a: [{ $numberInt: '1' }, { $numberInt: '2' }] });
@@ -121,6 +122,10 @@ test('documents keep field order, quoted and numeric keys, comments and trailing
 test('values outside the grammar are refused with the reason and where', () => {
   const cases: [string, RegExp, number][] = [
     ['{ a: x }', /x is not defined\. SQLMate's console runs MongoDB shell statements/, 6],
+    // JavaScript puts names that are whole numbers first, so the typed order could not be kept.
+    ['{ name: 1, "2024": -1 }', /SQLMate cannot keep "2024" after "name": field names that are whole numbers always move to the front\./, 12],
+    ['{ 10: 1, 2: 1 }', /cannot keep "2" after "10"/, 10],
+    ['{ a: { total: 5, 2023: 2 } }', /cannot keep "2023" after "total"/, 18],
     ['{ a: undefined }', /undefined is not a value MongoDB stores/, 6],
     ['{ a: function () { return 1 } }', /Pass server-side JavaScript as a string/, 6],
     ['{ $where: () => true }', /Pass server-side JavaScript as a string/, 11],

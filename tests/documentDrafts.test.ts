@@ -257,6 +257,23 @@ test('the JSON editor text reads back as exactly the same BSON', () => {
   assert.ok(parseDocumentText('{ a: ').error);
 });
 
+test('objects whose field order JavaScript may have changed are not written or checked as a whole', () => {
+  // Loaded { stats: { total: 5, "2023": 2 } } arrives as { "2023": 2, total: 5 }: saving or guarding on it would use another order.
+  const doc = loaded({ _id: 1, stats: { total: 5, 2023: 2 }, years: { 2023: 1 }, list: [{ total: 5, 2023: 2 }], name: 'x' });
+  assert.equal(writesExactly(doc.stats), false);
+  assert.equal(writesExactly(doc.list), false, 'inside an array too');
+  assert.equal(writesExactly(doc.years), true, 'one field cannot move');
+  const target: DraftTarget = { id: packDocument({ _id: 1 }), shardKey: null, original: doc };
+  const moved = /field names that are whole numbers, such as "2023"/;
+  assert.throws(() => setValue(NO_DRAFTS, target, ['stats'], 'flat'), moved);
+  assert.throws(() => setValue(NO_DRAFTS, target, ['name'], { total: 1, 7: 2 }), /such as "7"/);
+  assert.throws(() => removeField(NO_DRAFTS, target, ['list']), moved);
+  assert.throws(() => insertDocument(NO_DRAFTS, cloneDocument(doc)), moved);
+  // The fields inside stay editable one by one, and so do the others.
+  assert.equal(draftCount(setValue(NO_DRAFTS, target, ['stats', 'total'], 6)), 1);
+  assert.equal(draftCount(setValue(NO_DRAFTS, target, ['name'], 'y')), 1);
+});
+
 test('values js-bson cannot write back exactly are not editable', () => {
   const withRef = loaded({ _id: 1, owner: new DBRef('app.users', ID), name: 'x' });
   assert.equal(writesExactly(withRef.owner), false);
