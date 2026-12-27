@@ -10,6 +10,10 @@ export function buildWebsiteRelease(release) {
     throw new Error("Invalid version tag");
   }
 
+  if (typeof release.published_at !== "string" || Number.isNaN(Date.parse(release.published_at))) {
+    throw new Error("Missing publish time");
+  }
+
   const version = release.tag_name.slice(1);
   const assetNames = [
     `SqlMate_${version}_universal.dmg`,
@@ -29,6 +33,11 @@ export function buildWebsiteRelease(release) {
   }).join("\n") + "\n";
 
   const url = (name) => `https://sqlmate.io/downloads/${name}`;
+  // Each asset was checked above; the site shows these sizes and checksums next to the links.
+  const file = (name) => {
+    const asset = release.assets.find((item) => item.name === name);
+    return { size: asset.size, sha256: asset.digest.slice(7).toLowerCase() };
+  };
   return {
     assetNames,
     checksums,
@@ -37,6 +46,12 @@ export function buildWebsiteRelease(release) {
       macos: url(assetNames[0]),
       windows: url(assetNames[1]),
       windowsMsi: url(assetNames[2]),
+      publishedAt: new Date(release.published_at).toISOString().replace(".000Z", "Z"),
+      files: {
+        macos: file(assetNames[0]),
+        windows: file(assetNames[1]),
+        windowsMsi: file(assetNames[2]),
+      },
     },
   };
 }
