@@ -8,6 +8,7 @@ import test from 'node:test';
 // unless a dark: variant keeps them for that theme.
 const themedComponents = [
   'src/components/ConnectionModal.tsx',
+  'src/components/ConnectionSelectorModal.tsx',
   'src/components/SshHostVerification.tsx',
 ];
 
@@ -16,6 +17,8 @@ const oneThemeOnly = [
   { rule: 'fixed grey', pattern: /\b(?:[a-z-]+:)*(?:text|border|ring|ring-offset)-(?:gray|slate|zinc|neutral)-\d{2,3}\b/g },
   { rule: 'pale tint without a light-theme colour', pattern: /(?<![\w:-])(?:(?!dark:)[a-z-]+:)*text-(?:red|green|emerald|amber|yellow|orange|rose|purple|blue|sky)-[1-4]00\b/g },
   { rule: 'white ring', pattern: /\b(?:[a-z-]+:)*ring-white\b/g },
+  // A faint white wash shows only on a dark surface; a stronger one on the accent fill is fine.
+  { rule: 'faint white wash', pattern: /\b(?:[a-z-]+:)*(?:bg|border)-white\/(?:[1-9]|1[0-5])\b/g },
 ];
 
 for (const file of themedComponents) {

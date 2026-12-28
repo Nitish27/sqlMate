@@ -23,6 +23,10 @@ export function assertNever(value: never): never {
 export const connectionUsesSql = (connections: ReadonlyArray<{ id: string; type?: ConnectionType }>, id: string) =>
   isSqlConnection(connections.find(connection => connection.id === id)?.type);
 
+/** The two letters on a connection's avatar. SQL Server takes MS, so MySQL keeps My. */
+export const connectionBadge = (type: ConnectionType = 'Postgres') =>
+  type === 'SqlServer' ? 'MS' : type === 'ClickHouse' ? 'Ch' : type.substring(0, 2);
+
 export const defaultConnectionPort = (type?: ConnectionType) => type === 'MongoDb' ? 27017 : type === 'Redis' ? 6379 : type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 
 export const CONNECTION_TYPES: ReadonlyArray<{

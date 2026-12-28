@@ -5,7 +5,7 @@ import { cn } from '../utils/cn';
 import { invoke } from '@tauri-apps/api/core';
 import { connectionErrorText, needsCredentialPrompt, sshSecretLabel, type CredentialStatus } from '../utils/connectionCredentials';
 import { connectionIdentity } from '../utils/connectionClarity';
-import { isFileConnection } from '../utils/connectionTypes';
+import { connectionBadge, isFileConnection } from '../utils/connectionTypes';
 
 export const ConnectionSelectorModal = () => {
   const { 
@@ -109,22 +109,22 @@ export const ConnectionSelectorModal = () => {
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
         >
           <div 
-            className="bg-[#2D2D2D] border border-[#444] rounded-xl shadow-2xl w-[min(500px,calc(100vw-2rem))] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+            className="bg-background border border-border-strong rounded-xl shadow-2xl w-[min(500px,calc(100vw-2rem))] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
             onKeyDown={onKeyDown}
           >
             {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#3c3c3c] bg-[#252525]">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-sidebar">
               <span className="text-sm font-semibold text-text-primary">Open Connection</span>
               <button 
                 onClick={() => setShowConnectionSelector(false)}
-                className="text-text-muted hover:text-white transition-colors"
+                className="text-text-muted hover:text-text-primary transition-colors"
               >
                 <X size={16} />
               </button>
             </div>
 
             {/* Search */}
-            <div className="p-3 bg-[#252525] border-b border-[#3c3c3c]">
+            <div className="p-3 bg-sidebar border-b border-border">
               <div className="relative">
                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
                 <input
@@ -133,20 +133,20 @@ export const ConnectionSelectorModal = () => {
                   placeholder="Search for connection..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full bg-[#1e1e1e] border border-accent/30 rounded-lg pl-10 pr-3 py-2 text-sm text-white focus:outline-none focus:border-accent transition-all placeholder:text-text-muted/50"
+                  className="w-full bg-background border border-accent/30 rounded-lg pl-10 pr-3 py-2 text-sm text-text-primary focus:outline-none focus:border-accent transition-all placeholder:text-text-muted/50"
                 />
               </div>
             </div>
 
             {/* Error message */}
             {error && (
-              <div className="mx-4 mt-2 p-2 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-[11px]">
+              <div className="mx-4 mt-2 p-2 bg-red-500/10 border border-red-500/30 rounded text-danger-text text-[11px]">
                 {error}
               </div>
             )}
 
             {/* Connection List */}
-            <div className="flex-1 max-h-[400px] overflow-y-auto bg-[#1e1e1e] p-1 custom-scrollbar">
+            <div className="flex-1 max-h-[400px] overflow-y-auto bg-background p-1 custom-scrollbar">
               {filteredConnections.length > 0 ? (
                 filteredConnections.map((conn, index) => {
                   const isActive = index === selectedIndex;
@@ -159,36 +159,36 @@ export const ConnectionSelectorModal = () => {
                       onMouseEnter={() => setSelectedIndex(index)}
                       className={cn(
                         "flex items-center gap-3 px-3 py-3 rounded-lg cursor-default transition-all duration-100 mx-1 mb-1",
-                        isActive ? "bg-accent text-white shadow-lg" : "hover:bg-[#2C2C2C] text-text-secondary"
+                        isActive ? "bg-accent text-white shadow-lg" : "hover:bg-hover text-text-secondary"
                       )}
                     >
                       {/* DB Type Avatar */}
                       <div className={cn(
                         "w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold uppercase",
-                        isActive ? "bg-white/20" : "bg-white/5 text-text-muted"
+                        isActive ? "bg-white/20" : "bg-surface-elevated text-text-muted"
                       )}>
                         {isConnecting ? (
                           <Loader2 size={16} className="animate-spin" />
                         ) : (
-                          conn.type === 'Postgres' ? 'Pg' : conn.type === 'MySql' ? 'Ms' : conn.type === 'DuckDb' ? 'Du' : conn.type === 'SqlServer' ? 'MS' : conn.type === 'ClickHouse' ? 'Ch' : 'Sl'
+                          connectionBadge(conn.type)
                         )}
                       </div>
 
                       <div className="flex-1 min-w-0">
                         <div className={cn(
                           "text-[13px] font-semibold truncate",
-                          isActive ? "text-white" : "text-text-primary"
+                          !isActive && "text-text-primary"
                         )}>
                           {conn.name} <span className={cn(
                             "text-[10px] ml-1 px-1 rounded",
-                            isActive ? "bg-white/20 text-white" : "bg-[#252525] text-green-500"
+                            isActive ? "bg-white/20" : "bg-sidebar text-success-text"
                           )}>
                             {connectionIdentity(conn).environment}
                           </span>
                         </div>
                         <div className={cn(
                           "text-[11px] truncate opacity-70",
-                          isActive ? "text-white" : "text-text-muted"
+                          !isActive && "text-text-muted"
                         )}>
                           {connectionIdentity(conn).target}
                         </div>
@@ -207,10 +207,10 @@ export const ConnectionSelectorModal = () => {
             </div>
 
             {/* Footer */}
-            <div className="px-4 py-3 bg-[#252525] border-t border-[#3c3c3c] flex justify-between items-center">
+            <div className="px-4 py-3 bg-sidebar border-t border-border flex justify-between items-center">
               <button 
                 onClick={() => setShowConnectionSelector(false)}
-                className="px-4 py-1.5 text-xs text-text-secondary hover:bg-[#333] rounded-md transition-all active:scale-95"
+                className="px-4 py-1.5 text-xs text-text-secondary hover:bg-hover rounded-md transition-all active:scale-95"
               >
                 Cancel
               </button>
@@ -218,7 +218,7 @@ export const ConnectionSelectorModal = () => {
               <div className="flex gap-2">
                 <button 
                   onClick={handleNew}
-                  className="px-4 py-1.5 text-xs text-text-primary bg-[#3c3c3c] hover:bg-[#444] border border-[#555] rounded-md transition-all active:scale-95 flex items-center gap-1.5"
+                  className="px-4 py-1.5 text-xs text-text-primary bg-surface-elevated hover:bg-hover border border-border-strong rounded-md transition-all active:scale-95 flex items-center gap-1.5"
                 >
                   New...
                 </button>
@@ -246,30 +246,30 @@ export const ConnectionSelectorModal = () => {
           }}
           className="fixed inset-0 bg-black/70 backdrop-blur-md z-[110] flex items-center justify-center animate-in fade-in duration-200"
         >
-          <div className="bg-[#1e1e1e] border border-[#333] rounded-xl shadow-2xl w-[min(400px,calc(100vw-2rem))] animate-in zoom-in-95 duration-200 overflow-hidden">
-            <div className="flex items-center justify-between p-4 border-b border-[#333] bg-[#252525]">
+          <div className="bg-background border border-border rounded-xl shadow-2xl w-[min(400px,calc(100vw-2rem))] animate-in zoom-in-95 duration-200 overflow-hidden">
+            <div className="flex items-center justify-between p-4 border-b border-border bg-sidebar">
               <div className="flex items-center gap-2 text-accent">
                 <Key size={16} />
-                <span className="text-sm font-bold text-white uppercase tracking-tight">Database Login</span>
+                <span className="text-sm font-bold text-text-primary uppercase tracking-tight">Database Login</span>
               </div>
               <button 
                 onClick={() => {
                   setPasswordPrompt({ visible: false, connection: null, password: '', sshPassword: '', remember: false });
                   setShowConnectionSelector(true);
                 }}
-                className="text-gray-400 hover:text-white transition-colors p-1 hover:bg-white/5 rounded"
+                className="text-text-muted hover:text-text-primary transition-colors p-1 hover:bg-hover rounded"
               >
                 <X size={18} />
               </button>
             </div>
             
             <div className="p-6 space-y-4">
-              <div className="flex items-center gap-3 p-3 bg-white/5 rounded-lg border border-white/5">
+              <div className="flex items-center gap-3 p-3 bg-sidebar rounded-lg border border-border">
                 <div className="w-10 h-10 rounded-lg bg-accent/20 flex items-center justify-center text-accent">
                   <Server size={20} />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white truncate">{passwordPrompt.connection.name}</div>
+                  <div className="text-sm font-semibold text-text-primary truncate">{passwordPrompt.connection.name}</div>
                   <div className="text-[11px] text-text-muted truncate">
                     {connectionIdentity(passwordPrompt.connection).environment} | {connectionIdentity(passwordPrompt.connection).target}
                   </div>
@@ -277,7 +277,7 @@ export const ConnectionSelectorModal = () => {
               </div>
 
               {error && (
-                <div className="p-2 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-[11px] animate-in shake-1">
+                <div className="p-2 bg-red-500/10 border border-red-500/30 rounded text-danger-text text-[11px] animate-in shake-1">
                   {error}
                 </div>
               )}
@@ -298,28 +298,28 @@ export const ConnectionSelectorModal = () => {
                       setShowConnectionSelector(true);
                     }
                   }}
-                  className="w-full bg-[#1e1e1e] border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none transition-all placeholder:text-text-muted/30"
+                  className="w-full bg-background border border-border-strong rounded-lg px-4 py-2.5 text-sm text-text-primary focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none transition-all placeholder:text-text-muted/30"
                 />
               </div>
               {sshSecretLabel(passwordPrompt.connection) && (
                 <label className="block space-y-1 text-[10px] font-bold text-text-muted uppercase tracking-wider">{sshSecretLabel(passwordPrompt.connection)}
-                  <input type="password" value={passwordPrompt.sshPassword} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, sshPassword: e.target.value }))} className="w-full bg-[#1e1e1e] border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white normal-case" />
+                  <input type="password" value={passwordPrompt.sshPassword} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, sshPassword: e.target.value }))} className="w-full bg-background border border-border-strong rounded-lg px-4 py-2.5 text-sm text-text-primary normal-case" />
                 </label>
               )}
               
               <div className="flex items-center gap-2 px-1">
-                <input type="checkbox" id="save-pw" checked={passwordPrompt.remember} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, remember: e.target.checked }))} className="rounded bg-[#333] border-white/10 text-accent focus:ring-0" />
+                <input type="checkbox" id="save-pw" checked={passwordPrompt.remember} onChange={(e) => setPasswordPrompt(prev => ({ ...prev, remember: e.target.checked }))} className="rounded bg-surface-elevated border-border-strong text-accent focus:ring-0" />
                 <label htmlFor="save-pw" className="text-[11px] text-text-muted hover:text-text-secondary cursor-pointer select-none">Remember password in keychain</label>
               </div>
             </div>
 
-            <div className="p-4 bg-[#252525] border-t border-[#333] flex justify-end gap-3">
+            <div className="p-4 bg-sidebar border-t border-border flex justify-end gap-3">
               <button 
                 onClick={() => {
                   setPasswordPrompt({ visible: false, connection: null, password: '', sshPassword: '', remember: false });
                   setShowConnectionSelector(true);
                 }}
-                className="px-4 py-1.5 text-xs text-text-secondary hover:bg-white/5 rounded-lg transition-colors"
+                className="px-4 py-1.5 text-xs text-text-secondary hover:bg-hover rounded-lg transition-colors"
                 disabled={connectingId !== null}
               >
                 Back

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  CONNECTION_TYPES, assertNever, connectionUsesSql, engineModel, isDocumentConnection, isKeyValueConnection, isSqlConnection,
+  CONNECTION_TYPES, assertNever, connectionBadge, connectionUsesSql, engineModel, isDocumentConnection, isKeyValueConnection, isSqlConnection,
 } from '../src/utils/connectionTypes.ts';
 
 test('every engine but Redis and MongoDB holds tables and runs SQL', () => {
@@ -40,4 +40,10 @@ test('only Redis holds keys and values, and only MongoDB holds documents', () =>
 
 test('an engine model nobody handles is an error', () => {
   assert.throws(() => assertNever('graph' as never), /Unhandled engine model: graph/);
+});
+
+test('each engine has its own two-letter badge', () => {
+  const badges = CONNECTION_TYPES.map(type => connectionBadge(type.id));
+  assert.deepEqual(badges, ['Po', 'My', 'Sq', 'Du', 'MS', 'Ch', 'Re', 'Mo']);
+  assert.equal(new Set(badges.map(badge => badge.toUpperCase())).size, badges.length, 'two engines share a badge');
 });

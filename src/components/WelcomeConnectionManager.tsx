@@ -6,7 +6,7 @@ import { parseRowDraftContext } from '../utils/rowDrafts';
 import { invoke } from '@tauri-apps/api/core';
 import { connectionErrorText, needsCredentialPrompt, needsKeyPassphrase, sshSecretLabel, type CredentialStatus } from '../utils/connectionCredentials';
 import { BulkConnectionImportDialog } from './BulkConnectionImportDialog';
-import { defaultConnectionPort, isFileConnection } from '../utils/connectionTypes';
+import { connectionBadge, defaultConnectionPort, isFileConnection } from '../utils/connectionTypes';
 
 export const WelcomeConnectionManager = () => {
   const { 
@@ -217,7 +217,7 @@ export const WelcomeConnectionManager = () => {
                   color: `var(--color-${conn.color || 'blue'}-500, #3b82f6)`
                 }}
               >
-                {conn.type === 'SqlServer' ? 'MS' : conn.type === 'ClickHouse' ? 'Ch' : conn.type.substring(0, 2)}
+                {connectionBadge(conn.type)}
               </div>
               
               <div className="flex-1 min-w-0">
