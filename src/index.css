@@ -132,6 +132,38 @@ body {
   }
 }
 
+/* Breadcrumb names stay on one line and end in an ellipsis. break-all makes a name's own
+   minimum one character, so the toolbar keeps the 2.5rem below for each name and no more. */
+.toolbar-breadcrumb-name {
+  display: -webkit-box;
+  min-width: 2.5rem;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+/* Widths are the toolbar's content box. The table goes first, because the active tab shows it.
+   The connection name goes next, because the rail, the colour dot and the tag identify the
+   connection; it stays in the button for screen readers. */
+@container (max-width: 1240px) {
+  .workspace-toolbar .toolbar-breadcrumb-table {
+    display: none;
+  }
+}
+
+@container (max-width: 1000px) {
+  .workspace-toolbar .toolbar-breadcrumb-connection-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
 .workspace-column-resizer {
   position: absolute;
   top: 0;

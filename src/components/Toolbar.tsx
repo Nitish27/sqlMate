@@ -264,20 +264,22 @@ export const Toolbar = ({
         <div className="flex h-8 min-w-0 max-w-full items-center rounded-md border border-border-strong bg-background px-1 text-[11px] font-medium shadow-sm">
           
           {/* Connection Switcher */}
-          <div ref={connDropdownRef} className="relative h-full flex items-center">
+          <div ref={connDropdownRef} className="relative flex h-full max-w-max flex-1 items-center">
             <button 
               onClick={() => {
                 setConnDropdownOpen(!connDropdownOpen);
               }}
               title={connectionDetails?.description || 'No connection selected'}
-              className={`flex min-w-0 items-center gap-1.5 px-2 py-1 h-full rounded hover:bg-surface transition-colors ${connDropdownOpen ? 'bg-surface' : ''}`}
+              className={`flex min-w-0 max-w-full items-center gap-1.5 px-2 py-1 h-full rounded hover:bg-surface transition-colors ${connDropdownOpen ? 'bg-surface' : ''}`}
             >
-              <div className={`w-2 h-2 rounded-full bg-${connection?.color || 'blue'}-500 shadow-[0_0_5px_rgba(0,122,204,0.5)]`} />
-              <span className={`uppercase tracking-tight font-bold ${connectionDetails?.environment === 'PRODUCTION' ? 'text-amber-400' : 'text-text-secondary'}`}>{connectionDetails?.environment || 'NO CONNECTION'}</span>
-              <span className="text-text-muted">|</span>
-              <div className="flex min-w-0 items-center gap-1 text-text-secondary">
-                <Server size={12} className="opacity-70" />
-                <span className="max-w-[120px] truncate">{connection?.name || 'No Connection'}</span>
+              <div className={`w-2 h-2 shrink-0 rounded-full bg-${connection?.color || 'blue'}-500 shadow-[0_0_5px_rgba(0,122,204,0.5)]`} />
+              <span className={`max-w-[6rem] shrink-0 truncate uppercase tracking-tight font-bold ${connectionDetails?.environment === 'PRODUCTION' ? 'text-amber-400' : 'text-text-secondary'}`}>{connectionDetails?.environment || 'NO CONNECTION'}</span>
+              <div className="toolbar-breadcrumb-connection-name flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 text-text-muted">|</span>
+                <div className="flex min-w-0 items-center gap-1 text-text-secondary">
+                  <Server size={12} className="shrink-0 opacity-70" />
+                  <span className="toolbar-breadcrumb-name max-w-[120px]">{connection?.name || 'No Connection'}</span>
+                </div>
               </div>
             </button>
 
@@ -323,7 +325,7 @@ export const Toolbar = ({
           
           {activeConnectionId && (
             <>
-              <ChevronRight size={12} className="text-text-muted mx-0.5 opacity-50" />
+              <ChevronRight size={12} className="shrink-0 text-text-muted mx-0.5 opacity-50" />
               <button
                 onClick={() => {
                   setConnDropdownOpen(false);
@@ -332,20 +334,20 @@ export const Toolbar = ({
                 disabled={readOnlyPreview}
                 aria-label={readOnlyPreview ? `Connected database: ${activeDatabase}` : 'Open database'}
                 title={readOnlyPreview ? 'This preview uses one database per profile' : 'Open Database (Cmd/Ctrl+K)'}
-                className="flex h-full min-w-0 items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="flex h-full items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Database size={12} className="shrink-0 opacity-70" />
-                <span className="max-w-[120px] truncate">{activeDatabase && connection?.type === 'Redis' ? databaseLabel(Number(activeDatabase)) : activeDatabase || 'Select database'}</span>
+                <span className="toolbar-breadcrumb-name max-w-[120px]">{activeDatabase && connection?.type === 'Redis' ? databaseLabel(Number(activeDatabase)) : activeDatabase || 'Select database'}</span>
               </button>
             </>
           )}
 
           {activeTable && (
             <>
-              <ChevronRight size={12} className="text-text-muted mx-0.5 opacity-50" />
-              <div className="flex min-w-0 items-center gap-1 px-2 py-1 h-full rounded text-accent">
-                <Layout size={12} />
-                <span className="max-w-[160px] truncate font-semibold tracking-wider" title={tableDisplayName(activeTable, connection?.type)}>{tableDisplayName(activeTable, connection?.type)}</span>
+              <ChevronRight size={12} className="toolbar-breadcrumb-table shrink-0 text-text-muted mx-0.5 opacity-50" />
+              <div className="toolbar-breadcrumb-table flex h-full max-w-max flex-1 items-center gap-1 px-2 py-1 rounded text-accent">
+                <Layout size={12} className="shrink-0" />
+                <span className="toolbar-breadcrumb-name max-w-[160px] font-semibold tracking-wider" title={tableDisplayName(activeTable, connection?.type)}>{tableDisplayName(activeTable, connection?.type)}</span>
               </div>
             </>
           )}
