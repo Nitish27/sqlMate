@@ -29,8 +29,8 @@ export const RecoveryBar = () => {
   };
 
   return (
-    <div className="shrink-0 border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
-      <button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="flex items-center gap-2 hover:text-amber-100">
+    <div className="shrink-0 border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-[11px] text-warning-text">
+      <button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="flex items-center gap-2 hover:underline">
         <AlertCircle size={13} />
         {current.length} table{current.length === 1 ? '' : 's'} with pending edits · Review before committing
         {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -46,7 +46,7 @@ export const RecoveryBar = () => {
           ))}
         </div>
       )}
-      {error && <div role="alert" className="pt-1 text-red-300">{error}</div>}
+      {error && <div role="alert" className="pt-1 text-danger-text">{error}</div>}
     </div>
   );
 };
