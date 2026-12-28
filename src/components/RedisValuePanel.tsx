@@ -6,7 +6,7 @@ import {
   MAX_VALUE_ROWS, applyDraftEdit, bytesKey, contentRows, draftChanges, draftItemId, draftProblem, formatSize, formatTtl,
   editableName, getKeyDraft, hexDump, keyTypeLabel, mergeContent, newKeyDraft, parseTtlInput, prettyJson, setKeyDraft, stringViews, valueText,
   type AddedItem, type Bytes, type DraftEdit, type DraftItem, type ItemEdit, type KeyContent, type KeyDraft, type KeyPlan,
-  type KeyRead, type KeyRow, type StringView,
+  type KeyRead, type KeyRow, type StringView, valueColumnWidth,
 } from '../utils/redisKeys';
 import { applyKeyChanges, isConflict, planKeyChanges, saveKeyDraft, wasCancelled } from '../utils/redisWrites';
 
@@ -131,7 +131,7 @@ const CollectionBody = ({ content, draft, editable, onEdit, footer }: {
               <tr>
                 {headers.map(header => (
                   <th key={header} className="truncate border-b border-border px-3 py-1.5 text-left font-semibold text-text-primary"
-                    style={header === 'Index' || header === 'ID' ? { width: 120 } : header === 'Score' ? { width: 140 } : undefined}>{header}</th>
+                    style={valueColumnWidth(header) ? { width: valueColumnWidth(header) } : undefined}>{header}</th>
                 ))}
                 {editable && <th className="border-b border-border" style={{ width: 56 }}><span className="sr-only">Actions</span></th>}
               </tr>
@@ -139,7 +139,7 @@ const CollectionBody = ({ content, draft, editable, onEdit, footer }: {
             <tbody>
               {content.kind === 'stream' ? streamRows.map(entry => (
                 <tr key={entry.id} className="border-b border-border align-top text-text-secondary hover:bg-accent/5">
-                  <td className="px-3 py-1 font-mono">{entry.id}</td>
+                  <td className="truncate px-3 py-1 font-mono" title={entry.id}>{entry.id}</td>
                   <td className="px-3 py-1"><ValueCell value={entry.fields.map(([field, value]) => `${valueText(field)}=${valueText(value)}`).join('\n')} /></td>
                 </tr>
               )) : items.map(item => {

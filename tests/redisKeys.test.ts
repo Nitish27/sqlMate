@@ -5,7 +5,7 @@ import {
   moveKeySelection, prettyJson, selectKey, stringViews, valueText,
   applyDraftEdit, draftChanges, draftProblem, keyDraftChangeCount, newKeyDraft, setKeyDraft,
   deleteReview, newKeyAction, parseTtlInput, editableName, redisOperationDatabase,
-  type DraftItem, type KeyDraft,
+  type DraftItem, type KeyDraft, valueColumnWidth,
 } from '../src/utils/redisKeys.ts';
 
 test('text bytes show as they are', () => {
@@ -305,4 +305,12 @@ test('a Redis review names the database the operation targets', () => {
   assert.equal(redisOperationDatabase({ kind: 'sql', payload: 'SELECT 1' }), null);
   assert.equal(redisOperationDatabase({ kind: 'key_action', payload: { db: -1 } }), null);
   assert.equal(redisOperationDatabase({ kind: 'key_action', payload: { db: '3' } }), null);
+});
+
+test('a stream entry ID fits its column on one line', () => {
+  // text-xs monospace: 12px with a 0.6em advance, plus 12px of padding on each side.
+  const idWidth = (id: string) => id.length * 12 * 0.6 + 24;
+  assert.ok(valueColumnWidth('ID')! >= idWidth('1798488282646-12'), 'the ID column is too narrow');
+  assert.equal(valueColumnWidth('Index'), 120);
+  assert.equal(valueColumnWidth('Value'), undefined);
 });

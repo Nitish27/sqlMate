@@ -116,6 +116,11 @@ export const KEY_TYPES = [
   { value: 'stream', label: 'Stream' },
 ] as const;
 
+/** Fixed widths in the value panel; other columns share what is left. A stream ID such as
+ * 1798488282646-12 stays on one line. */
+export const valueColumnWidth = (header: string): number | undefined =>
+  ({ ID: 176, Index: 120, Score: 140 } as Record<string, number>)[header];
+
 export const keyTypeLabel = (kind: string) => KEY_TYPES.find(type => type.value === kind)?.label ?? kind;
 
 export function formatTtl(ms: number | null): string {
