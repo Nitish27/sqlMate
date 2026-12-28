@@ -1,5 +1,7 @@
 # Fictional Shop Demo
 
+For the sqlmate.io screenshots, use the Larkspur Cycles fixture in [larkspur/](larkspur/README.md) instead. It covers PostgreSQL, Redis, MongoDB and DuckDB, and matches the website.
+
 This isolated Docker fixture provides two PostgreSQL databases for safe sqlMate screenshots. All names, emails, and records are fictional. It does not connect to or copy any real database. The server is reachable only from this computer on `127.0.0.1:15433`, and its data lives in container tmpfs. Stopping the container discards it.
 
 ## Start

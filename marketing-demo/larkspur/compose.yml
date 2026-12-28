@@ -1,0 +1,81 @@
+# Larkspur Cycles: a fictional bike shop, for sqlMate screenshots. See README.md.
+# Every port listens on 127.0.0.1 only, and all data lives in memory: stopping the fixture discards it.
+# The passwords are public demo values. Never reuse them.
+name: sqlmate-larkspur
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: larkspur_setup
+      POSTGRES_PASSWORD: disposable-setup-only
+      POSTGRES_DB: larkspur_bootstrap
+    ports:
+      - "127.0.0.1:15434:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./postgres/common.sql:/larkspur/common.sql:ro
+      - ./postgres/staging.sql:/larkspur/staging.sql:ro
+      - ./postgres/production.sql:/larkspur/production.sql:ro
+    healthcheck:
+      # Over TCP, so the server that runs init.sql (socket only) never counts as ready.
+      test: ["CMD-SHELL", "PGPASSWORD=larkspur-demo-only psql -h 127.0.0.1 -U larkspur -d larkspur_production -tAc 'SELECT 1 FROM orders LIMIT 1' | grep -q 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["sh", "/larkspur/seed.sh"]
+    ports:
+      - "127.0.0.1:16390:6379"
+    tmpfs:
+      - /data
+    volumes:
+      - ./redis/seed.sh:/larkspur/seed.sh:ro
+    healthcheck:
+      # seed.sh sets rank:spring's expiry last. ($$ is a literal $ in compose files.)
+      test: ["CMD-SHELL", "redis-cli -a larkspur-demo-only --no-auth-warning TTL rank:spring | grep -qE '^[1-9][0-9]*$$'"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  mongodb:
+    image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: larkspur
+      MONGO_INITDB_ROOT_PASSWORD: larkspur-demo-only
+    ports:
+      - "127.0.0.1:27018:27017"
+    tmpfs:
+      - /data/db
+      - /data/configdb
+    volumes:
+      - ./mongodb/seed.js:/docker-entrypoint-initdb.d/seed.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "-u", "larkspur", "-p", "larkspur-demo-only", "--authenticationDatabase", "admin",
+             "--eval", "quit(db.getSiblingDB('catalog').bikes.countDocuments() === 10 ? 0 : 1)"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # For the SSH host-key prompt. A new host key is made each time the fixture starts.
+  ssh:
+    build: ./ssh
+    ports:
+      - "127.0.0.1:12223:22"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Not started by `up`: duckdb/build.sh and check.sh run it to write and read sales_2026.duckdb.
+  duckdb:
+    build: ./duckdb
+    profiles: ["tools"]
+    working_dir: /work
+    volumes:
+      - ./duckdb:/work

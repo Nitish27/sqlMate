@@ -1,0 +1,3 @@
+# Written by duckdb/build.sh.
+duckdb/sales_2026.duckdb
+duckdb/sales_2026.duckdb.wal
