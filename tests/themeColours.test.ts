@@ -9,6 +9,7 @@ import test from 'node:test';
 const themedComponents = [
   'src/components/ConnectionModal.tsx',
   'src/components/ConnectionSelectorModal.tsx',
+  'src/components/ExportModal.tsx',
   'src/components/SshHostVerification.tsx',
 ];
 
