@@ -137,7 +137,7 @@ export function DataCompareDialog({ onClose }: { onClose: () => void }) {
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-[2px]" />
-      <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] flex h-[min(850px,calc(100vh-32px))] w-[min(1160px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl">
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] flex h-[min(850px,calc(100vh-32px))] w-[min(1160px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl focus:outline-none">
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-5 py-4">
           <div className="flex items-start gap-3"><span className="rounded-lg border border-accent/25 bg-accent/10 p-2 text-accent"><GitCompare size={18} /></span><div>
             <Dialog.Title className="text-base font-semibold">Data Compare</Dialog.Title>

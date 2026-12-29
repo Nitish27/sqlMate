@@ -37,7 +37,7 @@ export function QueryParametersDialog({ sql, names, connectionLabel, onCancel, o
     <Dialog.Root open onOpenChange={open => { if (!open) onCancel(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/70" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] w-[min(520px,calc(100vw-32px))] max-h-[min(80vh,720px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-sidebar p-5 shadow-2xl text-text-primary">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] w-[min(520px,calc(100vw-32px))] max-h-[min(80vh,720px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-sidebar p-5 shadow-2xl text-text-primary focus:outline-none">
           <div className="flex items-start justify-between gap-4">
             <div>
               <Dialog.Title className="text-base font-semibold">Run with parameters</Dialog.Title>

@@ -76,7 +76,7 @@ export const RedisNewKeyDialog = ({ open, connectionId, db, onOpenChange, onCrea
     <Dialog.Root open={open} onOpenChange={changed => { if (!creating) onOpenChange(changed); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-text-primary shadow-2xl"
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-text-primary shadow-2xl focus:outline-none"
           onOpenAutoFocus={event => { event.preventDefault(); nameRef.current?.focus(); }}
           onInteractOutside={event => event.preventDefault()}>
           <header className="flex items-start gap-3 border-b border-border px-5 py-4">
