@@ -104,7 +104,7 @@ export const DocumentValueInput = ({ value, type: startType, label, onCommit, on
         {EDITABLE_TYPES.map(option => <option key={option} value={option}>{option}</option>)}
       </select>
       {error && (
-        <span role="alert" className="absolute left-0 top-full z-40 mt-0.5 max-w-[320px] rounded border border-red-500/40 bg-surface-elevated px-1.5 py-0.5 text-[10px] text-red-400 shadow">
+        <span role="alert" className="absolute left-0 top-full z-40 mt-0.5 max-w-[320px] rounded border border-red-500/40 bg-surface-elevated px-1.5 py-0.5 text-[10px] text-danger-text shadow">
           {error} Esc cancels.
         </span>
       )}

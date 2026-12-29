@@ -21,10 +21,10 @@ interface Result {
 }
 
 const tone: Record<ComparedRow['status'], string> = {
-  changed: 'text-orange-300 bg-orange-400/10 border-orange-400/25',
-  unchanged: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/25',
-  'source-only': 'text-amber-300 bg-amber-400/10 border-amber-400/25',
-  'target-only': 'text-sky-300 bg-sky-400/10 border-sky-400/25',
+  changed: 'text-orange-700 dark:text-orange-300 bg-orange-400/10 border-orange-400/25',
+  unchanged: 'text-success-text bg-emerald-400/10 border-emerald-400/25',
+  'source-only': 'text-warning-text bg-amber-400/10 border-amber-400/25',
+  'target-only': 'text-sky-700 dark:text-sky-300 bg-sky-400/10 border-sky-400/25',
   'not-checked': 'text-text-secondary bg-surface border-border-strong',
 };
 
@@ -182,12 +182,12 @@ export function DataCompareDialog({ onClose }: { onClose: () => void }) {
               </div>
             </fieldset>
           ) : selectedTable && <p className="text-xs text-text-muted">Range filters require a single-column integer primary key.</p>}
-          {snapshots && !tables.length && <p className="text-xs text-amber-300">No common table has matching column definitions, supported scalar types, and a declared primary key.</p>}
+          {snapshots && !tables.length && <p className="text-xs text-warning-text">No common table has matching column definitions, supported scalar types, and a declared primary key.</p>}
         </div>
-        {error && <p role="alert" className="mx-5 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+        {error && <p role="alert" className="mx-5 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-danger-text">{error}</p>}
         {!result ? <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-text-muted">{loading ? <Loader2 size={30} className="animate-spin text-accent" /> : <Database size={30} className="text-accent/70" />}<p className="text-sm">{loading ? 'Reading bounded samples...' : snapshots ? 'Choose an eligible table to compare.' : 'Open two same-engine connections, then load their tables.'}</p><p className="max-w-md text-xs">Only the first selected number of rows on each side are checked. Values can change while the two connections are read.</p></div> : <>
           <div className="shrink-0 border-b border-border px-5 py-3 text-xs text-text-secondary">
-            <div className="flex flex-wrap items-center justify-between gap-2"><span><strong className="text-text-primary">{sourceConnection?.name}</strong> / {result.source.database} → <strong className="text-text-primary">{targetConnection?.name}</strong> / {result.target.database}</span><span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase text-emerald-300">Read-only</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><span><strong className="text-text-primary">{sourceConnection?.name}</strong> / {result.source.database} → <strong className="text-text-primary">{targetConnection?.name}</strong> / {result.target.database}</span><span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase text-success-text">Read-only</span></div>
             {result.range && <p className="mt-2 break-all text-xs text-text-secondary">
               Range: <code>{result.range.column} ({result.range.lower ?? 'no minimum'} to {result.range.upper ?? 'no maximum'}, inclusive)</code>
             </p>}

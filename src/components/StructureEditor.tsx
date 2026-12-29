@@ -309,7 +309,7 @@ export function StructureEditor({ tabId, connectionId, tableName, database, engi
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-border bg-surface text-text-secondary">
-                    <th className="w-10 px-2 py-2 text-center font-medium"><Key size={12} className="inline text-[#eab308]" aria-label="Primary key" /></th>
+                    <th className="w-10 px-2 py-2 text-center font-medium"><Key size={12} className="inline text-warning-text" aria-label="Primary key" /></th>
                     <th className="px-2 py-2 font-medium">Name</th>
                     <th className="px-2 py-2 font-medium">Type</th>
                     <th className="w-12 px-2 py-2 text-center font-medium">Null</th>

@@ -137,7 +137,7 @@ export const RedisNewKeyDialog = ({ open, connectionId, db, onOpenChange, onCrea
                 className={`${inputClass} mt-1`} />
               <span id={`${id}-ttl`} className="mt-1 block font-normal text-text-muted">Empty: the key does not expire.</span>
             </label>
-            {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+            {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
             <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
           </form>
           <footer className="flex justify-end gap-2 border-t border-border px-5 py-3">

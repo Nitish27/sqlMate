@@ -207,7 +207,7 @@ const StringValue = ({ content, editable, edited, onEdit }: {
         {edited !== null && <span className="ml-auto text-[11px] text-warning-text">Edited</span>}
       </div>
       {(content.truncated || body.truncated) && (
-        <p role="status" className="border-b border-border px-3 py-1.5 text-[11px] text-amber-200">
+        <p role="status" className="border-b border-border px-3 py-1.5 text-[11px] text-warning-text">
           {body.truncated ? 'Hex shows the first 64 KB. ' : ''}
           {content.truncated ? `Showing the first ${formatSize('string', STRING_LIMIT)} of ${formatSize('string', content.length)}.` : ''}
         </p>
@@ -532,7 +532,7 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
             <button type="button" className={smallButton} disabled={headerBusy} onClick={() => setHeaderMode('view')}>Cancel</button>
           </div>
         )}
-        {headerError && <p role="alert" className="mt-1.5 text-[11px] text-red-300">{headerError}</p>}
+        {headerError && <p role="alert" className="mt-1.5 text-[11px] text-danger-text">{headerError}</p>}
         {headerMode === 'view' && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             <span title={actionReason ?? undefined}><button type="button" disabled={!!actionReason} className={smallButton} onClick={() => openHeader('ttl')}><Timer size={11} />Set TTL</button></span>
@@ -545,7 +545,7 @@ export const RedisValuePanel = ({ tabId, connectionId, db, row, refresh, readOnl
       {draft && (
         <div className="flex h-56 shrink-0 flex-col">
           {saveError?.conflict && (
-            <div role="alert" className="flex items-center gap-2 border-t border-red-500/40 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-300">
+            <div role="alert" className="flex items-center gap-2 border-t border-red-500/40 bg-red-500/10 px-3 py-1.5 text-[11px] text-danger-text">
               <span className="min-w-0 flex-1">{saveError.message.replace(/^Error: /, '')} Your changes are kept.</span>
               <button type="button" className={smallButton} onClick={() => { discard(); void load(null); }}>Reload and discard changes</button>
             </div>

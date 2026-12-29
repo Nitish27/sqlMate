@@ -23,9 +23,9 @@ export const WelcomeSidebar = ({ onCheckForUpdates, isCheckingForUpdates }: Welc
 
       {/* Social Links */}
       {/* <div className="flex gap-4 text-text-muted mb-10">
-        <button className="hover:text-[#1DA1F2] transition-colors"><Twitter size={14} /></button>
-        <button className="hover:text-white transition-colors"><Github size={14} /></button>
-        <button className="hover:text-[#4267B2] transition-colors"><Facebook size={14} /></button>
+        <button className="hover:text-text-primary transition-colors"><Twitter size={14} /></button>
+        <button className="hover:text-text-primary transition-colors"><Github size={14} /></button>
+        <button className="hover:text-text-primary transition-colors"><Facebook size={14} /></button>
       </div> */}
 
       <button

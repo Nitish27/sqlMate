@@ -342,9 +342,9 @@ export const DataTable = ({
                 <span className="truncate">{name}</span>
                 <span className={`transition-opacity flex-shrink-0 ${isSorted ? 'opacity-100' : 'opacity-0 group-hover:opacity-50'}`}>
                   {isSorted && sortDirection === 'DESC' ? (
-                    <ChevronDown size={14} className="text-[#007acc]" />
+                    <ChevronDown size={14} className="text-accent" />
                   ) : (
-                    <ChevronUp size={14} className={isSorted ? 'text-[#007acc]' : 'text-[#666]'} />
+                    <ChevronUp size={14} className={isSorted ? 'text-accent' : 'text-text-muted'} />
                   )}
                 </span>
               </div>

@@ -94,7 +94,7 @@ export const NewCollectionDialog = ({ open, connectionId, databases, database, o
               <input ref={nameRef} value={name} onChange={event => setName(event.target.value)} spellCheck={false} autoComplete="off"
                 placeholder="orders" className={`${inputClass} mt-1`} />
             </label>
-            {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+            {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
             <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
           </form>
           <footer className="flex justify-end gap-2 border-t border-border px-5 py-3">

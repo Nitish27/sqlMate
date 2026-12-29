@@ -232,16 +232,16 @@ export const ImportDialog = () => {
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center animate-in fade-in duration-200">
-      <div className="bg-[#1e1e1e] border border-[#333] rounded-xl shadow-2xl w-[600px] max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+      <div className="bg-background border border-border rounded-xl shadow-2xl w-[600px] max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
         
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[#333]">
+        <div className="flex items-center justify-between p-4 border-b border-border">
           <div className="flex items-center gap-2">
             <div className="p-2 bg-accent/10 rounded-lg">
               <Upload size={18} className="text-accent" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white">Import Data</h2>
+              <h2 className="text-sm font-semibold text-text-primary">Import Data</h2>
               <p className="text-[11px] text-text-muted">Import CSV or SQL dump into {databaseName}</p>
             </div>
           </div>
@@ -249,7 +249,7 @@ export const ImportDialog = () => {
             onClick={() => { if (!loading) setShowImportDialog(false); }}
             disabled={loading}
             aria-label="Close import dialog"
-            className="p-1.5 hover:bg-[#2a2a2a] rounded-md text-text-muted hover:text-white transition-colors"
+            className="p-1.5 hover:bg-hover rounded-md text-text-muted hover:text-text-primary transition-colors"
           >
             <X size={18} />
           </button>
@@ -261,13 +261,13 @@ export const ImportDialog = () => {
             <div className="space-y-6 flex flex-col items-center justify-center py-10">
               <button type="button"
                 onClick={handleSelectFile}
-                className="w-full max-w-sm aspect-video border-2 border-dashed border-[#333] hover:border-accent/50 hover:bg-accent/5 rounded-xl flex flex-col items-center justify-center gap-4 cursor-pointer transition-all group"
+                className="w-full max-w-sm aspect-video border-2 border-dashed border-border hover:border-accent/50 hover:bg-accent/5 rounded-xl flex flex-col items-center justify-center gap-4 cursor-pointer transition-all group"
               >
-                <div className="p-4 bg-[#252525] rounded-full group-hover:scale-110 transition-transform">
+                <div className="p-4 bg-sidebar rounded-full group-hover:scale-110 transition-transform">
                   <Upload size={32} className="text-text-muted group-hover:text-accent" />
                 </div>
                 <div className="text-center">
-                  <p className="text-sm font-medium text-white">Choose a file to import</p>
+                  <p className="text-sm font-medium text-text-primary">Choose a file to import</p>
                   <p className="text-[12px] text-text-muted mt-1">CSV or SQL files are supported</p>
                 </div>
               </button>
@@ -286,11 +286,11 @@ export const ImportDialog = () => {
 
           {step === 'config' && (
             <div className="space-y-6">
-              <div className="p-3 bg-[#252525] border border-[#333] rounded-lg">
+              <div className="p-3 bg-sidebar border border-border rounded-lg">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <FileText size={14} className="text-accent" />
-                    <span className="text-[12px] font-medium text-white truncate max-w-[400px]">{filePath?.split('/').pop()}</span>
+                    <span className="text-[12px] font-medium text-text-primary truncate max-w-[400px]">{filePath?.split('/').pop()}</span>
                   </div>
                   <button onClick={() => { resetReview(); setStep('selection'); }} className="text-[11px] text-accent hover:underline">Change</button>
                 </div>
@@ -307,7 +307,7 @@ export const ImportDialog = () => {
                         onChange={e => { resetReview(); setCsvOptions({...csvOptions, tableName: e.target.value}); }}
                         list="csv-target-tables"
                         placeholder="Select an existing table"
-                        className="w-full bg-[#252525] border border-[#333] rounded px-3 py-2 text-sm text-white focus:border-accent focus:outline-none placeholder:text-[#555]"
+                        className="w-full bg-sidebar border border-border rounded px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none placeholder:text-text-muted"
                       />
                       <datalist id="csv-target-tables">{knownTables.map(name => <option key={name} value={name} />)}</datalist>
                     </div>
@@ -317,7 +317,7 @@ export const ImportDialog = () => {
                         id="createTable"
                         checked={csvOptions.createTable}
                         onChange={e => { resetReview(); setCsvOptions({...csvOptions, createTable: e.target.checked}); }}
-                        className="rounded border-[#333] bg-[#252525] text-accent"
+                        className="rounded border-border bg-sidebar text-accent"
                       />
                       <label htmlFor="createTable" className="text-xs text-text-secondary">Create table if it doesn't exist (TEXT columns)</label>
                     </div>
@@ -329,7 +329,7 @@ export const ImportDialog = () => {
                       <select 
                         value={csvOptions.delimiter}
                         onChange={e => { resetReview(); setCsvOptions({...csvOptions, delimiter: e.target.value}); }}
-                        className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:outline-none"
+                        className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:outline-none"
                       >
                         <option value=",">Comma (,)</option>
                         <option value=";">Semicolon (;)</option>
@@ -343,7 +343,7 @@ export const ImportDialog = () => {
                         id="hasHeader"
                         checked={csvOptions.hasHeader}
                         onChange={e => { resetReview(); setCsvOptions({...csvOptions, hasHeader: e.target.checked}); }}
-                        className="rounded border-[#333] bg-[#252525] text-accent"
+                        className="rounded border-border bg-sidebar text-accent"
                       />
                       <label htmlFor="hasHeader" className="text-xs text-text-secondary">First row is header</label>
                     </div>
@@ -351,7 +351,7 @@ export const ImportDialog = () => {
                       <label htmlFor="skipCsvRows" className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Skip data rows</label>
                       <input id="skipCsvRows" type="number" min="0" max="1000000" value={csvOptions.skipRows}
                         onChange={e => { resetReview(); setCsvOptions({...csvOptions, skipRows: Math.max(0, Math.floor(Number(e.target.value) || 0))}); }}
-                        className="w-full bg-[#252525] border border-[#333] rounded px-3 py-2 text-sm text-white focus:border-accent focus:outline-none" />
+                        className="w-full bg-sidebar border border-border rounded px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none" />
                     </div>
                   </div>
                 </div>
@@ -364,7 +364,7 @@ export const ImportDialog = () => {
                         id="singleTransaction"
                         checked={sqlOptions.singleTransaction}
                         onChange={e => setSqlOptions({...sqlOptions, singleTransaction: e.target.checked})}
-                        className="rounded border-[#333] bg-[#252525] text-accent"
+                        className="rounded border-border bg-sidebar text-accent"
                       />
                       <label htmlFor="singleTransaction" className="text-xs text-text-secondary">Import everything or nothing (single transaction)</label>
                     </div>
@@ -376,29 +376,29 @@ export const ImportDialog = () => {
                       checked={singleTransaction || sqlOptions.stopOnError}
                       disabled={singleTransaction}
                       onChange={e => setSqlOptions({...sqlOptions, stopOnError: e.target.checked})}
-                      className="rounded border-[#333] bg-[#252525] text-accent disabled:opacity-50"
+                      className="rounded border-border bg-sidebar text-accent disabled:opacity-50"
                     />
                     <label htmlFor="stopOnError" className="text-xs text-text-secondary">Stop at the first error</label>
                   </div>
-                  <p className="text-[11px] text-text-muted bg-[#252525] p-3 rounded border border-[#333]">
+                  <p className="text-[11px] text-text-muted bg-sidebar p-3 rounded border border-border">
                     Every statement in this file will run on {databaseName}. A file that contains USE or CREATE DATABASE can also change other databases, so import only files you trust.
                     {!supportsTransaction && ' MySQL saves each statement as it runs, so an import that fails partway stays partly applied.'}
                   </p>
                 </div>
               )}
-              {error && <p role="alert" className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg p-3">{error}</p>}
+              {error && <p role="alert" className="text-xs text-danger-text bg-red-500/10 border border-red-500/20 rounded-lg p-3">{error}</p>}
             </div>
           )}
 
           {step === 'review' && csvPreview && (
             <div className="space-y-5">
               <div className="rounded-lg border border-accent/30 bg-accent/10 p-3 text-xs text-text-secondary">
-                <strong className="text-white">Review before import</strong>
+                <strong className="text-text-primary">Review before import</strong>
                 <p className="mt-1">{csvPreview.total_rows.toLocaleString()} rows from {filePath?.split('/').pop()} into {databaseName}.{csvOptions.tableName.trim()}.</p>
                 <p className="mt-1">Rows are inserted in one transaction. A row error rolls them back. Creating a new table may leave an empty table if import fails.</p>
               </div>
               <div>
-                <h3 className="text-xs font-semibold text-white mb-2">Column mapping</h3>
+                <h3 className="text-xs font-semibold text-text-primary mb-2">Column mapping</h3>
                 <div className="space-y-2 max-h-48 overflow-y-auto">
                   {csvPreview.columns.map((column, index) => {
                     const key = csvPreview.source_keys[index];
@@ -415,7 +415,7 @@ export const ImportDialog = () => {
                               return next;
                             });
                           }}
-                          className="w-full bg-[#252525] border border-[#444] rounded px-2 py-1.5 text-white">
+                          className="w-full bg-sidebar border border-border-strong rounded px-2 py-1.5 text-text-primary">
                           <option value="">Skip column</option>
                           {targetColumns.map(target => <option key={target} value={target}>{target}</option>)}
                         </select>
@@ -431,23 +431,23 @@ export const ImportDialog = () => {
                             });
                           }}
                           placeholder="Skip column"
-                          className="w-full bg-[#252525] border border-[#444] rounded px-2 py-1.5 text-white" />
+                          className="w-full bg-sidebar border border-border-strong rounded px-2 py-1.5 text-text-primary" />
                       )}
                     </div>;
                   })}
                 </div>
-                {!mappingValid && <p role="alert" className="text-amber-400 text-[11px] mt-2">Map at least one column and use each destination only once.</p>}
+                {!mappingValid && <p role="alert" className="text-warning-text text-[11px] mt-2">Map at least one column and use each destination only once.</p>}
               </div>
               <div>
-                <h3 className="text-xs font-semibold text-white mb-2">First {csvPreview.rows.length} rows</h3>
-                <div className="overflow-auto max-h-52 rounded-lg border border-[#333]">
+                <h3 className="text-xs font-semibold text-text-primary mb-2">First {csvPreview.rows.length} rows</h3>
+                <div className="overflow-auto max-h-52 rounded-lg border border-border">
                   <table className="min-w-full text-xs text-left whitespace-nowrap">
-                    <thead className="bg-[#292929] text-text-secondary"><tr>{csvPreview.columns.map((column, index) => <th key={index} className="px-3 py-2 font-medium">{column}</th>)}</tr></thead>
-                    <tbody>{csvPreview.rows.map((row, rowIndex) => <tr key={rowIndex} className="border-t border-[#333] text-text-secondary">{row.map((value, columnIndex) => <td key={columnIndex} className="px-3 py-2 max-w-48 truncate" title={maskedPreviewColumns[columnIndex] ? undefined : value}>{maskedPreviewColumns[columnIndex] ? 'Hidden' : value}</td>)}</tr>)}</tbody>
+                    <thead className="bg-sidebar text-text-secondary"><tr>{csvPreview.columns.map((column, index) => <th key={index} className="px-3 py-2 font-medium">{column}</th>)}</tr></thead>
+                    <tbody>{csvPreview.rows.map((row, rowIndex) => <tr key={rowIndex} className="border-t border-border text-text-secondary">{row.map((value, columnIndex) => <td key={columnIndex} className="px-3 py-2 max-w-48 truncate" title={maskedPreviewColumns[columnIndex] ? undefined : value}>{maskedPreviewColumns[columnIndex] ? 'Hidden' : value}</td>)}</tr>)}</tbody>
                   </table>
                 </div>
               </div>
-              {error && <p role="alert" className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg p-3">{error}</p>}
+              {error && <p role="alert" className="text-xs text-danger-text bg-red-500/10 border border-red-500/20 rounded-lg p-3">{error}</p>}
             </div>
           )}
 
@@ -455,11 +455,11 @@ export const ImportDialog = () => {
             <div className="space-y-8 py-4">
               <div className="flex flex-col items-center gap-4">
                 {progress?.status === 'complete' ? (
-                  <div className="w-12 h-12 bg-green-500/10 border border-green-500/20 rounded-full flex items-center justify-center text-green-500">
+                  <div className="w-12 h-12 bg-green-500/10 border border-green-500/20 rounded-full flex items-center justify-center text-success-text">
                     <Check size={28} />
                   </div>
                 ) : progress?.status === 'error' ? (
-                  <div className="w-12 h-12 bg-red-500/10 border border-red-500/20 rounded-full flex items-center justify-center text-red-500">
+                  <div className="w-12 h-12 bg-red-500/10 border border-red-500/20 rounded-full flex items-center justify-center text-danger-text">
                     <AlertCircle size={28} />
                   </div>
                 ) : (
@@ -467,7 +467,7 @@ export const ImportDialog = () => {
                 )}
                 
                 <div className="text-center">
-                  <h3 className="text-lg font-semibold text-white">
+                  <h3 className="text-lg font-semibold text-text-primary">
                     {progress?.status === 'complete' ? 'Import Successful' : 
                      progress?.status === 'error' ? 'Import Failed' : 'Importing Data...'}
                   </h3>
@@ -485,7 +485,7 @@ export const ImportDialog = () => {
                     <span>Progress</span>
                     <span>{Math.round(progress.percentage)}%</span>
                   </div>
-                  <div className="h-2 bg-[#252525] rounded-full overflow-hidden">
+                  <div className="h-2 bg-sidebar rounded-full overflow-hidden">
                     <div 
                       className="h-full bg-accent transition-all duration-300"
                       style={{ width: `${progress.percentage}%` }}
@@ -495,13 +495,13 @@ export const ImportDialog = () => {
               )}
 
               {error && (
-                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs font-mono break-all max-h-40 overflow-y-auto">
+                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-danger-text text-xs font-mono break-all max-h-40 overflow-y-auto">
                   {error}
                 </div>
               )}
 
               {progress?.error && (
-                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs font-mono break-all max-h-40 overflow-y-auto">
+                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-danger-text text-xs font-mono break-all max-h-40 overflow-y-auto">
                   {progress.error}
                 </div>
               )}
@@ -510,12 +510,12 @@ export const ImportDialog = () => {
         </div>
 
         {/* Footer */}
-        <div className="p-4 bg-[#252526] border-t border-[#333] flex justify-end gap-3">
+        <div className="p-4 bg-sidebar border-t border-border flex justify-end gap-3">
           {step === 'config' && (
             <>
               <button 
                 onClick={() => setStep('selection')}
-                className="px-4 py-2 text-xs font-medium text-text-muted hover:text-white transition-colors"
+                className="px-4 py-2 text-xs font-medium text-text-muted hover:text-text-primary transition-colors"
                 disabled={loading}
               >
                 Back
@@ -534,7 +534,7 @@ export const ImportDialog = () => {
           {step === 'review' && (
             <>
               <button onClick={() => { resetReview(); setStep('config'); }} disabled={loading}
-                className="px-4 py-2 text-xs font-medium text-text-muted hover:text-white">Back</button>
+                className="px-4 py-2 text-xs font-medium text-text-muted hover:text-text-primary">Back</button>
               <button onClick={startImport} disabled={loading || !mappingValid}
                 className="px-6 py-2 bg-accent hover:bg-accent/90 disabled:opacity-50 text-white text-xs font-bold rounded-lg">
                 Import {csvPreview?.total_rows.toLocaleString()} rows
@@ -551,7 +551,7 @@ export const ImportDialog = () => {
                 setFilePath(null);
                 resetReview();
               }}
-              className="px-6 py-2 bg-[#333] hover:bg-[#444] text-white text-xs font-bold rounded-lg transition-all"
+              className="px-6 py-2 bg-surface-elevated hover:bg-hover text-text-primary text-xs font-bold rounded-lg transition-all"
             >
               Close
             </button>

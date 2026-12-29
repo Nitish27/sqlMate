@@ -155,7 +155,7 @@ export const AiPreferencesPanel = () => {
             </label>
             <div className="flex flex-wrap gap-2">
               <button onClick={saveKey} disabled={loading || !keyEntry.trim() || !!busy} className="rounded-lg bg-accent px-3 py-2 font-semibold text-white disabled:opacity-40">Save key</button>
-              {status?.source === 'keychain' && <button onClick={deleteKey} disabled={!!busy} className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-text-muted hover:text-red-300 disabled:opacity-40"><Trash2 size={13} /> Remove saved key</button>}
+              {status?.source === 'keychain' && <button onClick={deleteKey} disabled={!!busy} className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-text-muted hover:text-danger-text disabled:opacity-40"><Trash2 size={13} /> Remove saved key</button>}
             </div>
           </section>
 
@@ -176,7 +176,7 @@ export const AiPreferencesPanel = () => {
           </section>}
 
           {verified?.provider === provider && !isDefault && <button onClick={setDefault} disabled={!!busy} className="rounded-lg bg-accent px-3 py-2 font-semibold text-white disabled:opacity-40">Make {selectedName} default</button>}
-          {error && <div role="alert" className="rounded-lg border border-red-800/60 bg-red-900/20 p-3 text-red-300 break-words">{error}</div>}
+          {error && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-danger-text break-words">{error}</div>}
           {notice && <div role="status" className="rounded-lg border border-accent/30 bg-accent/10 p-3 text-text-primary">{notice}</div>}
         </div>
       </div>

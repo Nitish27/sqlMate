@@ -193,7 +193,7 @@ export const DatabaseSelectorModal = () => {
           </div>
         </div>
 
-        {error && <div role="alert" className="flex items-start gap-2 border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-400">
+        {error && <div role="alert" className="flex items-start gap-2 border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-danger-text">
           <AlertCircle size={14} className="mt-0.5 shrink-0" />{error}
         </div>}
 

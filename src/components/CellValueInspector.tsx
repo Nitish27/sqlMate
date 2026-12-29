@@ -45,7 +45,7 @@ function JsonTreeNode({ name, value, path, depth, matches, searching }: {
       >{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button> : <span className="w-[13px] shrink-0" />}
       <span className="min-w-0 break-all font-mono text-xs">
         <span className="text-accent">{name}</span><span className="text-text-muted">: </span>
-        <span className={structured ? 'text-text-muted' : typeof value === 'string' ? 'text-emerald-300' : 'text-amber-300'}>
+        <span className={structured ? 'text-text-muted' : typeof value === 'string' ? 'text-success-text' : 'text-warning-text'}>
           {structured ? typeLabel : formatCellValue(value)}
         </span>
       </span>
@@ -127,7 +127,7 @@ export function CellValueInspector({ cell, onClose }: CellValueInspectorProps) {
               onKeyDown={event => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); setRevealed(true); } }}
               onKeyUp={() => setRevealed(false)}
               onBlur={() => setRevealed(false)}
-              className="flex items-center gap-1.5 rounded-md border border-amber-400/30 px-2.5 py-1.5 text-xs text-amber-300 hover:bg-amber-400/10"
+              className="flex items-center gap-1.5 rounded-md border border-amber-400/30 px-2.5 py-1.5 text-xs text-warning-text hover:bg-amber-400/10"
             ><Eye size={13} /> Hold to reveal</button>}
             {cell.masked && <button
               type="button"
@@ -160,7 +160,7 @@ export function CellValueInspector({ cell, onClose }: CellValueInspectorProps) {
         </div>}
 
         <div data-inspector-value className="min-h-0 max-h-[min(500px,55vh)] flex-auto overflow-auto p-5">
-          {!visible ? <div className="flex h-full flex-col items-center justify-center gap-2 text-center"><Eye size={22} className="text-amber-300/70" /><p className="text-sm text-text-primary">Sensitive value hidden</p><p className="text-xs text-text-muted">Hold to peek or reveal it for this view. Raw copying requires confirmation.</p></div>
+          {!visible ? <div className="flex h-full flex-col items-center justify-center gap-2 text-center"><Eye size={22} className="text-warning-text/70" /><p className="text-sm text-text-primary">Sensitive value hidden</p><p className="text-xs text-text-muted">Hold to peek or reveal it for this view. Raw copying requires confirmation.</p></div>
             : view === 'tree' && json ? <div role="tree" aria-label="JSON value" className={`rounded-lg border border-border bg-surface p-3 ${cell.masked ? 'select-none' : 'select-text'}`}>
               {(!result || result.paths.size > 0) && <JsonTreeNode name={Array.isArray(json) ? 'Array' : 'Object'} value={json} path="" depth={0} matches={result?.paths || new Set()} searching={Boolean(result)} />}
               {result?.count === 0 && <p className="px-2 py-6 text-center text-xs text-text-muted">No JSON keys or values match.</p>}

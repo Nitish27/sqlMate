@@ -305,7 +305,7 @@ export const TabContentKeys = ({ tabId, connectionId }: { tabId: string; connect
         </div>
       </div>
       {actionError && (
-        <div role="alert" className="flex items-center gap-2 border-b border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
+        <div role="alert" className="flex items-center gap-2 border-b border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs text-danger-text">
           <span className="min-w-0 flex-1 break-words">{actionError}</span>
           <button type="button" aria-label="Dismiss" onClick={() => setActionError(null)} className="rounded p-0.5 hover:bg-surface"><X size={12} /></button>
         </div>

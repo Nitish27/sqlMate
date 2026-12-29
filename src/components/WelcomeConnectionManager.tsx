@@ -197,7 +197,7 @@ export const WelcomeConnectionManager = () => {
           <div className="px-4 py-2 text-[11px] text-text-muted">Checking encrypted workspace...</div>
         )}
         {(recoveryError || draftError) && (
-          <div role="alert" className="mx-2 mb-3 rounded border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-300">
+          <div role="alert" className="mx-2 mb-3 rounded border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-warning-text">
             {recoveryError || draftError}
           </div>
         )}
@@ -226,7 +226,7 @@ export const WelcomeConnectionManager = () => {
                     {conn.name}
                   </span>
                   {conn.environment && (
-                    <span className="px-1.5 py-0.5 bg-[#00d1b2]/10 text-[#00d1b2] text-[9px] font-bold rounded uppercase tracking-wider">
+                    <span className="px-1.5 py-0.5 bg-teal-500/10 text-teal-700 dark:text-teal-300 text-[9px] font-bold rounded uppercase tracking-wider">
                       {conn.environment}
                     </span>
                   )}
@@ -242,7 +242,7 @@ export const WelcomeConnectionManager = () => {
                   const draftCount = drafts.filter(draft => parseRowDraftContext(draft.context)?.[0] === conn.id).length;
                   if (!tabCount && !draftCount) return null;
                   return (
-                    <div className="mt-1 text-[10px] text-amber-300">
+                    <div className="mt-1 text-[10px] text-warning-text">
                       {tabCount ? `${tabCount} saved tab${tabCount === 1 ? '' : 's'}` : ''}
                       {tabCount && draftCount ? ' · ' : ''}
                       {draftCount ? `${draftCount} pending table draft${draftCount === 1 ? '' : 's'}` : ''}
@@ -288,7 +288,7 @@ export const WelcomeConnectionManager = () => {
 
       {/* Error Message */}
       {error && (
-        <div className="mx-4 mb-2 text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded animate-in slide-in-from-top-1">
+        <div className="mx-4 mb-2 text-[11px] text-danger-text bg-red-500/10 border border-red-500/20 p-2 rounded animate-in slide-in-from-top-1">
           {error}
         </div>
       )}
@@ -317,7 +317,7 @@ export const WelcomeConnectionManager = () => {
                 Enter password for <span className="text-text-primary font-medium">{passwordPrompt.connection.name}</span>
               </p>
               {error && (
-                <div role="alert" className="p-2 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-[11px]">{error}</div>
+                <div role="alert" className="p-2 bg-red-500/10 border border-red-500/30 rounded text-danger-text text-[11px]">{error}</div>
               )}
               <input 
                 type="password"
@@ -374,7 +374,7 @@ export const WelcomeConnectionManager = () => {
           <div className="h-px bg-border my-1" />
           <button 
             onClick={handleDelete}
-            className="w-full px-3 py-1.5 text-left text-[12px] text-red-400 hover:bg-hover flex items-center gap-2"
+            className="w-full px-3 py-1.5 text-left text-[12px] text-danger-text hover:bg-hover flex items-center gap-2"
           >
             <Trash2 size={12} /> Delete
           </button>

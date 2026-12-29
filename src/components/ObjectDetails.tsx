@@ -87,14 +87,14 @@ export const ObjectDetails = () => {
   }
 
   return (
-    <div className="flex-1 flex flex-col bg-[#262626] border-l border-[#1e1e1e] w-full overflow-hidden">
+    <div className="flex-1 flex flex-col bg-sidebar border-l border-border w-full overflow-hidden">
       {/* Tabs */}
-      <div className="flex items-center bg-[#2C2C2C] border-b border-[#1e1e1e]">
+      <div className="flex items-center bg-surface border-b border-border">
         <button 
           onClick={() => setActiveSubTab('details')}
           className={cn(
             "px-4 py-2 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors focus:outline-none",
-            activeSubTab === 'details' ? "text-white bg-[#262626]" : "text-text-muted hover:text-text-secondary"
+            activeSubTab === 'details' ? "text-text-primary bg-sidebar" : "text-text-muted hover:text-text-secondary"
           )}
         >
           <Info size={12} />
@@ -104,7 +104,7 @@ export const ObjectDetails = () => {
           onClick={() => setActiveSubTab('assistant')}
           className={cn(
             "px-4 py-2 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors focus:outline-none",
-            activeSubTab === 'assistant' ? "text-white bg-[#262626]" : "text-text-muted hover:text-text-secondary"
+            activeSubTab === 'assistant' ? "text-text-primary bg-sidebar" : "text-text-muted hover:text-text-secondary"
           )}
         >
           <MessageSquare size={12} />
@@ -113,7 +113,7 @@ export const ObjectDetails = () => {
       </div>
 
       {/* Search */}
-      <div className="p-2 border-b border-[#1e1e1e]">
+      <div className="p-2 border-b border-border">
         <div className="relative">
           <Search className="absolute left-2 top-1/2 -translate-y-1/2 text-text-muted" size={12} />
           <input 
@@ -121,7 +121,7 @@ export const ObjectDetails = () => {
             placeholder="Search for field..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-[#1e1e1e] border border-[#3C3C3C] rounded px-7 py-1 text-[11px] text-[#ccc] focus:outline-none focus:border-accent/50"
+            className="w-full bg-background border border-border-strong rounded px-7 py-1 text-[11px] text-text-primary focus:outline-none focus:border-accent/50"
           />
         </div>
       </div>
@@ -129,16 +129,16 @@ export const ObjectDetails = () => {
       {/* Content */}
       <div className="flex-1 overflow-y-auto">
         {activeSubTab === 'details' ? (
-          <div className="divide-y divide-[#1e1e1e]">
+          <div className="divide-y divide-border">
             {filteredFields.map((field) => (
-              <div key={field.name} className="px-3 py-2 flex flex-col gap-0.5 hover:bg-white/5 group transition-colors">
+              <div key={field.name} className="px-3 py-2 flex flex-col gap-0.5 hover:bg-hover group transition-colors">
                 <div className="flex justify-between items-center text-[10px] font-bold text-text-muted uppercase tracking-tighter">
                   <span>{field.name}</span>
                   <span className="opacity-0 group-hover:opacity-100 transition-opacity">
                     {isRowSelected && activeTab.columns && activeTab.columns[field.originalIndex] ? (activeTab.columns[field.originalIndex] === 'id' ? 'int8' : 'text') : 'stat'}
                   </span>
                 </div>
-                <div className="text-[12px] text-[#cccccc] break-all">
+                <div className="text-[12px] text-text-primary break-all">
                   {field.value === null || field.value === undefined ? (
                     <span className="text-text-muted italic">NULL</span>
                   ) : isRowSelected && isSensitiveColumn(field.name) ? (

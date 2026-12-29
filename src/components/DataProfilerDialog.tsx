@@ -99,7 +99,7 @@ export function DataProfilerDialog({ connectionId, database, tableName, filters,
           </div>}
 
           <div className="min-h-0 flex-1 overflow-auto px-5 py-5">
-            {error && <div role="alert" className="rounded-lg border border-red-400/30 bg-red-400/10 p-4 text-sm text-red-400">{error}</div>}
+            {error && <div role="alert" className="rounded-lg border border-red-400/30 bg-red-400/10 p-4 text-sm text-danger-text">{error}</div>}
             {loading && <div className="flex items-center gap-2 text-sm text-text-secondary"><Loader2 size={16} className="animate-spin" /> Reading bounded sample...</div>}
             {!loading && !sample && !error && <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-text-secondary"><BarChart3 size={32} className="text-accent" /><p className="max-w-md text-sm">Profile up to 1,000 returned rows. Statistics describe only the returned sample, not the whole table.</p></div>}
             {sample && <>
@@ -110,7 +110,7 @@ export function DataProfilerDialog({ connectionId, database, tableName, filters,
                   const nullPercent = sample.rows.length ? Math.round(profile.nullCount / sample.rows.length * 100) : 0;
                   const sensitive = isSensitiveColumn(profile.name);
                   return <section key={profile.name} className="min-w-0 rounded-lg border border-border-strong bg-surface p-4">
-                    <div className="mb-3 flex items-center justify-between gap-2"><h3 className="truncate font-mono text-sm font-semibold" title={profile.name}>{profile.name}</h3>{sensitive && <span className="shrink-0 rounded bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-500">Values hidden</span>}</div>
+                    <div className="mb-3 flex items-center justify-between gap-2"><h3 className="truncate font-mono text-sm font-semibold" title={profile.name}>{profile.name}</h3>{sensitive && <span className="shrink-0 rounded bg-amber-500/10 px-2 py-0.5 text-[10px] text-warning-text">Values hidden</span>}</div>
                     <div className="grid grid-cols-3 gap-2 text-xs"><div><span className="block text-text-muted">Non-null</span><strong className="font-medium">{sample.rows.length - profile.nullCount}</strong></div><div><span className="block text-text-muted">Null</span><strong className="font-medium">{profile.nullCount} ({nullPercent}%)</strong></div><div><span className="block text-text-muted">Distinct</span><strong className="font-medium">{profile.distinctCount}</strong></div></div>
                     <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-background"><div className="h-full bg-accent" style={{ width: `${100 - nullPercent}%` }} /></div>
                     {profile.numericRange && <p className="mt-3 text-xs text-text-secondary">Numeric range <span className="font-mono text-text-primary">{profile.numericRange.min} to {profile.numericRange.max}</span></p>}

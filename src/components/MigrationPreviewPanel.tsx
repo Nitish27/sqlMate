@@ -65,7 +65,7 @@ export function MigrationPreviewPanel({ source, target, sourceLabel, targetLabel
         This is a partial script for review. SqlMate does not run it. Verify the target and current schema before using it; schema changes can lock tables.
       </p>
       {notice && <p role="status" className="text-xs text-text-secondary">{notice}</p>}
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
       {sql ? (
         <pre tabIndex={0} aria-label="Generated PostgreSQL SQL" className="max-h-[320px] select-text overflow-auto rounded-lg border border-border-strong bg-surface p-3 font-mono text-xs leading-relaxed focus-visible:outline focus-visible:outline-accent">{sql}</pre>
       ) : (

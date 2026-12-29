@@ -26,10 +26,10 @@ function statusLabel(status: TableDiff['status']) {
 }
 
 function statusTone(status: TableDiff['status']) {
-  if (status === 'source-only') return 'text-amber-300 bg-amber-400/10 border-amber-400/25';
-  if (status === 'target-only') return 'text-sky-300 bg-sky-400/10 border-sky-400/25';
-  if (status === 'changed') return 'text-orange-300 bg-orange-400/10 border-orange-400/25';
-  return 'text-emerald-300 bg-emerald-400/10 border-emerald-400/25';
+  if (status === 'source-only') return 'text-warning-text bg-amber-400/10 border-amber-400/25';
+  if (status === 'target-only') return 'text-sky-700 dark:text-sky-300 bg-sky-400/10 border-sky-400/25';
+  if (status === 'changed') return 'text-orange-700 dark:text-orange-300 bg-orange-400/10 border-orange-400/25';
+  return 'text-success-text bg-emerald-400/10 border-emerald-400/25';
 }
 
 function ColumnDefinition({ column, changedFields }: {
@@ -37,7 +37,7 @@ function ColumnDefinition({ column, changedFields }: {
   changedFields: ColumnDiff['changedFields'];
 }) {
   if (!column) return <span className="text-text-muted">Not present</span>;
-  const changed = (field: ColumnDiff['changedFields'][number]) => changedFields.includes(field) ? 'text-orange-300' : 'text-text-secondary';
+  const changed = (field: ColumnDiff['changedFields'][number]) => changedFields.includes(field) ? 'text-orange-700 dark:text-orange-300' : 'text-text-secondary';
   return (
     <div className="space-y-1 font-mono text-[11px] break-words">
       <div className={changed('data_type')}>{column.data_type || '(no type)'}</div>
@@ -60,10 +60,10 @@ function connectionScope(connection: SavedConnection | undefined, database: stri
 }
 
 function statusTextTone(status: TableDiff['status']) {
-  if (status === 'source-only') return 'text-amber-300';
-  if (status === 'target-only') return 'text-sky-300';
-  if (status === 'changed') return 'text-orange-300';
-  return 'text-emerald-300';
+  if (status === 'source-only') return 'text-warning-text';
+  if (status === 'target-only') return 'text-sky-700 dark:text-sky-300';
+  if (status === 'changed') return 'text-orange-700 dark:text-orange-300';
+  return 'text-success-text';
 }
 
 export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
@@ -196,10 +196,10 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
                 {loading ? 'Comparing...' : 'Compare'}
               </button>
             </div>
-            {!targets.length && <p className="mt-2 text-xs text-amber-300">Open another {sourceConnection?.type || 'same-engine'} connection first, then return here to compare.</p>}
+            {!targets.length && <p className="mt-2 text-xs text-warning-text">Open another {sourceConnection?.type || 'same-engine'} connection first, then return here to compare.</p>}
           </div>
 
-          {error && <p role="alert" className="mx-5 mt-4 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+          {error && <p role="alert" className="mx-5 mt-4 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-danger-text">{error}</p>}
           {!result ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-text-muted">
               <Database size={34} strokeWidth={1.3} className="text-accent/70" />
@@ -214,7 +214,7 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <p className="min-w-0 break-all text-text-secondary"><span className="font-semibold text-text-primary">{sourceLabel}</span> / {result.source.database} <span className="mx-2 text-text-muted">→</span> <span className="font-semibold text-text-primary">{targetLabel}</span> / {result.target.database}</p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">Read-only</span>
+                    <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-success-text">Read-only</span>
                     {result.source.engine === 'Postgres' && (
                       <button type="button" aria-pressed={showMigration} onClick={() => setShowMigration(value => !value)} className="rounded-md border border-border-strong px-3 py-1.5 font-semibold text-text-primary hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent/10">
                         Migration Preview
@@ -223,10 +223,10 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-                  <span className="rounded-md border border-amber-400/20 bg-amber-400/5 px-2.5 py-1.5 text-amber-300">{result.diff.summary.sourceOnly} only in source</span>
-                  <span className="rounded-md border border-sky-400/20 bg-sky-400/5 px-2.5 py-1.5 text-sky-300">{result.diff.summary.targetOnly} only in target</span>
-                  <span className="rounded-md border border-orange-400/20 bg-orange-400/5 px-2.5 py-1.5 text-orange-300">{result.diff.summary.changed} changed</span>
-                  <span className="rounded-md border border-emerald-400/20 bg-emerald-400/5 px-2.5 py-1.5 text-emerald-300">{result.diff.summary.unchanged} with no checked drift</span>
+                  <span className="rounded-md border border-amber-400/20 bg-amber-400/5 px-2.5 py-1.5 text-warning-text">{result.diff.summary.sourceOnly} only in source</span>
+                  <span className="rounded-md border border-sky-400/20 bg-sky-400/5 px-2.5 py-1.5 text-sky-700 dark:text-sky-300">{result.diff.summary.targetOnly} only in target</span>
+                  <span className="rounded-md border border-orange-400/20 bg-orange-400/5 px-2.5 py-1.5 text-orange-700 dark:text-orange-300">{result.diff.summary.changed} changed</span>
+                  <span className="rounded-md border border-emerald-400/20 bg-emerald-400/5 px-2.5 py-1.5 text-success-text">{result.diff.summary.unchanged} with no checked drift</span>
                 </div>
               </div>
               {showMigration && sourceConnection && targetConnection ? (

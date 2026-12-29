@@ -90,7 +90,7 @@ export const SidebarHistory = () => {
           Clear
         </button>
       </div>
-      {historyError && <p role="alert" className="px-3 pb-2 text-[11px] text-amber-500">{historyError}</p>}
+      {historyError && <p role="alert" className="px-3 pb-2 text-[11px] text-warning-text">{historyError}</p>}
       {groupedHistory.length === 0 ? (
         <div className="p-4 text-center text-text-muted text-[11px] italic">
           No history found

@@ -186,7 +186,7 @@ export function QuickOpenModal({ open, onClose }: QuickOpenModalProps) {
         {loading && <Loader2 size={15} className="animate-spin text-text-muted" aria-label="Loading database objects" />}
         <button type="button" onClick={onClose} aria-label="Close Quick Open" className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-primary"><X size={16} /></button>
       </div>
-      {error && <p role="alert" className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-danger-text">{error}</p>}
       <div id="quick-open-results" role="listbox" aria-label="Quick Open results" className="min-h-0 flex-1 overflow-y-auto p-2 custom-scrollbar">
         {results.length === 0 ? <div className="px-4 py-10 text-center text-xs text-text-muted">
           {loading ? 'Loading database objects...' : search ? 'No matching items. Try a different name or SQL keyword.' : 'No open items yet. Open a connection to get started.'}

@@ -374,7 +374,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
           <label className="mt-4 block text-xs text-text-secondary">Name
             <input autoFocus required maxLength={120} value={saveName} onChange={event => setSaveName(event.target.value)} className="mt-1 w-full rounded border border-border-strong bg-background px-3 py-2 text-xs text-text-primary outline-none focus:border-accent" />
           </label>
-          {savedQueryStatus === 'unavailable' && <p className="mt-3 text-xs text-amber-300">Encrypted storage is unavailable. This query will last only until you quit SqlMate.</p>}
+          {savedQueryStatus === 'unavailable' && <p className="mt-3 text-xs text-warning-text">Encrypted storage is unavailable. This query will last only until you quit SqlMate.</p>}
           <div className="mt-5 flex justify-end gap-2">
             <button type="button" onClick={() => setSaveDialogOpen(false)} className="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary">Cancel</button>
             {linkedQuery && <button type="button" disabled={!saveName.trim()} onClick={() => saveToLibrary(true)} className="rounded border border-border px-3 py-1.5 text-xs text-text-primary disabled:opacity-40">Save as new</button>}
@@ -407,7 +407,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
                 : 'bg-surface-elevated text-text-primary hover:bg-hover'
             }`}
           >
-            <Play size={14} className={isLoading || planLoading ? 'text-text-muted' : 'text-green-500'} />
+            <Play size={14} className={isLoading || planLoading ? 'text-text-muted' : 'text-success-text'} />
             {executionScope === 'selection' ? 'Run Selection' : 'Run Current'}
           </button>
           <DropdownMenu.Root>
@@ -459,7 +459,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
         {isLoading && (
           <button 
             onClick={() => cancelQuery()}
-            className="flex items-center gap-1.5 px-3 py-1 bg-red-900/30 text-red-400 hover:bg-red-900/50 rounded text-[11px] font-bold transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1 bg-red-500/10 text-danger-text hover:bg-red-500/20 rounded text-[11px] font-bold transition-colors"
           >
             <Square size={12} fill="currentColor" />
             STOP
@@ -493,7 +493,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
 
       {transaction && transaction.state !== 'idle' && (
         <div role="status" className={`flex items-center gap-3 border-b px-4 py-1.5 text-xs ${transaction.state === 'failed'
-          ? 'border-red-600/40 bg-red-500/10 text-red-400' : 'border-amber-600/40 bg-amber-500/10 text-amber-500'}`}>
+          ? 'border-red-600/40 bg-red-500/10 text-danger-text' : 'border-amber-600/40 bg-amber-500/10 text-warning-text'}`}>
           <span className="font-semibold">{transaction.state === 'failed' ? 'Transaction failed' : 'Transaction open'}</span>
           <span className="min-w-0 flex-1 truncate text-text-secondary">
             {transaction.state === 'failed'
@@ -591,11 +591,11 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
                         : `✓ ${rows.length} ${streamingStats.totalRows ? `/ ${streamingStats.totalRows}` : ''} rows`}</span>
                     </div>
                   ) : streamingStats.affectedRows ? (
-                    <div className="flex items-center gap-1.5 text-green-400">
+                    <div className="flex items-center gap-1.5 text-success-text">
                       ✓ {streamingStats.affectedRows} rows affected
                     </div>
                   ) : (
-                    <div className="flex items-center gap-1.5 text-green-400">
+                    <div className="flex items-center gap-1.5 text-success-text">
                       ✓ Success
                     </div>
                   )}
@@ -604,7 +604,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
               {viewMode === 'data' && canExportResults && (
                 <>
                   <span role="status" className="sr-only">{exportNotice}</span>
-                  {exportNotice && <span aria-hidden="true" className="hidden truncate text-emerald-500 lg:inline">{exportNotice}</span>}
+                  {exportNotice && <span aria-hidden="true" className="hidden truncate text-success-text lg:inline">{exportNotice}</span>}
                   <button ref={exportButtonRef} type="button" onClick={openResultExport} title="Export Query Results" aria-label="Export Query Results" className="flex h-6 shrink-0 items-center gap-1.5 rounded border border-border-strong px-2 text-text-secondary hover:bg-hover hover:text-text-primary">
                     <Download size={13} aria-hidden="true" />
                     <span className="hidden sm:inline">Export Results</span>
@@ -638,7 +638,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
               ) : (
                 <div className="h-full flex flex-col items-center justify-center text-text-muted text-xs italic h-full p-4">
                   <div>{isLoading ? 'Running query...' : 'Execute a query to see results'}</div>
-                  {error && <div className="text-red-400 mt-2 whitespace-pre-wrap">{error}</div>}
+                  {error && <div className="text-danger-text mt-2 whitespace-pre-wrap">{error}</div>}
                 </div>
               )
             ) : viewMode === 'plan' ? (

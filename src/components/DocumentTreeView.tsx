@@ -233,7 +233,7 @@ export const DocumentTreeView = ({ label, rows, documents, first, opening, onOpe
           <span className="shrink-0 tabular-nums text-text-muted">#{number.toLocaleString('en-US')}</span>
           <span className={`min-w-0 truncate text-text-secondary ${deleted ? 'line-through' : ''}`}>_id: {id}</span>
           <span className="shrink-0 text-text-muted">{`{} ${fields.toLocaleString('en-US')} ${fields === 1 ? 'field' : 'fields'}`}</span>
-          {deleted && <span className="shrink-0 rounded border border-red-500/40 px-1 text-[10px] text-red-400">Deleted when you save</span>}
+          {deleted && <span className="shrink-0 rounded border border-red-500/40 px-1 text-[10px] text-danger-text">Deleted when you save</span>}
           {editing && doc && (
             <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-60 group-hover:opacity-100 group-focus-within:opacity-100">
               {deleted ? (

@@ -252,8 +252,8 @@ export const Toolbar = ({
           aria-label={`Write protection for ${connection?.name || 'current connection'}`}
           className={`ml-1 h-8 max-w-44 rounded-full border px-2 text-[11px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
             safeMode === 'Silent' ? 'border-border-strong bg-background text-text-secondary hover:border-accent' :
-            safeMode === 'Alert' ? 'border-yellow-600/50 text-yellow-500 bg-yellow-500/5' :
-            'border-red-600/50 text-red-500 bg-red-500/5'
+            safeMode === 'Alert' ? 'border-yellow-600/50 text-warning-text bg-yellow-500/5' :
+            'border-red-600/50 text-danger-text bg-red-500/5'
           }`}
           title={safetyModeDescription(safeMode, connection?.type)}
         >
@@ -277,7 +277,7 @@ export const Toolbar = ({
               className={`flex min-w-0 max-w-full items-center gap-1.5 px-2 py-1 h-full rounded hover:bg-surface transition-colors ${connDropdownOpen ? 'bg-surface' : ''}`}
             >
               <div className={`w-2 h-2 shrink-0 rounded-full bg-${connection?.color || 'blue'}-500 shadow-[0_0_5px_rgba(0,122,204,0.5)]`} />
-              <span className={`max-w-[6rem] shrink-0 truncate uppercase tracking-tight font-bold ${connectionDetails?.environment === 'PRODUCTION' ? 'text-amber-400' : 'text-text-secondary'}`}>{connectionDetails?.environment || 'NO CONNECTION'}</span>
+              <span className={`max-w-[6rem] shrink-0 truncate uppercase tracking-tight font-bold ${connectionDetails?.environment === 'PRODUCTION' ? 'text-warning-text' : 'text-text-secondary'}`}>{connectionDetails?.environment || 'NO CONNECTION'}</span>
               <div className="toolbar-breadcrumb-connection-name flex min-w-0 items-center gap-1.5">
                 <span className="shrink-0 text-text-muted">|</span>
                 <div className="flex min-w-0 items-center gap-1 text-text-secondary">
@@ -296,7 +296,7 @@ export const Toolbar = ({
                       key={conn.id}
                       disabled={switchingId === conn.id}
                       onClick={() => handleSwitchConnection(conn)}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-accent hover:text-white text-left text-text-secondary transition-colors disabled:opacity-50"
+                      className="group w-full flex items-center gap-2 px-3 py-1.5 hover:bg-accent hover:text-white text-left text-text-secondary transition-colors disabled:opacity-50"
                     >
                       <div className={`w-2 h-2 rounded-full bg-${conn.color}-500`} />
                       <span className="flex-1 min-w-0">
@@ -306,11 +306,11 @@ export const Toolbar = ({
                       {switchingId === conn.id ? (
                         <Loader2 size={12} className="animate-spin" />
                       ) : conn.id === activeConnectionId ? (
-                        <Check size={12} className="text-accent group-hover:text-white" />
+                        <Check size={12} className="text-accent group-hover:text-accent-contrast" />
                       ) : null}
                     </button>
                   ))}
-                  {switchError && <div role="alert" className="mx-2 my-1 rounded border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-red-400">{switchError}</div>}
+                  {switchError && <div role="alert" className="mx-2 my-1 rounded border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-danger-text">{switchError}</div>}
                   <div className="border-t border-border-strong my-1" />
                   <button 
                     onClick={() => {
@@ -421,7 +421,7 @@ export const Toolbar = ({
                 Enter password for <span className="text-text-primary font-medium">{passwordPrompt.connection.name}</span>
               </p>
               {switchError && (
-                <div className="p-2 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-[11px]">
+                <div className="p-2 bg-red-500/10 border border-red-500/30 rounded text-danger-text text-[11px]">
                   {switchError}
                 </div>
               )}

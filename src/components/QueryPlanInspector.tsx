@@ -14,7 +14,7 @@ const PlanStep = ({ node, depth = 0 }: { node: QueryPlanNode; depth?: number }) 
   return (
     <div>
       <div
-        className="group flex items-start gap-2 rounded-md px-3 py-2 hover:bg-white/5"
+        className="group flex items-start gap-2 rounded-md px-3 py-2 hover:bg-hover"
         style={{ marginLeft: depth * 18 }}
       >
         {hasChildren ? (
@@ -33,7 +33,7 @@ const PlanStep = ({ node, depth = 0 }: { node: QueryPlanNode; depth?: number }) 
             <span className="font-medium">{node.title}</span>
             {node.badge && (
               <span className={`rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide ${node.badge === 'scan'
-                ? 'bg-amber-500/10 text-amber-300' : 'bg-sky-500/10 text-sky-300'}`}>
+                ? 'bg-amber-500/10 text-warning-text' : 'bg-sky-500/10 text-sky-700 dark:text-sky-300'}`}>
                 {node.badge === 'scan' ? 'Full scan' : 'Index'}
               </span>
             )}
@@ -62,7 +62,7 @@ export const QueryPlanInspector = ({ result, isLoading, error }: QueryPlanInspec
     return <div role="status" className="h-full flex items-center justify-center text-xs text-text-muted">Preparing estimated plan...</div>;
   }
   if (error) {
-    return <div role="alert" className="m-4 rounded border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-300 whitespace-pre-wrap">{error}</div>;
+    return <div role="alert" className="m-4 rounded border border-red-500/30 bg-red-500/10 p-4 text-xs text-danger-text whitespace-pre-wrap">{error}</div>;
   }
   if (!result) {
     return <div className="h-full flex items-center justify-center text-xs text-text-muted">Choose Explain to inspect the current SELECT.</div>;
@@ -82,7 +82,7 @@ export const QueryPlanInspector = ({ result, isLoading, error }: QueryPlanInspec
           type="button"
           onClick={() => setShowRaw(previous => !previous)}
           aria-pressed={showRaw}
-          className="rounded border border-border px-3 py-1.5 text-[11px] text-text-secondary hover:bg-white/5 hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          className="rounded border border-border px-3 py-1.5 text-[11px] text-text-secondary hover:bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
         >
           {showRaw ? 'Show steps' : 'Show raw plan'}
         </button>
@@ -91,7 +91,7 @@ export const QueryPlanInspector = ({ result, isLoading, error }: QueryPlanInspec
       {showRaw ? (
         <div>
           <p className="mb-2 text-[11px] text-text-muted">Raw plans may include SQL predicates or literal values.</p>
-          <pre className="overflow-auto rounded-lg border border-border bg-[#171717] p-4 font-mono text-[11px] leading-relaxed text-text-secondary select-text">
+          <pre className="overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-[11px] leading-relaxed text-text-secondary select-text">
             {JSON.stringify(result.plan, null, 2)}
           </pre>
         </div>

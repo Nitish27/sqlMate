@@ -21,11 +21,11 @@ export const QuickNavBar = () => {
   const connection = savedConnections.find(c => c.id === activeConnectionId);
 
   return (
-    <div className="flex items-center gap-1 p-2 border-b border-[#2C2C2C] bg-[#1e1e1e]">
+    <div className="flex items-center gap-1 p-2 border-b border-border bg-background">
       <div className="relative flex-1">
         <button 
           onClick={() => setConnDropdownOpen(!connDropdownOpen)}
-          className="w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded bg-[#2C2C2C] hover:bg-[#3C3C3C] transition-colors text-[11px] font-medium"
+          className="w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded bg-surface hover:bg-hover transition-colors text-[11px] font-medium"
         >
           <div className="flex items-center gap-1.5 truncate">
             <Server size={12} className="text-accent opacity-70" />
@@ -35,7 +35,7 @@ export const QuickNavBar = () => {
         </button>
 
         {connDropdownOpen && (
-          <div className="absolute top-full left-0 right-0 mt-1 bg-[#2C2C2C] border border-[#3C3C3C] rounded-md shadow-xl z-50 py-1 max-h-60 overflow-y-auto">
+          <div className="absolute top-full left-0 right-0 mt-1 bg-surface border border-border-strong rounded-md shadow-xl z-50 py-1 max-h-60 overflow-y-auto">
             {savedConnections.map(conn => (
               <button
                 key={conn.id}
@@ -49,13 +49,13 @@ export const QuickNavBar = () => {
                 <span className="truncate">{conn.name}</span>
               </button>
             ))}
-            <div className="border-t border-[#3C3C3C] my-1" />
+            <div className="border-t border-border-strong my-1" />
             <button 
               onClick={() => {
                 setShowConnectionModal(true);
                 setConnDropdownOpen(false);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#3C3C3C] text-left text-[11px] italic"
+              className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-hover text-left text-[11px] italic"
             >
               <Plus size={12} />
               Manage Connections...
@@ -68,7 +68,7 @@ export const QuickNavBar = () => {
         <button 
           onClick={() => setDbDropdownOpen(!dbDropdownOpen)}
           disabled={!activeConnectionId}
-          className="w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded bg-[#2C2C2C] hover:bg-[#3C3C3C] transition-colors text-[11px] font-medium disabled:opacity-30"
+          className="w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded bg-surface hover:bg-hover transition-colors text-[11px] font-medium disabled:opacity-30"
         >
           <div className="flex items-center gap-1.5 truncate">
             <Database size={12} className="text-accent opacity-70" />
@@ -78,7 +78,7 @@ export const QuickNavBar = () => {
         </button>
 
         {dbDropdownOpen && (
-          <div className="absolute top-full left-0 right-0 mt-1 bg-[#2C2C2C] border border-[#3C3C3C] rounded-md shadow-xl z-50 py-1 max-h-60 overflow-y-auto">
+          <div className="absolute top-full left-0 right-0 mt-1 bg-surface border border-border-strong rounded-md shadow-xl z-50 py-1 max-h-60 overflow-y-auto">
             {databases.map(db => (
               <button
                 key={db}
@@ -96,13 +96,13 @@ export const QuickNavBar = () => {
                 <span className="truncate">{db}</span>
               </button>
             ))}
-            <div className="border-t border-[#3C3C3C] my-1" />
+            <div className="border-t border-border-strong my-1" />
             <button 
               onClick={() => {
                 setShowDatabaseSelector(true);
                 setDbDropdownOpen(false);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#3C3C3C] text-left text-[11px] italic"
+              className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-hover text-left text-[11px] italic"
             >
               <Plus size={12} />
               Manage Databases...

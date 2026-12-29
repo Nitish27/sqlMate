@@ -86,7 +86,7 @@ const Cell = ({ cell }: { cell: ViewCell | undefined }) => {
 };
 
 /** One page of documents: a column per top-level field, `_id` pinned left, virtualized both ways. */
-const menuClass = 'min-w-[200px] bg-[#252526] border border-[#454545] rounded-md overflow-hidden p-1 shadow-xl z-[100] animate-in fade-in zoom-in duration-100';
+const menuClass = 'min-w-[200px] bg-sidebar border border-border-strong rounded-md overflow-hidden p-1 shadow-xl z-[100] animate-in fade-in zoom-in duration-100';
 
 export const DocumentGrid = ({
   label, rows, columns, hiddenColumns, selected, onSelect, onOpenNested, onInspect, headerBadge,

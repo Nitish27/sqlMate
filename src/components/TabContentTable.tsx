@@ -611,22 +611,22 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
           </div>
         )}
         {draftStorageError && (
-          <div role="status" className="px-3 py-1 text-xs text-yellow-300 bg-yellow-900/20 border-b border-yellow-600/30">
+          <div role="status" className="px-3 py-1 text-xs text-warning-text bg-yellow-500/10 border-b border-yellow-600/30">
             {draftStorageError}
           </div>
         )}
         {structureError && !draftReady && (
-          <div role="alert" className="px-3 py-1 text-xs text-red-300 bg-red-900/20 border-b border-red-600/30">
+          <div role="alert" className="px-3 py-1 text-xs text-danger-text bg-red-500/10 border-b border-red-600/30">
             Cannot restore row drafts until table structure loads: {structureError}
           </div>
         )}
         {tableLoadError && loadedPageIdentity === currentPageIdentity && (
-          <div role="alert" className="px-3 py-1 text-xs text-red-300 bg-red-900/20 border-b border-red-600/30">
+          <div role="alert" className="px-3 py-1 text-xs text-danger-text bg-red-500/10 border-b border-red-600/30">
             Could not refresh table data. Showing the last loaded page: {tableLoadError}
           </div>
         )}
         {countLoadError && (
-          <div role="alert" className="px-3 py-1 text-xs text-yellow-300 bg-yellow-900/20 border-b border-yellow-600/30">
+          <div role="alert" className="px-3 py-1 text-xs text-warning-text bg-yellow-500/10 border-b border-yellow-600/30">
             Could not count rows. Pagination still works: {countLoadError}
           </div>
         )}
@@ -652,7 +652,7 @@ export const TabContentTable = ({ id, tableName, connectionId }: TabContentTable
                 </div>
               )}
               {tableLoadError && loadedPageIdentity !== currentPageIdentity ? (
-              <div role="alert" className="flex items-center justify-center h-full text-red-300">Could not load table data: {tableLoadError}</div>
+              <div role="alert" className="flex items-center justify-center h-full text-danger-text">Could not load table data: {tableLoadError}</div>
               ) : loadedPageIdentity !== currentPageIdentity || (!draftReady && !structureError) ? (
               <div className="flex items-center justify-center h-full text-text-muted">{loadedPageIdentity !== currentPageIdentity ? 'Loading data...' : 'Restoring saved draft...'}</div>
               ) : (

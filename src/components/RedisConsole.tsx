@@ -120,7 +120,7 @@ const EntryBlock = ({ entry }: { entry: ConsoleEntry }) => {
       </div>
       {entry.state !== 'running' && (
         <pre className={`mt-1 whitespace-pre-wrap break-words font-mono text-xs ${
-          entry.state === 'failed' ? 'text-red-400' : entry.state === 'cancelled' ? 'text-text-muted' : entry.text.startsWith('(error)') ? 'text-red-400' : 'text-text-primary'
+          entry.state === 'failed' ? 'text-danger-text' : entry.state === 'cancelled' ? 'text-text-muted' : entry.text.startsWith('(error)') ? 'text-danger-text' : 'text-text-primary'
         }`}>{entry.text}</pre>
       )}
       {entry.truncated && (

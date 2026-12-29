@@ -85,7 +85,7 @@ const Card = ({ row, index, number, documents, opening, onOpenStub, actions, sta
         <span className="tabular-nums">#{number.toLocaleString('en-US')}</span>
         <span>{sizeText(row.size)}</span>
         {state === 'edited' && <span className="rounded border border-amber-500/50 px-1 text-[10px] text-warning-text">Unsaved changes</span>}
-        {state === 'deleted' && <span className="rounded border border-red-500/40 px-1 text-[10px] text-red-400">Deleted when you save</span>}
+        {state === 'deleted' && <span className="rounded border border-red-500/40 px-1 text-[10px] text-danger-text">Deleted when you save</span>}
         <span className="ml-auto" role="status">{copied === 'yes' ? 'Copied.' : copied === 'failed' ? 'Could not copy.' : ''}</span>
         {actions}
         <button type="button" className={smallButton} disabled={!text} onClick={() => void copy()} aria-label={`Copy document ${number}`}>

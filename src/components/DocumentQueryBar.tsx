@@ -74,7 +74,7 @@ export const DocumentQueryBar = ({ draft, pageSize, busy, error, conditionsOpen,
           <RotateCcw size={11} /><span>Reset</span>
         </button>
       </div>
-      {error && <p role="alert" className="mt-1.5 break-words text-[11px] text-red-300">{error}</p>}
+      {error && <p role="alert" className="mt-1.5 break-words text-[11px] text-danger-text">{error}</p>}
     </div>
   );
 };

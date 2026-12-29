@@ -280,7 +280,7 @@ function App() {
                     <button onClick={() => useDatabaseStore.getState().togglePanel('console')} className="hover:text-text-primary transition-colors">Close</button>
                   </div>
                   <div className="flex-1 p-3 font-mono text-[12px] opacity-70 overflow-auto">
-                    <p className="text-[#6A9955]">-- Ready. Waiting for queries...</p>
+                    <p className="text-success-text">-- Ready. Waiting for queries...</p>
                   </div>
                 </div>
               )}

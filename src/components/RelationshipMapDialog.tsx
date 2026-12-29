@@ -75,11 +75,11 @@ function RelationshipCard({ node, center, matched, engine, onOpen }: {
       onClick={() => onOpen(node)}
       title={description}
       aria-label={`${tableLabel(node.schema, node.name)}. ${description}`}
-      className={`absolute h-[142px] w-[240px] overflow-hidden rounded-xl border text-left shadow-xl transition-[border-color,opacity] ${center ? 'border-accent bg-[#192d3b]' : 'border-border-strong bg-surface'} ${matched ? 'ring-2 ring-accent' : ''} ${canOpen ? 'hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : 'cursor-default'} `}
+      className={`absolute h-[142px] w-[240px] overflow-hidden rounded-xl border text-left shadow-xl transition-[border-color,opacity] ${center ? 'border-accent bg-[color-mix(in_srgb,var(--color-accent)_14%,var(--color-surface))]' : 'border-border-strong bg-surface'} ${matched ? 'ring-2 ring-accent' : ''} ${canOpen ? 'hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : 'cursor-default'} `}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
             <span className="min-w-0 truncate font-mono text-xs font-semibold text-text-primary" title={tableLabel(node.schema, node.name)}>{tableLabel(node.schema, node.name)}</span>
-        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] uppercase tracking-wide ${center ? 'bg-accent/20 text-accent' : node.missing ? 'bg-amber-400/10 text-amber-300' : 'bg-[#3b3b3b] text-text-muted'}`}>{center ? 'Focus' : node.missing ? 'Missing' : node.direction}</span>
+        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] uppercase tracking-wide ${center ? 'bg-accent/20 text-accent' : node.missing ? 'bg-amber-400/10 text-warning-text' : 'bg-surface-elevated text-text-muted'}`}>{center ? 'Focus' : node.missing ? 'Missing' : node.direction}</span>
       </div>
       <div className="space-y-1.5 px-3 py-2 text-[10px] text-text-secondary">
         {node.table?.columns.slice(0, 4).map(column => (
@@ -89,7 +89,7 @@ function RelationshipCard({ node, center, matched, engine, onOpen }: {
           </div>
         ))}
         {node.table && node.table.columns.length > 4 && <span className="text-text-muted">+{node.table.columns.length - 4} more columns</span>}
-        {node.missing && <span className="text-amber-300">Not in the selected database</span>}
+        {node.missing && <span className="text-warning-text">Not in the selected database</span>}
       </div>
     </button>
   );
@@ -211,7 +211,7 @@ export function RelationshipMapDialog({ connectionId, database, tableName, onClo
             </div>
           </div>
 
-          {error && <p role="alert" className="mx-5 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+          {error && <p role="alert" className="mx-5 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-danger-text">{error}</p>}
           {loading || !graph || !layout ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-text-muted">
               {loading ? <Loader2 size={30} className="animate-spin text-accent" /> : <GitFork size={30} className="text-accent/60" />}
