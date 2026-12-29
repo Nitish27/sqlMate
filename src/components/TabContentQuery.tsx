@@ -501,7 +501,7 @@ export const TabContentQuery = ({ id, initialQuery = '', connectionId }: TabCont
               : 'Changes made in this tab are not saved until you commit.'}
           </span>
           {transaction.state === 'open' && <button type="button" disabled={finishing || isLoading} onClick={() => void endTransaction(true)}
-            className="rounded bg-accent px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-accent-hover disabled:opacity-40">Commit</button>}
+            className="rounded bg-accent px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-accent/90 disabled:opacity-40">Commit</button>}
           <button type="button" disabled={finishing || isLoading} onClick={() => void endTransaction(false)}
             className="rounded border border-border-strong px-2.5 py-1 text-[11px] font-semibold text-text-primary hover:bg-hover disabled:opacity-40">Roll back</button>
         </div>

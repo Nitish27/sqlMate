@@ -27,7 +27,7 @@ export function ActionReviewDialog() {
         <div className="flex flex-wrap justify-end gap-2">
           <button ref={cancelRef} type="button" onClick={() => settleReview(review, null)} className="rounded-md border border-border-strong px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Cancel</button>
           {review.actions.map(action => <button key={action.id} type="button" onClick={() => settleReview(review, action.id)}
-            className={`rounded-md px-3 py-2 text-xs font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${action.destructive ? 'bg-red-700 hover:bg-red-800' : 'bg-accent hover:bg-accent-hover'}`}>
+            className={`rounded-md px-3 py-2 text-xs font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${action.destructive ? 'bg-red-700 hover:bg-red-800' : 'bg-accent hover:bg-accent/90'}`}>
             {action.label}
           </button>)}
         </div>

@@ -5,7 +5,7 @@ import { useDatabaseStore } from '../store/databaseStore';
 import { BULK_TLS_LABELS, MAX_BULK_CONNECTIONS, bulkProfileSummary, previewBulkConnections, type BulkConnectionRow } from '../utils/bulkConnectionImport';
 
 const secondaryButton = 'rounded-md border border-border-strong px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
-const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
+const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
 
 const statusLabels = {
   ready: 'Ready to import', existing: 'Already saved', duplicate: 'Duplicate in paste',

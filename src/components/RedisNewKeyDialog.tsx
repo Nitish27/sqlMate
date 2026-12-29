@@ -5,7 +5,7 @@ import { databaseLabel, newKeyAction, type KeySummary, type NewKeyKind } from '.
 import { runKeyAction, wasCancelled } from '../utils/redisWrites';
 
 const secondaryButton = 'rounded-md border border-border-strong px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
-const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
+const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
 const inputClass = 'w-full rounded-md border border-border-strong bg-background px-2 py-1.5 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none';
 
 const KINDS: { value: NewKeyKind; label: string }[] = [
