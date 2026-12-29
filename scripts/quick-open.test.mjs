@@ -156,3 +156,42 @@ test('quick open lists the loaded collections of a MongoDB connection, buckets o
   assert.equal(resolveQuickOpenTarget(orders, { ...mongoState, mongoCollections: { docs: { shop: [] } } }), null);
   assert.equal(searchQuickOpenItems(buildQuickOpenItems(mongoState), 'orders')[0].kind, 'collection');
 });
+
+test('quick open shows a file database by its file name, and still finds it by folder', () => {
+  const path = '/Users/sam/data/shop.duckdb';
+  const fileState = {
+    ...state,
+    activeConnectionId: 'duckdb',
+    activeDatabase: path,
+    openConnectionIds: ['duckdb'],
+    savedConnections: [{ id: 'duckdb', name: 'Shop', type: 'DuckDb', database: path, environment: 'local' }],
+    databases: [path],
+    sidebarItems: { duckdb: [{ name: 'orders', schema: 'main', item_type: 'Table' }] },
+    tabs: [{ id: 'tab-file', type: 'query', title: 'Totals', connectionId: 'duckdb', database: path, query: 'select 1' }],
+    savedQueries: [{ id: 'saved-file', name: 'Totals', sql: 'select 1', connectionId: 'duckdb', database: path, updatedAt: 1 }],
+    queryHistory: [{ id: 'history-file', sql: 'select count(*) from orders', connectionId: 'duckdb', database: path, timestamp: 1 }],
+  };
+  const items = buildQuickOpenItems(fileState);
+  assert.deepEqual(items.filter(item => `${item.title} ${item.detail}`.includes('/Users/sam')).map(item => item.id), []);
+  assert.equal(items.find(item => item.kind === 'database').title, 'shop.duckdb');
+  assert.equal(items.find(item => item.kind === 'connection').detail, 'LOCAL | shop.duckdb');
+  assert.equal(items.find(item => item.id === 'history:history-file').detail, 'History | Shop / shop.duckdb');
+  // The full path still opens the database and still matches a search by folder.
+  assert.equal(items.find(item => item.kind === 'database').targetId, path);
+  assert.ok(searchQuickOpenItems(items, 'data').some(item => item.kind === 'connection'));
+});
+
+test('quick open lists each history query once, at its latest run', () => {
+  const sql = 'select * from admins limit 5';
+  const items = buildQuickOpenItems({
+    ...state,
+    queryHistory: [
+      { id: 'run-1', sql, connectionId: 'local', database: 'app', timestamp: 100 },
+      { id: 'run-3', sql: `${sql}\n`, connectionId: 'local', database: 'app', timestamp: 300 },
+      { id: 'run-2', sql, connectionId: 'local', database: 'app', timestamp: 200 },
+      { id: 'other-db', sql, connectionId: 'local', database: 'audit', timestamp: 150 },
+      { id: 'other-sql', sql: 'select 2', connectionId: 'local', database: 'app', timestamp: 50 },
+    ],
+  });
+  assert.deepEqual(items.filter(item => item.kind === 'history').map(item => item.id), ['history:run-3', 'history:other-db', 'history:other-sql']);
+});
