@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronDown, ChevronRight, Clipboard, Eye, EyeOff, FileJson, Search, X } from 'lucide-react';
-import { formatCellValue, jsonChildPath, JSON_TREE_MAX_CHARACTERS, parseJsonCellValue, searchJsonPaths } from '../utils/cellValueInspector';
+import { formatCellValue, jsonChildPath, jsonSearchSummary, jsonTreeEntries, JSON_TREE_MAX_CHARACTERS, parseJsonCellValue, searchJsonPaths, type JsonSearch } from '../utils/cellValueInspector';
 
 export interface InspectedCell {
   column: string;
@@ -16,23 +16,24 @@ interface CellValueInspectorProps {
   onClose: () => void;
 }
 
-function JsonTreeNode({ name, value, path, depth, matches, searching }: {
+function JsonTreeNode({ name, value, path, depth, search }: {
   name: string;
   value: unknown;
   path: string;
   depth: number;
-  matches: Set<string>;
-  searching: boolean;
+  /** Set while searching, until a match: below a match the tree browses as usual. */
+  search: JsonSearch | null;
 }) {
   const [expanded, setExpanded] = useState(depth === 0);
   const [shown, setShown] = useState(100);
   const structured = value !== null && typeof value === 'object';
-  const entries = structured ? Object.entries(value) : [];
-  const visibleEntries = searching
-    ? entries.filter(([key]) => matches.has(jsonChildPath(path, key)))
-    : entries.slice(0, shown);
+  const total = structured ? Object.keys(value).length : 0;
+  const { entries: visibleEntries, filtered } = structured
+    ? jsonTreeEntries(value, path, search, shown)
+    : { entries: [], filtered: false };
+  const searching = search !== null;
   const open = searching || expanded;
-  const typeLabel = Array.isArray(value) ? `Array (${entries.length} items)` : `Object (${entries.length} keys)`;
+  const typeLabel = Array.isArray(value) ? `Array (${total} items)` : `Object (${total} keys)`;
 
   return <div role="treeitem" aria-expanded={structured ? open : undefined} className="min-w-0" style={{ paddingLeft: depth === 0 ? 0 : 18 }}>
     <div className="flex min-w-0 items-start gap-2 rounded px-2 py-1.5 text-left hover:bg-hover">
@@ -57,14 +58,13 @@ function JsonTreeNode({ name, value, path, depth, matches, searching }: {
         value={child}
         path={jsonChildPath(path, key)}
         depth={depth + 1}
-        matches={matches}
-        searching={searching}
+        search={filtered ? search : null}
       />)}
-      {!searching && entries.length > shown && <button
+      {!filtered && total > shown && <button
         type="button"
         onClick={() => setShown(previous => previous + 100)}
         className="ml-7 rounded px-2 py-1.5 text-xs text-accent hover:bg-accent/10"
-      >Show next {Math.min(100, entries.length - shown)} of {entries.length}</button>}
+      >Show next {Math.min(100, total - shown)} of {total}</button>}
     </div>}
   </div>;
 }
@@ -156,13 +156,13 @@ export function CellValueInspector({ cell, onClose }: CellValueInspectorProps) {
             spellCheck={false}
             className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-text-muted"
           /></label>
-          {result && <p className="mt-1.5 text-[11px] text-text-muted">{result.count === 0 ? 'No matches' : `${result.count}${result.capped ? '+' : ''} matching values or keys`}</p>}
+          {result && <p className="mt-1.5 text-[11px] text-text-muted">{jsonSearchSummary(result)}</p>}
         </div>}
 
         <div data-inspector-value className="min-h-0 max-h-[min(500px,55vh)] flex-auto overflow-auto p-5">
           {!visible ? <div className="flex h-full flex-col items-center justify-center gap-2 text-center"><Eye size={22} className="text-warning-text/70" /><p className="text-sm text-text-primary">Sensitive value hidden</p><p className="text-xs text-text-muted">Hold to peek or reveal it for this view. Raw copying requires confirmation.</p></div>
             : view === 'tree' && json ? <div role="tree" aria-label="JSON value" className={`rounded-lg border border-border bg-surface p-3 ${cell.masked ? 'select-none' : 'select-text'}`}>
-              {(!result || result.paths.size > 0) && <JsonTreeNode name={Array.isArray(json) ? 'Array' : 'Object'} value={json} path="" depth={0} matches={result?.paths || new Set()} searching={Boolean(result)} />}
+              {(!result || result.paths.size > 0) && <JsonTreeNode name={cell.column} value={json} path="" depth={0} search={result} />}
               {result?.count === 0 && <p className="px-2 py-6 text-center text-xs text-text-muted">No JSON keys or values match.</p>}
             </div> : <pre className={`whitespace-pre-wrap break-words rounded-lg border border-border bg-surface p-4 font-mono text-xs leading-relaxed text-text-primary ${cell.masked ? 'select-none' : 'select-text'}`}>{raw}</pre>}
         </div>
