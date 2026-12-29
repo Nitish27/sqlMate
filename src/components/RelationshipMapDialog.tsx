@@ -11,7 +11,9 @@ import {
 } from '../utils/relationshipMap';
 
 const CARD_WIDTH = 240;
-const CARD_HEIGHT = 142;
+// Fits a header, four columns and the "+N more columns" line.
+const CARD_HEIGHT = 152;
+const ROW_PITCH = CARD_HEIGHT + 24;
 const BOARD_WIDTH = 1260;
 
 interface Position { x: number; y: number }
@@ -21,12 +23,12 @@ function layoutGraph(graph: RelationshipGraph): Layout {
   const incoming = graph.nodes.filter(node => node.direction === 'incoming' || node.direction === 'both');
   const outgoing = graph.nodes.filter(node => node.direction === 'outgoing');
   const rows = Math.max(incoming.length, outgoing.length, 1);
-  const height = Math.max(560, rows * 166 + 240);
+  const height = Math.max(560, rows * ROW_PITCH + 240);
   const positions = new Map<string, Position>();
   positions.set(graph.centerKey, { x: 510, y: height / 2 - CARD_HEIGHT / 2 });
-  const start = height / 2 - (rows - 1) * 166 / 2 - CARD_HEIGHT / 2;
-  incoming.forEach((node, index) => positions.set(node.key, { x: 65, y: start + index * 166 }));
-  outgoing.forEach((node, index) => positions.set(node.key, { x: 955, y: start + index * 166 }));
+  const start = height / 2 - (rows - 1) * ROW_PITCH / 2 - CARD_HEIGHT / 2;
+  incoming.forEach((node, index) => positions.set(node.key, { x: 65, y: start + index * ROW_PITCH }));
+  outgoing.forEach((node, index) => positions.set(node.key, { x: 955, y: start + index * ROW_PITCH }));
   return { height, positions };
 }
 
@@ -75,7 +77,8 @@ function RelationshipCard({ node, center, matched, engine, onOpen }: {
       onClick={() => onOpen(node)}
       title={description}
       aria-label={`${tableLabel(node.schema, node.name)}. ${description}`}
-      className={`absolute flex h-[142px] w-[240px] flex-col overflow-hidden rounded-xl border text-left shadow-xl transition-[border-color,opacity] ${center ? 'border-accent bg-[color-mix(in_srgb,var(--color-accent)_14%,var(--color-surface))]' : 'border-border-strong bg-surface'} ${matched ? 'ring-2 ring-accent' : ''} ${canOpen ? 'hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : 'cursor-default'} `}
+      style={{ width: CARD_WIDTH, height: CARD_HEIGHT }}
+      className={`absolute flex flex-col overflow-hidden rounded-xl border text-left shadow-xl transition-[border-color,opacity] ${center ? 'border-accent bg-[color-mix(in_srgb,var(--color-accent)_14%,var(--color-surface))]' : 'border-border-strong bg-surface'} ${matched ? 'ring-2 ring-accent' : ''} ${canOpen ? 'hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : 'cursor-default'} `}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
             <span className="min-w-0 truncate font-mono text-xs font-semibold text-text-primary" title={tableLabel(node.schema, node.name)}>{tableLabel(node.schema, node.name)}</span>
