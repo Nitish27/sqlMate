@@ -75,7 +75,7 @@ function RelationshipCard({ node, center, matched, engine, onOpen }: {
       onClick={() => onOpen(node)}
       title={description}
       aria-label={`${tableLabel(node.schema, node.name)}. ${description}`}
-      className={`absolute h-[142px] w-[240px] overflow-hidden rounded-xl border text-left shadow-xl transition-[border-color,opacity] ${center ? 'border-accent bg-[color-mix(in_srgb,var(--color-accent)_14%,var(--color-surface))]' : 'border-border-strong bg-surface'} ${matched ? 'ring-2 ring-accent' : ''} ${canOpen ? 'hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : 'cursor-default'} `}
+      className={`absolute flex h-[142px] w-[240px] flex-col overflow-hidden rounded-xl border text-left shadow-xl transition-[border-color,opacity] ${center ? 'border-accent bg-[color-mix(in_srgb,var(--color-accent)_14%,var(--color-surface))]' : 'border-border-strong bg-surface'} ${matched ? 'ring-2 ring-accent' : ''} ${canOpen ? 'hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : 'cursor-default'} `}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
             <span className="min-w-0 truncate font-mono text-xs font-semibold text-text-primary" title={tableLabel(node.schema, node.name)}>{tableLabel(node.schema, node.name)}</span>
@@ -88,8 +88,8 @@ function RelationshipCard({ node, center, matched, engine, onOpen }: {
             <span className="max-w-[90px] truncate text-text-muted" title={column.data_type}>{column.data_type || 'untyped'}</span>
           </div>
         ))}
-        {node.table && node.table.columns.length > 4 && <span className="text-text-muted">+{node.table.columns.length - 4} more columns</span>}
-        {node.missing && <span className="text-warning-text">Not in the selected database</span>}
+        {node.table && node.table.columns.length > 4 && <span className="block text-text-muted">+{node.table.columns.length - 4} more columns</span>}
+        {node.missing && <span className="block text-warning-text">Not in the selected database</span>}
       </div>
     </button>
   );
