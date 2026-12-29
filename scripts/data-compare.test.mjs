@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 
 const { outputFiles } = await build({ entryPoints: ['src/utils/dataCompare.ts'], bundle: true, platform: 'node', format: 'esm', write: false });
-const { comparableTables, compareRows, comparisonCoverage, parsePrimaryKeyRange } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
+const { changedFieldsLabel, comparableTables, compareRows, comparisonCoverage, parsePrimaryKeyRange } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 const column = (name, data_type = 'integer', is_primary_key = false) => ({ name, data_type, is_primary_key, is_nullable: false, default_value: null });
 const table = (name, columns, schema = null) => ({ name, schema, columns });
 const snapshot = tables => ({ engine: 'Postgres', database: 'app', tables });
@@ -85,4 +85,9 @@ test('compares columns by name and rejects duplicate keys', () => {
 
 test('rejects type drift between sampled connections', () => {
   assert.throws(() => compareRows(rows([['1', 'Alice']]), { ...rows([['1', 'Alice']]), column_types: ['integer', 'varchar'] }), /column type changed/);
+});
+
+test('a changed row counts its changed fields in words, one or many', () => {
+  assert.equal(changedFieldsLabel(1), '1 changed field');
+  assert.equal(changedFieldsLabel(2), '2 changed fields');
 });
