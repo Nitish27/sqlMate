@@ -1,6 +1,7 @@
 import type { HistoryItem, SavedConnection, SidebarItem, Tab } from '../store/databaseStore';
 import type { SavedQuery } from './savedQueries';
 import { connectionIdentity } from './connectionClarity';
+import { databaseDisplayName } from './connectionTypes';
 import { sidebarTableName, tableDisplayName } from './sqlIdentifiers';
 import { collectionRows, collectionToOpen, type CollectionInfo } from './mongoCollections';
 
@@ -32,6 +33,22 @@ interface QuickOpenState {
   queryHistory: HistoryItem[];
 }
 
+/** Where an item lives: the connection, then its database. A file database shows its file name. */
+const place = (connection: SavedConnection, database: string | null | undefined) =>
+  `${connection.name} / ${databaseDisplayName(database || '', connection.type)}`;
+
+/** One entry for each query on each connection and database: its latest run. */
+function latestRuns(history: HistoryItem[]): HistoryItem[] {
+  const latest = new Map<string, HistoryItem>();
+  for (const entry of history) {
+    const key = `${entry.connectionId}\u0000${entry.database ?? ''}\u0000${entry.sql.trim()}`;
+    const kept = latest.get(key);
+    if (!kept || entry.timestamp > kept.timestamp) latest.set(key, entry);
+  }
+  const keep = new Set(latest.values());
+  return history.filter(entry => keep.has(entry));
+}
+
 const kindOrder: Record<QuickOpenKind, number> = {
   table: 0, collection: 0, tab: 1, database: 2, connection: 3, saved: 4, history: 5,
 };
@@ -48,13 +65,13 @@ export function buildQuickOpenItems(state: QuickOpenState): QuickOpenItem[] {
     if (!connection) continue;
     const identity = connectionIdentity(connection);
     items.push({ id: `connection:${id}`, kind: 'connection', title: connection.name,
-      detail: `${identity.environment} | ${identity.target}`, searchText: `${connection.name} ${identity.target}`,
+      detail: `${identity.environment} | ${databaseDisplayName(identity.target, connection.type)}`, searchText: `${connection.name} ${identity.target}`,
       connectionId: id, targetId: id });
   }
 
   if (activeId && activeConnection) {
     for (const database of [...new Set(state.databases)]) {
-      items.push({ id: `database:${activeId}:${database}`, kind: 'database', title: database,
+      items.push({ id: `database:${activeId}:${database}`, kind: 'database', title: databaseDisplayName(database, activeConnection.type),
         detail: `Database | ${activeConnection.name}`, searchText: `${database} ${activeConnection.name}`,
         connectionId: activeId, targetId: database, database });
     }
@@ -62,7 +79,7 @@ export function buildQuickOpenItems(state: QuickOpenState): QuickOpenItem[] {
       if (item.item_type !== 'Table' && item.item_type !== 'View') continue;
       const tableName = sidebarTableName(item.name, item.schema, activeConnection.type);
       items.push({ id: `table:${activeId}:${item.item_type}:${tableName}`, kind: 'table', title: tableDisplayName(tableName, activeConnection.type),
-        detail: `${item.item_type} | ${activeConnection.name} / ${state.activeDatabase || activeConnection.database || ''}`,
+        detail: `${item.item_type} | ${place(activeConnection, state.activeDatabase || activeConnection.database)}`,
         searchText: `${item.name} ${item.schema || ''} ${activeConnection.name}`,
         connectionId: activeId, targetId: tableName, database: state.activeDatabase || undefined });
     }
@@ -84,7 +101,7 @@ export function buildQuickOpenItems(state: QuickOpenState): QuickOpenItem[] {
     if (tab.type === 'table' && currentDatabase && tab.database && tab.database !== currentDatabase) continue;
     items.push({ id: `tab:${tab.id}`, kind: 'tab', title: tab.title,
       // A keys tab's database is a Redis index; its title is the label (`db3`).
-      detail: `Open tab | ${connection.name} / ${tab.type === 'keys' ? tab.title : tab.database || currentDatabase || connection.database || ''}`,
+      detail: `Open tab | ${tab.type === 'keys' ? `${connection.name} / ${tab.title}` : place(connection, tab.database || currentDatabase || connection.database)}`,
       searchText: `${tab.title} ${connection.name}`, connectionId: tab.connectionId,
       targetId: tab.id, database: tab.database });
   }
@@ -93,17 +110,17 @@ export function buildQuickOpenItems(state: QuickOpenState): QuickOpenItem[] {
     if (!openIds.has(query.connectionId)) continue;
     const connection = connections.get(query.connectionId)!;
     items.push({ id: `saved:${query.id}`, kind: 'saved', title: query.name,
-      detail: `Saved SQL | ${connection.name} / ${query.database || connection.database || ''}`,
+      detail: `Saved SQL | ${place(connection, query.database || connection.database)}`,
       searchText: `${query.name} ${query.sql} ${connection.name}`, connectionId: query.connectionId,
       targetId: query.id, database: query.database });
   }
 
-  for (const history of state.queryHistory) {
+  for (const history of latestRuns(state.queryHistory)) {
     if (!openIds.has(history.connectionId)) continue;
     const connection = connections.get(history.connectionId)!;
     const excerpt = history.sql.trim().replace(/\s+/g, ' ').slice(0, 90) || 'Recent query';
     items.push({ id: `history:${history.id}`, kind: 'history', title: excerpt,
-      detail: `History | ${connection.name} / ${history.database || connection.database || ''}`,
+      detail: `History | ${place(connection, history.database || connection.database)}`,
       searchText: `${history.sql} ${connection.name}`, connectionId: history.connectionId,
       targetId: history.id, database: history.database });
   }

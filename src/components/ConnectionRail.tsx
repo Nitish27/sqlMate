@@ -31,7 +31,7 @@ export const ConnectionRail = () => {
   return (
     <div className="relative w-14 bg-background border-r border-border flex flex-col items-center py-4 gap-4 z-40 h-full shrink-0">
       {disconnectError && (
-        <div role="alert" className="absolute left-16 top-2 z-50 max-w-xs rounded border border-red-500/30 bg-surface p-3 text-xs text-red-400 shadow-xl">
+        <div role="alert" className="absolute left-16 top-2 z-50 max-w-xs rounded border border-red-500/30 bg-surface p-3 text-xs text-danger-text shadow-xl">
           {disconnectError}
           <button onClick={() => setDisconnectError(null)} aria-label="Dismiss disconnect error" className="ml-3 text-text-primary">x</button>
         </div>
@@ -43,7 +43,7 @@ export const ConnectionRail = () => {
         title="Open Connection (⌘O)"
       >
         <Plug size={18} className="rotate-45 group-hover:rotate-0 transition-transform duration-300" />
-        <div className="absolute inset-0 rounded-lg border border-white/5 group-hover:border-accent/50 transition-colors" />
+        <div className="absolute inset-0 rounded-lg border border-border group-hover:border-accent/50 transition-colors" />
       </button>
 
       <div className="w-8 h-[1px] bg-border mb-2" />

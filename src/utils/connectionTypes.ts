@@ -8,6 +8,9 @@ export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ??
 /** A preview always runs in Safe mode, with one database for each saved connection. */
 export const isReadOnlyPreview = (type?: ConnectionType) => !engineCan(type).writes;
 export const isFileConnection = (type?: ConnectionType) => engineCan(type).file;
+/** A file database is known by its file name; the folders around it stay out of view. */
+export const databaseDisplayName = (database: string, type?: ConnectionType) =>
+  isFileConnection(type) ? database.split(/[\\/]/).pop() || database : database;
 
 export type EngineModel = 'sql' | 'keyValue' | 'document';
 /** Tables and SQL, keys and values, or documents. Decides which sidebar, tabs and editor a connection gets. */
@@ -22,6 +25,10 @@ export function assertNever(value: never): never {
 /** False for a saved connection without SQL, so SQL-only loaders skip it. Unknown ids count as SQL. */
 export const connectionUsesSql = (connections: ReadonlyArray<{ id: string; type?: ConnectionType }>, id: string) =>
   isSqlConnection(connections.find(connection => connection.id === id)?.type);
+
+/** The two letters on a connection's avatar. SQL Server takes MS, so MySQL keeps My. */
+export const connectionBadge = (type: ConnectionType = 'Postgres') =>
+  type === 'SqlServer' ? 'MS' : type === 'ClickHouse' ? 'Ch' : type.substring(0, 2);
 
 export const defaultConnectionPort = (type?: ConnectionType) => type === 'MongoDb' ? 27017 : type === 'Redis' ? 6379 : type === 'ClickHouse' ? 8443 : type === 'SqlServer' ? 1433 : type === 'MySql' ? 3306 : 5432;
 

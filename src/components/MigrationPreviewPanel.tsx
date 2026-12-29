@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Clipboard, Download } from 'lucide-react';
-import { formatMigrationPreview, planPostgresMigration } from '../utils/migrationPreview';
+import { formatMigrationPreview, migrationPreviewSummary, planPostgresMigration } from '../utils/migrationPreview';
 import type { SchemaSnapshot } from '../utils/schemaCompare';
 
 export function MigrationPreviewPanel({ source, target, sourceLabel, targetLabel }: {
@@ -50,7 +50,7 @@ export function MigrationPreviewPanel({ source, target, sourceLabel, targetLabel
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 id="migration-preview-title" className="text-sm font-semibold text-text-primary">Migration Preview</h3>
-          <p className="mt-1 text-xs text-text-secondary">{plan.statements.length} SQL statements &middot; {plan.manual.length} differences for manual review</p>
+          <p className="mt-1 text-xs text-text-secondary">{migrationPreviewSummary(plan)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void copy()} disabled={!sql || saving} className="inline-flex items-center gap-1.5 rounded-md border border-border-strong px-3 py-2 text-xs hover:bg-hover disabled:opacity-40">
@@ -65,7 +65,7 @@ export function MigrationPreviewPanel({ source, target, sourceLabel, targetLabel
         This is a partial script for review. SqlMate does not run it. Verify the target and current schema before using it; schema changes can lock tables.
       </p>
       {notice && <p role="status" className="text-xs text-text-secondary">{notice}</p>}
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
       {sql ? (
         <pre tabIndex={0} aria-label="Generated PostgreSQL SQL" className="max-h-[320px] select-text overflow-auto rounded-lg border border-border-strong bg-surface p-3 font-mono text-xs leading-relaxed focus-visible:outline focus-visible:outline-accent">{sql}</pre>
       ) : (

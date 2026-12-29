@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
-import { engineCan } from '../utils/connectionTypes';
+import { databaseDisplayName, engineCan } from '../utils/connectionTypes';
 
 export const ExportDialog = () => {
   const { 
@@ -17,6 +17,7 @@ export const ExportDialog = () => {
     savedConnections,
   } = useDatabaseStore();
   const databaseType = savedConnections.find(connection => connection.id === activeConnectionId)?.type;
+  const databaseName = databaseDisplayName(activeDatabase ?? '', databaseType);
 
   const canExportSchema = databaseType !== 'Postgres';
   const formats = engineCan(databaseType).parquet ? ['csv', 'json', 'sql', 'parquet'] as const : ['csv', 'json', 'sql'] as const;
@@ -138,22 +139,22 @@ export const ExportDialog = () => {
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center animate-in fade-in duration-200">
-      <div className="bg-[#1e1e1e] border border-[#333] rounded-xl shadow-2xl w-[650px] max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+      <div className="bg-background border border-border rounded-xl shadow-2xl w-[650px] max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
         
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[#333]">
+        <div className="flex items-center justify-between p-4 border-b border-border">
           <div className="flex items-center gap-2">
             <div className="p-2 bg-accent/10 rounded-lg">
               <Download size={18} className="text-accent" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white">Export Data</h2>
-              <p className="text-[11px] text-text-muted">Extract tables from {activeDatabase}</p>
+              <h2 className="text-sm font-semibold text-text-primary">Export Data</h2>
+              <p className="text-[11px] text-text-muted">Extract tables from {databaseName}</p>
             </div>
           </div>
           <button 
             onClick={() => setShowExportDialog(false)}
-            className="p-1.5 hover:bg-[#2a2a2a] rounded-md text-text-muted hover:text-white transition-colors"
+            className="p-1.5 hover:bg-hover rounded-md text-text-muted hover:text-text-primary transition-colors"
           >
             <X size={18} />
           </button>
@@ -167,7 +168,7 @@ export const ExportDialog = () => {
               <div className="grid grid-cols-2 gap-6">
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Format</label>
-                  <div className="flex p-0.5 bg-[#252525] border border-[#333] rounded-lg">
+                  <div className="flex p-0.5 bg-sidebar border border-border rounded-lg">
                     {formats.map(f => (
                       <button
                         key={f}
@@ -184,12 +185,12 @@ export const ExportDialog = () => {
                   <label className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Storage Path</label>
                   <div 
                     onClick={handleSelectPath}
-                    className="w-full bg-[#252525] border border-[#333] rounded px-3 py-2 text-xs text-white cursor-pointer hover:border-accent/40 transition-colors truncate min-h-[34px] flex items-center"
+                    className="w-full bg-sidebar border border-border rounded px-3 py-2 text-xs text-text-primary cursor-pointer hover:border-accent/40 transition-colors truncate min-h-[34px] flex items-center"
                   >
                     {options.outputPath ? (
                       <span className="truncate">{options.outputPath}</span>
                     ) : (
-                      <span className="text-[#555]">Select where to save...</span>
+                      <span className="text-text-muted">Select where to save...</span>
                     )}
                   </div>
                 </div>
@@ -204,12 +205,12 @@ export const ExportDialog = () => {
                     <button onClick={() => setOptions({...options, tables: []})} className="text-[10px] text-text-muted hover:underline">Clear</button>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 h-48 overflow-y-auto p-2 bg-[#252525] border border-[#333] rounded-lg custom-scrollbar">
+                <div className="grid grid-cols-2 gap-2 h-48 overflow-y-auto p-2 bg-sidebar border border-border rounded-lg custom-scrollbar">
                   {allTables.map(table => (
                     <div 
                       key={table}
                       onClick={() => toggleTable(table)}
-                      className={`flex items-center gap-2 px-3 py-2 rounded-md cursor-pointer border transition-all ${options.tables.includes(table) ? 'bg-accent/10 border-accent/30 text-accent' : 'border-transparent text-text-secondary hover:bg-[#333]'}`}
+                      className={`flex items-center gap-2 px-3 py-2 rounded-md cursor-pointer border transition-all ${options.tables.includes(table) ? 'bg-accent/10 border-accent/30 text-accent' : 'border-transparent text-text-secondary hover:bg-hover'}`}
                     >
                       <List size={14} className={options.tables.includes(table) ? 'text-accent' : 'text-text-muted'} />
                       <span className="text-[12px] truncate font-medium">{tableDisplayName(table, databaseType)}</span>
@@ -223,7 +224,7 @@ export const ExportDialog = () => {
               </div>
 
               {/* Formatting Options */}
-              <p role="note" className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded p-3">
+              <p role="note" className="text-xs text-warning-text bg-amber-500/10 border border-amber-500/20 rounded p-3">
                 Exports contain raw database values. Grid masking does not apply to saved files.
               </p>
               {options.format === 'sql' && (
@@ -235,7 +236,7 @@ export const ExportDialog = () => {
                       checked={options.includeSchema && canExportSchema}
                       disabled={!canExportSchema}
                       onChange={e => setOptions({...options, includeSchema: e.target.checked})}
-                      className="rounded border-[#333] bg-[#252525] text-accent"
+                      className="rounded border-border bg-sidebar text-accent"
                     />
                     <label htmlFor="incSchema" className="text-xs text-text-secondary">
                       {canExportSchema ? 'Include DDL (Schema)' : 'Table definitions are not available for PostgreSQL yet. Use pg_dump --schema-only.'}
@@ -247,7 +248,7 @@ export const ExportDialog = () => {
                       id="incData"
                       checked={options.includeData}
                       onChange={e => setOptions({...options, includeData: e.target.checked})}
-                      className="rounded border-[#333] bg-[#252525] text-accent"
+                      className="rounded border-border bg-sidebar text-accent"
                     />
                     <label htmlFor="incData" className="text-xs text-text-secondary">Include Insert Statements</label>
                   </div>
@@ -260,11 +261,11 @@ export const ExportDialog = () => {
             <div className="space-y-8 py-4">
               <div className="flex flex-col items-center gap-4">
                 {progress?.status === 'complete' ? (
-                  <div className="w-12 h-12 bg-green-500/10 border border-green-500/20 rounded-full flex items-center justify-center text-green-500 animate-in zoom-in duration-300">
+                  <div className="w-12 h-12 bg-green-500/10 border border-green-500/20 rounded-full flex items-center justify-center text-success-text animate-in zoom-in duration-300">
                     <Check size={28} />
                   </div>
                 ) : progress?.status === 'error' ? (
-                  <div className="w-12 h-12 bg-red-500/10 border border-red-500/20 rounded-full flex items-center justify-center text-red-500">
+                  <div className="w-12 h-12 bg-red-500/10 border border-red-500/20 rounded-full flex items-center justify-center text-danger-text">
                     <AlertCircle size={28} />
                   </div>
                 ) : (
@@ -272,7 +273,7 @@ export const ExportDialog = () => {
                 )}
                 
                 <div className="text-center">
-                  <h3 className="text-lg font-semibold text-white">
+                  <h3 className="text-lg font-semibold text-text-primary">
                     {progress?.status === 'complete' ? 'Export Complete' : 
                      progress?.status === 'error' ? 'Export Failed' : 'Exporting Data...'}
                   </h3>
@@ -285,25 +286,25 @@ export const ExportDialog = () => {
               </div>
 
               {progress?.status === 'processing' && (
-                <div className="p-4 bg-[#252525] border border-[#333] rounded-lg">
+                <div className="p-4 bg-sidebar border border-border rounded-lg">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[11px] font-medium text-text-muted">Rows Exported</span>
                     <span className="text-[11px] font-bold text-accent">{progress.rowsExported.toLocaleString()}</span>
                   </div>
-                  <div className="h-1 bg-[#333] rounded-full overflow-hidden">
+                  <div className="h-1 bg-surface-elevated rounded-full overflow-hidden">
                     <div className="h-full bg-accent animate-pulse w-full origin-left" />
                   </div>
                 </div>
               )}
 
               {error && (
-                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs font-mono break-all max-h-40 overflow-y-auto">
+                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-danger-text text-xs font-mono break-all max-h-40 overflow-y-auto">
                   {error}
                 </div>
               )}
 
               {progress?.error && (
-                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs font-mono break-all max-h-40 overflow-y-auto">
+                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-danger-text text-xs font-mono break-all max-h-40 overflow-y-auto">
                   {progress.error}
                 </div>
               )}
@@ -312,12 +313,12 @@ export const ExportDialog = () => {
         </div>
 
         {/* Footer */}
-        <div className="p-4 bg-[#252526] border-t border-[#333] flex justify-end gap-3">
+        <div className="p-4 bg-sidebar border-t border-border flex justify-end gap-3">
           {step === 'config' && (
             <>
               <button 
                 onClick={() => setShowExportDialog(false)}
-                className="px-4 py-2 text-xs font-medium text-text-muted hover:text-white transition-colors"
+                className="px-4 py-2 text-xs font-medium text-text-muted hover:text-text-primary transition-colors"
               >
                 Cancel
               </button>
@@ -341,7 +342,7 @@ export const ExportDialog = () => {
                 setProgress(null);
                 setLoading(false);
               }}
-              className="px-6 py-2 bg-[#333] hover:bg-[#444] text-white text-xs font-bold rounded-lg transition-all"
+              className="px-6 py-2 bg-surface-elevated hover:bg-hover text-text-primary text-xs font-bold rounded-lg transition-all"
             >
               Close
             </button>

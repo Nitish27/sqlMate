@@ -9,7 +9,7 @@ import { databaseLabel } from '../utils/redisKeys';
 import { connectionIdentity, requiresProtectionDowngradeConfirmation, safetyModeDescription, safetyModeLabel, type SafetyMode } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
-import { isReadOnlyPreview, engineCan, isFileConnection } from '../utils/connectionTypes';
+import { isReadOnlyPreview, engineCan, isFileConnection, databaseDisplayName } from '../utils/connectionTypes';
 
 interface ToolbarProps {
   onQuickOpen?: () => void;
@@ -74,6 +74,10 @@ export const Toolbar = ({
   const readOnlyPreview = isReadOnlyPreview(connection?.type);
   const can = engineCan(connection?.type);
   const connectionDetails = connection ? connectionIdentity(connection) : null;
+  // A Redis database is a number, and a file database is a path: show each by its short name.
+  const activeDatabaseName = !activeDatabase ? ''
+    : connection?.type === 'Redis' ? databaseLabel(Number(activeDatabase))
+    : databaseDisplayName(activeDatabase, connection?.type);
 
   // Handle switching to a different saved connection
   const handleSwitchConnection = async (conn: SavedConnection) => {
@@ -248,8 +252,8 @@ export const Toolbar = ({
           aria-label={`Write protection for ${connection?.name || 'current connection'}`}
           className={`ml-1 h-8 max-w-44 rounded-full border px-2 text-[11px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
             safeMode === 'Silent' ? 'border-border-strong bg-background text-text-secondary hover:border-accent' :
-            safeMode === 'Alert' ? 'border-yellow-600/50 text-yellow-500 bg-yellow-500/5' :
-            'border-red-600/50 text-red-500 bg-red-500/5'
+            safeMode === 'Alert' ? 'border-yellow-600/50 text-warning-text bg-yellow-500/5' :
+            'border-red-600/50 text-danger-text bg-red-500/5'
           }`}
           title={safetyModeDescription(safeMode, connection?.type)}
         >
@@ -264,20 +268,22 @@ export const Toolbar = ({
         <div className="flex h-8 min-w-0 max-w-full items-center rounded-md border border-border-strong bg-background px-1 text-[11px] font-medium shadow-sm">
           
           {/* Connection Switcher */}
-          <div ref={connDropdownRef} className="relative h-full flex items-center">
+          <div ref={connDropdownRef} className="relative flex h-full max-w-max flex-1 items-center">
             <button 
               onClick={() => {
                 setConnDropdownOpen(!connDropdownOpen);
               }}
               title={connectionDetails?.description || 'No connection selected'}
-              className={`flex min-w-0 items-center gap-1.5 px-2 py-1 h-full rounded hover:bg-surface transition-colors ${connDropdownOpen ? 'bg-surface' : ''}`}
+              className={`flex min-w-0 max-w-full items-center gap-1.5 px-2 py-1 h-full rounded hover:bg-surface transition-colors ${connDropdownOpen ? 'bg-surface' : ''}`}
             >
-              <div className={`w-2 h-2 rounded-full bg-${connection?.color || 'blue'}-500 shadow-[0_0_5px_rgba(0,122,204,0.5)]`} />
-              <span className={`uppercase tracking-tight font-bold ${connectionDetails?.environment === 'PRODUCTION' ? 'text-amber-400' : 'text-text-secondary'}`}>{connectionDetails?.environment || 'NO CONNECTION'}</span>
-              <span className="text-text-muted">|</span>
-              <div className="flex min-w-0 items-center gap-1 text-text-secondary">
-                <Server size={12} className="opacity-70" />
-                <span className="max-w-[120px] truncate">{connection?.name || 'No Connection'}</span>
+              <div className={`w-2 h-2 shrink-0 rounded-full bg-${connection?.color || 'blue'}-500 shadow-[0_0_5px_rgba(0,122,204,0.5)]`} />
+              <span className={`max-w-[6rem] shrink-0 truncate uppercase tracking-tight font-bold ${connectionDetails?.environment === 'PRODUCTION' ? 'text-warning-text' : 'text-text-secondary'}`}>{connectionDetails?.environment || 'NO CONNECTION'}</span>
+              <div className="toolbar-breadcrumb-connection-name flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 text-text-muted">|</span>
+                <div className="flex min-w-0 items-center gap-1 text-text-secondary">
+                  <Server size={12} className="shrink-0 opacity-70" />
+                  <span className="toolbar-breadcrumb-name max-w-[120px]">{connection?.name || 'No Connection'}</span>
+                </div>
               </div>
             </button>
 
@@ -290,7 +296,7 @@ export const Toolbar = ({
                       key={conn.id}
                       disabled={switchingId === conn.id}
                       onClick={() => handleSwitchConnection(conn)}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-accent hover:text-white text-left text-text-secondary transition-colors disabled:opacity-50"
+                      className="group w-full flex items-center gap-2 px-3 py-1.5 hover:bg-accent hover:text-white text-left text-text-secondary transition-colors disabled:opacity-50"
                     >
                       <div className={`w-2 h-2 rounded-full bg-${conn.color}-500`} />
                       <span className="flex-1 min-w-0">
@@ -300,11 +306,11 @@ export const Toolbar = ({
                       {switchingId === conn.id ? (
                         <Loader2 size={12} className="animate-spin" />
                       ) : conn.id === activeConnectionId ? (
-                        <Check size={12} className="text-accent group-hover:text-white" />
+                        <Check size={12} className="text-accent group-hover:text-accent-contrast" />
                       ) : null}
                     </button>
                   ))}
-                  {switchError && <div role="alert" className="mx-2 my-1 rounded border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-red-400">{switchError}</div>}
+                  {switchError && <div role="alert" className="mx-2 my-1 rounded border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-danger-text">{switchError}</div>}
                   <div className="border-t border-border-strong my-1" />
                   <button 
                     onClick={() => {
@@ -323,29 +329,29 @@ export const Toolbar = ({
           
           {activeConnectionId && (
             <>
-              <ChevronRight size={12} className="text-text-muted mx-0.5 opacity-50" />
+              <ChevronRight size={12} className="shrink-0 text-text-muted mx-0.5 opacity-50" />
               <button
                 onClick={() => {
                   setConnDropdownOpen(false);
                   setShowDatabaseSelector(true);
                 }}
                 disabled={readOnlyPreview}
-                aria-label={readOnlyPreview ? `Connected database: ${activeDatabase}` : 'Open database'}
+                aria-label={readOnlyPreview ? `Connected database: ${activeDatabaseName}` : 'Open database'}
                 title={readOnlyPreview ? 'This preview uses one database per profile' : 'Open Database (Cmd/Ctrl+K)'}
-                className="flex h-full min-w-0 items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="flex h-full items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Database size={12} className="shrink-0 opacity-70" />
-                <span className="max-w-[120px] truncate">{activeDatabase && connection?.type === 'Redis' ? databaseLabel(Number(activeDatabase)) : activeDatabase || 'Select database'}</span>
+                <span className="toolbar-breadcrumb-name max-w-[120px]" title={activeDatabase && isFileConnection(connection?.type) ? activeDatabase : undefined}>{activeDatabaseName || 'Select database'}</span>
               </button>
             </>
           )}
 
           {activeTable && (
             <>
-              <ChevronRight size={12} className="text-text-muted mx-0.5 opacity-50" />
-              <div className="flex min-w-0 items-center gap-1 px-2 py-1 h-full rounded text-accent">
-                <Layout size={12} />
-                <span className="max-w-[160px] truncate font-semibold tracking-wider" title={tableDisplayName(activeTable, connection?.type)}>{tableDisplayName(activeTable, connection?.type)}</span>
+              <ChevronRight size={12} className="toolbar-breadcrumb-table shrink-0 text-text-muted mx-0.5 opacity-50" />
+              <div className="toolbar-breadcrumb-table flex h-full max-w-max flex-1 items-center gap-1 px-2 py-1 rounded text-accent">
+                <Layout size={12} className="shrink-0" />
+                <span className="toolbar-breadcrumb-name max-w-[160px] font-semibold tracking-wider" title={tableDisplayName(activeTable, connection?.type)}>{tableDisplayName(activeTable, connection?.type)}</span>
               </div>
             </>
           )}
@@ -415,7 +421,7 @@ export const Toolbar = ({
                 Enter password for <span className="text-text-primary font-medium">{passwordPrompt.connection.name}</span>
               </p>
               {switchError && (
-                <div className="p-2 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-[11px]">
+                <div className="p-2 bg-red-500/10 border border-red-500/30 rounded text-danger-text text-[11px]">
                   {switchError}
                 </div>
               )}

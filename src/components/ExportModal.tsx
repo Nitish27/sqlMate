@@ -77,20 +77,20 @@ export const ExportModal = ({ tableName, columns, connectionId, filters, sortCon
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm">
-      <div className="bg-[#2C2C2C] border border-[#3C3C3C] rounded-lg shadow-2xl w-[400px] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#3C3C3C] flex items-center justify-between">
+      <div className="bg-background border border-border-strong rounded-lg shadow-2xl w-[400px] overflow-hidden">
+        <div className="px-4 py-3 border-b border-border flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Download size={16} className="text-accent" />
-            <span className="text-[13px] font-bold text-white">Export Table: {tableDisplayName(tableName, databaseType)}</span>
+            <span className="text-[13px] font-bold text-text-primary">Export Table: {tableDisplayName(tableName, databaseType)}</span>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-white transition-colors">
+          <button onClick={onClose} className="text-text-muted hover:text-text-primary transition-colors">
             <X size={16} />
           </button>
         </div>
 
         <div className="p-6 flex flex-col gap-4">
           {(columns.length === 0 || hasSensitiveColumns(columns)) && (
-            <p role="note" className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded p-3">
+            <p role="note" className="text-xs text-warning-text bg-amber-500/10 border border-amber-500/20 rounded p-3">
               This table may contain secrets. Exported files contain raw values, not masked grid values.
             </p>
           )}
@@ -104,8 +104,8 @@ export const ExportModal = ({ tableName, columns, connectionId, filters, sortCon
                   aria-pressed={format === id}
                   className={`flex flex-col items-center justify-center gap-2 p-4 rounded-md border transition-all ${
                     format === id
-                      ? 'bg-accent/10 border-accent text-white'
-                      : 'bg-[#333333] border-transparent text-gray-400 hover:border-[#444444]'
+                      ? 'bg-accent/10 border-accent text-text-primary'
+                      : 'bg-sidebar border-transparent text-text-secondary hover:border-border-strong'
                   }`}
                 >
                   <Icon size={20} />
@@ -116,16 +116,16 @@ export const ExportModal = ({ tableName, columns, connectionId, filters, sortCon
           </div>
 
           {error && (
-            <div className="text-red-500 text-[11px] bg-red-500/10 p-2 rounded border border-red-500/20">
+            <div className="text-danger-text text-[11px] bg-red-500/10 p-2 rounded border border-red-500/20">
               Error: {error}
             </div>
           )}
         </div>
 
-        <div className="px-4 py-3 bg-[#252526] border-t border-[#3C3C3C] flex justify-end gap-2">
+        <div className="px-4 py-3 bg-sidebar border-t border-border flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="px-4 py-1.5 text-[12px] font-medium text-gray-300 hover:text-white transition-colors"
+            className="px-4 py-1.5 text-[12px] font-medium text-text-secondary hover:text-text-primary transition-colors"
           >
             Cancel
           </button>

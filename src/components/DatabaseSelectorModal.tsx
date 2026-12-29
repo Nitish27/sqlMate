@@ -193,7 +193,7 @@ export const DatabaseSelectorModal = () => {
           </div>
         </div>
 
-        {error && <div role="alert" className="flex items-start gap-2 border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-400">
+        {error && <div role="alert" className="flex items-start gap-2 border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-danger-text">
           <AlertCircle size={14} className="mt-0.5 shrink-0" />{error}
         </div>}
 
@@ -243,7 +243,7 @@ export const DatabaseSelectorModal = () => {
             </button>}
             <button type="button" onClick={() => void (isCreating ? handleCreate() : selectedDatabase && handleSelect(selectedDatabase))}
               disabled={isSubmitting || (isCreating ? !newDbName.trim() : isLoading || !selectedDatabase)}
-              className="flex min-w-20 items-center justify-center gap-1 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50">
+              className="flex min-w-20 items-center justify-center gap-1 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50">
               {isSubmitting && <Loader2 size={13} className="animate-spin" />}
               {isCreating ? 'Create' : 'Open'}
             </button>

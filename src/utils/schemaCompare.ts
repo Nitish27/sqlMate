@@ -115,3 +115,10 @@ export function compareSchemas(source: SchemaSnapshot, target: SchemaSnapshot): 
     },
   };
 }
+
+/** A table's count line: "1 column difference", "3 column differences" or "No column differences". */
+export function columnDifferenceLabel(table: { columns: Pick<ColumnDiff, 'status'>[] }): string {
+  const count = table.columns.filter(column => column.status !== 'unchanged').length;
+  if (count === 0) return 'No column differences';
+  return `${count} column ${count === 1 ? 'difference' : 'differences'}`;
+}

@@ -268,7 +268,7 @@ export const TabManager = () => {
             )}
             {running[tab.id] && <LoaderCircle size={11} className="shrink-0 animate-spin text-accent" aria-label="Query running" />}
             {sessions[tab.id] && sessions[tab.id].state !== 'idle' && (
-              <span className={`shrink-0 rounded px-1 text-[9px] font-bold ${sessions[tab.id].state === 'failed' ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-500'}`}
+              <span className={`shrink-0 rounded px-1 text-[9px] font-bold ${sessions[tab.id].state === 'failed' ? 'bg-red-500/20 text-danger-text' : 'bg-amber-500/20 text-warning-text'}`}
                 title={sessions[tab.id].state === 'failed' ? 'Failed transaction' : 'Open transaction'}>TX</span>
             )}
             <button

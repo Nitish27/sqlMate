@@ -28,7 +28,7 @@ export function SidebarSavedQueries() {
         />
       </label>
     </div>
-    {savedQueryError && <p role="status" className="border-b border-amber-500/20 bg-amber-500/10 p-2 text-[11px] text-amber-200">{savedQueryError}</p>}
+    {savedQueryError && <p role="status" className="border-b border-amber-500/20 bg-amber-500/10 p-2 text-[11px] text-warning-text">{savedQueryError}</p>}
     {notice && <p role="status" className="border-b border-border p-2 text-[11px] text-text-secondary">{notice}</p>}
     <div className="min-h-0 flex-1 overflow-y-auto py-2 custom-scrollbar">
       {savedQueryStatus === 'loading' ? <p className="px-4 py-3 text-xs text-text-muted">Loading saved queries...</p>
@@ -59,10 +59,10 @@ export function SidebarSavedQueries() {
                 className="min-w-0 flex-1 truncate text-left text-xs font-medium text-text-primary hover:text-accent"
               >{query.name}</button>
               <button onClick={() => { setEditingId(query.id); setDraftName(query.name); }} aria-label={`Rename ${query.name}`} title="Rename" className="rounded p-1 text-text-muted opacity-0 hover:text-accent focus:opacity-100 group-hover:opacity-100"><Pencil size={12} /></button>
-              <button onClick={() => setDeletingId(query.id)} aria-label={`Delete ${query.name}`} title="Delete" className="rounded p-1 text-text-muted opacity-0 hover:text-red-400 focus:opacity-100 group-hover:opacity-100"><Trash2 size={12} /></button>
+              <button onClick={() => setDeletingId(query.id)} aria-label={`Delete ${query.name}`} title="Delete" className="rounded p-1 text-text-muted opacity-0 hover:text-danger-text focus:opacity-100 group-hover:opacity-100"><Trash2 size={12} /></button>
             </div>
             {connection && query.targetFingerprint !== connectionTargetFingerprint(connection)
-              ? <p className="mt-0.5 text-[10px] text-amber-300">Connection target changed · review before running</p>
+              ? <p className="mt-0.5 text-[10px] text-warning-text">Connection target changed · review before running</p>
               : query.database && <p className="mt-0.5 truncate text-[10px] text-text-muted">{query.database}</p>}
             <p className="mt-1 line-clamp-2 break-all font-mono text-[10px] text-text-muted">{query.sql.slice(0, 160)}</p>
           </>}

@@ -124,13 +124,13 @@ const forgetClosedTabs = () => {
 
 const NO_ID = 'This document has no _id, so it cannot be edited.';
 const TIME_SERIES_FIELDS = 'Time-series values are read-only: MongoDB refuses changes to a document found by _id. Insert or delete documents instead.';
-const menuItemClass = 'flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-[#094771] focus:text-white cursor-default rounded-sm data-[disabled]:opacity-40';
-const menuClass = 'min-w-[180px] bg-[#252526] border border-[#454545] rounded-md overflow-hidden p-1 shadow-xl z-[110]';
+const menuItemClass = 'flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-accent focus:text-white cursor-default rounded-sm data-[disabled]:opacity-40';
+const menuClass = 'min-w-[180px] bg-sidebar border border-border-strong rounded-md overflow-hidden p-1 shadow-xl z-[110]';
 
 const MenuItem = ({ icon: Icon, label, blocked, destructive, onSelect }: {
   icon: LucideIcon; label: string; blocked?: string | null; destructive?: boolean; onSelect: () => void;
 }) => (
-  <ContextMenu.Item className={`${menuItemClass} ${destructive ? 'text-red-300' : ''}`} disabled={!!blocked} onSelect={onSelect} title={blocked ?? undefined}>
+  <ContextMenu.Item className={`${menuItemClass} ${destructive ? 'text-danger-text' : ''}`} disabled={!!blocked} onSelect={onSelect} title={blocked ?? undefined}>
     <Icon size={13} /><span>{label}</span>
   </ContextMenu.Item>
 );
@@ -725,7 +725,7 @@ export const TabContentDocuments = ({ tabId, connectionId }: { tabId: string; co
           </ContextMenu.Portal>
         </ContextMenu.Sub>
         <MenuItem icon={Eraser} label="Remove field" blocked={fieldBlocked ?? (cell ? null : 'This document has no such field.')} onSelect={() => void removeCell(index, field)} />
-        <ContextMenu.Separator className="my-1 h-px bg-[#454545]" />
+        <ContextMenu.Separator className="my-1 h-px bg-border-strong" />
         <MenuItem icon={FileJson} label="Edit document as JSON" blocked={fieldReason(index) ?? blocked} onSelect={() => void openEditor(index)} />
         <MenuItem icon={Copy} label="Clone document" blocked={blocked} onSelect={() => void cloneRow(index)} />
         {deleted

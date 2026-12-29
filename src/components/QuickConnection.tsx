@@ -2,10 +2,10 @@ import { Plus, Database } from "lucide-react";
 
 export const QuickConnection = ({ savedConnections, onConnect }: any) => {
   return (
-    <div className="flex-1 bg-[#1e1e1e] p-8 overflow-y-auto">
+    <div className="flex-1 bg-background p-8 overflow-y-auto">
        <div className="max-w-4xl mx-auto">
-          <h2 className="text-xl font-semibold mb-6 flex items-center gap-2 text-[#cccccc]">
-             <Database size={20} className="text-[#007acc]" />
+          <h2 className="text-xl font-semibold mb-6 flex items-center gap-2 text-text-primary">
+             <Database size={20} className="text-accent" />
              Your Connections
           </h2>
           
@@ -14,20 +14,20 @@ export const QuickConnection = ({ savedConnections, onConnect }: any) => {
                 <div 
                    key={conn.id}
                    onDoubleClick={() => onConnect(conn.id)}
-                   className="aspect-video bg-[#252526] border border-[#3C3C3C] rounded-md p-4 flex flex-col items-center justify-center gap-3 cursor-pointer hover:bg-[#2C2C2C] hover:border-[#007acc]/50 transition-all group"
+                   className="aspect-video bg-sidebar border border-border-strong rounded-md p-4 flex flex-col items-center justify-center gap-3 cursor-pointer hover:bg-hover hover:border-accent/50 transition-all group"
                 >
                    <div className={`p-3 rounded-full bg-opacity-10 bg-${conn.color}-500 text-${conn.color}-500 group-hover:scale-110 transition-transform`}>
-                      <Database size={24} className={conn.type === 'Postgres' ? 'text-[#336791]' : conn.type === 'MySql' ? 'text-[#E68E00]' : 'text-[#003B57]'} />
+                      <Database size={24} className={conn.type === 'Postgres' ? 'text-blue-700 dark:text-blue-400' : conn.type === 'MySql' ? 'text-orange-600 dark:text-orange-400' : 'text-sky-800 dark:text-sky-400'} />
                    </div>
                    <div className="text-center">
-                      <h3 className="font-medium text-sm text-[#cccccc] group-hover:text-white">{conn.name}</h3>
-                      <p className="text-xs text-[#999999]">{conn.type}</p>
+                      <h3 className="font-medium text-sm text-text-primary group-hover:text-text-primary">{conn.name}</h3>
+                      <p className="text-xs text-text-secondary">{conn.type}</p>
                    </div>
                 </div>
              ))}
 
              <button 
-                className="aspect-video border border-dashed border-[#3C3C3C] rounded-md flex flex-col items-center justify-center gap-2 text-[#999999] hover:text-white hover:border-[#cccccc] hover:bg-[#252526] transition-all"
+                className="aspect-video border border-dashed border-border-strong rounded-md flex flex-col items-center justify-center gap-2 text-text-secondary hover:text-text-primary hover:border-text-secondary hover:bg-hover transition-all"
              >
                 <Plus size={24} />
                 <span className="text-xs font-medium">New Connection</span>

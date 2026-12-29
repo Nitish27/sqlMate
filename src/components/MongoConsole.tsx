@@ -206,7 +206,7 @@ const EntryBlock = ({ entry, canMore, busy, onMore, onOpen, onExport, onView }: 
           </button>
         )}
       </div>
-      {entry.state === 'failed' && <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs text-red-400">{entry.error}</pre>}
+      {entry.state === 'failed' && <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs text-danger-text">{entry.error}</pre>}
       {entry.state === 'cancelled' && <p className="mt-1 text-xs text-text-muted">Cancelled</p>}
       {result?.kind === 'use' && <p className="mt-1 font-mono text-xs text-text-secondary">switched to db {result.db}</p>}
       {result?.kind === 'value' && <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text-primary">{resultText(result.value)}</pre>}
@@ -237,7 +237,7 @@ const EntryBlock = ({ entry, canMore, busy, onMore, onOpen, onExport, onView }: 
               <Download size={11} />Export...
             </button>
           )}
-          {entry.moreError && <span className="text-red-400">{entry.moreError}</span>}
+          {entry.moreError && <span className="text-danger-text">{entry.moreError}</span>}
         </div>
       )}
     </div>

@@ -96,7 +96,7 @@ export const DocumentFilterRow = ({ conditions, fields, error, manual, onChange,
       </div>
       <div className="mt-1.5 flex items-center gap-2">
         <button type="button" className={smallButton} onClick={() => onChange([...conditions, newCondition()])}><Plus size={11} />Add condition</button>
-        {error && <p role="alert" className="min-w-0 break-words text-[11px] text-red-300">{error}</p>}
+        {error && <p role="alert" className="min-w-0 break-words text-[11px] text-danger-text">{error}</p>}
       </div>
     </div>
   );

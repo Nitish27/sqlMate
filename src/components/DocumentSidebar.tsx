@@ -10,8 +10,8 @@ import {
 import { planCollectionAction, runCollectionAction, wasCancelled } from '../utils/mongoWrites';
 import { NewCollectionDialog } from './NewCollectionDialog';
 
-const menuItemClass = 'flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-[#094771] focus:text-white cursor-default rounded-sm data-[disabled]:opacity-40';
-const menuClass = 'min-w-[190px] bg-[#252526] border border-[#454545] rounded-md overflow-hidden p-1 shadow-xl z-[100] animate-in fade-in zoom-in duration-100';
+const menuItemClass = 'flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-accent focus:text-white cursor-default rounded-sm data-[disabled]:opacity-40';
+const menuClass = 'min-w-[190px] bg-sidebar border border-border-strong rounded-md overflow-hidden p-1 shadow-xl z-[100] animate-in fade-in zoom-in duration-100';
 const rowClass = 'flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-xs transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent';
 
 const rowIcon = (row: CollectionRow) =>
@@ -21,7 +21,7 @@ const rowIcon = (row: CollectionRow) =>
 const MenuItem = ({ icon: Icon, label, blocked, destructive, onSelect }: {
   icon: typeof Braces; label: string; blocked?: string | null; destructive?: boolean; onSelect: () => void;
 }) => (
-  <ContextMenu.Item className={`${menuItemClass} ${destructive ? 'text-red-300' : ''}`} disabled={Boolean(blocked)} onSelect={onSelect} title={blocked ?? undefined}>
+  <ContextMenu.Item className={`${menuItemClass} ${destructive ? 'text-danger-text' : ''}`} disabled={Boolean(blocked)} onSelect={onSelect} title={blocked ?? undefined}>
     <Icon size={14} /><span>{label}</span>
   </ContextMenu.Item>
 );
@@ -159,7 +159,7 @@ export const DocumentSidebar = () => {
       </div>
 
       {actionError && (
-        <p role="alert" className="mx-3 mb-2 break-words rounded border border-red-500/30 bg-red-500/10 px-2 py-1.5 text-[11px] text-red-200">
+        <p role="alert" className="mx-3 mb-2 break-words rounded border border-red-500/30 bg-red-500/10 px-2 py-1.5 text-[11px] text-danger-text">
           {actionError}
         </p>
       )}
@@ -197,7 +197,7 @@ export const DocumentSidebar = () => {
                   <ContextMenu.Content className={menuClass}>
                     <MenuItem icon={TerminalSquare} label="Open console" onSelect={() => openConsole(node.db)} />
                     <MenuItem icon={Plus} label="New collection…" blocked={blocked} onSelect={() => setNewCollection({ database: node.db })} />
-                    <ContextMenu.Separator className="my-1 h-px bg-[#454545]" />
+                    <ContextMenu.Separator className="my-1 h-px bg-border-strong" />
                     <MenuItem icon={Trash2} label="Drop database…" blocked={blocked} destructive
                       onSelect={() => void destroy({ action: 'drop_database', db: node.db }, 'database')} />
                   </ContextMenu.Content>
@@ -207,7 +207,7 @@ export const DocumentSidebar = () => {
               {open && (
                 <div role="group">
                   {error ? (
-                    <div role="alert" className="ml-9 mr-3 py-1 text-[11px] text-red-300">
+                    <div role="alert" className="ml-9 mr-3 py-1 text-[11px] text-danger-text">
                       Could not load collections: {error}
                       <button type="button" onClick={() => void fetchMongoCollections(connectionId, node.db)} className="ml-2 text-accent hover:underline">Retry</button>
                     </div>
@@ -237,7 +237,7 @@ export const DocumentSidebar = () => {
                           <ContextMenu.Content className={menuClass}>
                             <MenuItem icon={FolderOpen} label="Open" onSelect={() => void openCollection(connectionId, row.db, collectionToOpen(row))} />
                             <MenuItem icon={TerminalSquare} label="Open console" onSelect={() => openConsole(row.db)} />
-                            <ContextMenu.Separator className="my-1 h-px bg-[#454545]" />
+                            <ContextMenu.Separator className="my-1 h-px bg-border-strong" />
                             <MenuItem icon={Eraser} label={`Truncate ${noun}…`} blocked={blocks.truncate} destructive
                               onSelect={() => void destroy(collectionAction(row, 'truncate'), noun)} />
                             <MenuItem icon={Trash2} label={`Drop ${noun}…`} blocked={blocks.drop} destructive

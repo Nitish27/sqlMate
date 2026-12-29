@@ -84,7 +84,7 @@ export const PendingChanges = ({
         <div className="flex-1 overflow-auto p-3 font-mono text-[11px] space-y-3 bg-background">
           <div className="text-text-muted">{note}</div>
           {(error || disabledReason) && (
-            <div className="p-2 mb-2 bg-red-500/10 border border-red-500/30 rounded text-red-500 text-[10px]">
+            <div className="p-2 mb-2 bg-red-500/10 border border-red-500/30 rounded text-danger-text text-[10px]">
               {error || disabledReason}
             </div>
           )}

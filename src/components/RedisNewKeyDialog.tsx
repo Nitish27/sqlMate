@@ -5,7 +5,7 @@ import { databaseLabel, newKeyAction, type KeySummary, type NewKeyKind } from '.
 import { runKeyAction, wasCancelled } from '../utils/redisWrites';
 
 const secondaryButton = 'rounded-md border border-border-strong px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
-const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
+const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
 const inputClass = 'w-full rounded-md border border-border-strong bg-background px-2 py-1.5 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none';
 
 const KINDS: { value: NewKeyKind; label: string }[] = [
@@ -76,7 +76,7 @@ export const RedisNewKeyDialog = ({ open, connectionId, db, onOpenChange, onCrea
     <Dialog.Root open={open} onOpenChange={changed => { if (!creating) onOpenChange(changed); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-text-primary shadow-2xl"
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-text-primary shadow-2xl focus:outline-none"
           onOpenAutoFocus={event => { event.preventDefault(); nameRef.current?.focus(); }}
           onInteractOutside={event => event.preventDefault()}>
           <header className="flex items-start gap-3 border-b border-border px-5 py-4">
@@ -137,7 +137,7 @@ export const RedisNewKeyDialog = ({ open, connectionId, db, onOpenChange, onCrea
                 className={`${inputClass} mt-1`} />
               <span id={`${id}-ttl`} className="mt-1 block font-normal text-text-muted">Empty: the key does not expire.</span>
             </label>
-            {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+            {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
             <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
           </form>
           <footer className="flex justify-end gap-2 border-t border-border px-5 py-3">

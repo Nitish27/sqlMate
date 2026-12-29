@@ -72,6 +72,13 @@ export function planPostgresMigration(source: SchemaSnapshot, target: SchemaSnap
 const commentValue = (value: string) => JSON.stringify(value).replace(/[\u2028\u2029]/gu,
   character => `\\u${character.charCodeAt(0).toString(16)}`);
 
+const countOf = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** The preview's one-line summary: "1 SQL statement · 2 differences for manual review". */
+export function migrationPreviewSummary(plan: MigrationPreview): string {
+  return `${countOf(plan.statements.length, 'SQL statement', 'SQL statements')} · ${countOf(plan.manual.length, 'difference', 'differences')} for manual review`;
+}
+
 export function formatMigrationPreview(plan: MigrationPreview, source: string, target: string): string {
   if (!plan.statements.length) return '';
   return [
@@ -80,7 +87,7 @@ export function formatMigrationPreview(plan: MigrationPreview, source: string, t
     `-- Target: ${commentValue(target)}`,
     '-- Partial script. Verify the target and review its current schema before running.',
     '-- Indexes, foreign keys, privileges, and data are not reconciled.',
-    `-- ${plan.manual.length} differences left for manual review.`,
+    `-- ${countOf(plan.manual.length, 'difference', 'differences')} left for manual review.`,
     ...plan.manual.map(change => {
       const name = [change.schema, change.table, change.column]
         .filter(part => part != null).map(commentValue).join('.');

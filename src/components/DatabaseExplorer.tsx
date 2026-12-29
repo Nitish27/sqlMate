@@ -113,8 +113,8 @@ const TableItem = ({ table, active, onClick, connectionId }: {
     }
   };
 
-  const menuItemClass = "flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-[#094771] focus:text-white cursor-default rounded-sm";
-  const dangerItemClass = "flex items-center gap-2 px-3 py-1.5 text-xs text-red-400 outline-none focus:bg-red-900/40 focus:text-red-300 cursor-default rounded-sm";
+  const menuItemClass = "flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-accent focus:text-white cursor-default rounded-sm";
+  const dangerItemClass = "flex items-center gap-2 px-3 py-1.5 text-xs text-danger-text outline-none focus:bg-red-500/15 focus:text-danger-text cursor-default rounded-sm";
 
   return (
     <>
@@ -143,7 +143,7 @@ const TableItem = ({ table, active, onClick, connectionId }: {
         <ContextMenu.Portal>
           <ContextMenu.Content
             className={cn(
-              "min-w-[180px] bg-[#252526] border border-[#454545] rounded-md overflow-hidden p-1 shadow-xl z-[100]",
+              "min-w-[180px] bg-sidebar border border-border-strong rounded-md overflow-hidden p-1 shadow-xl z-[100]",
               "animate-in fade-in zoom-in duration-100"
             )}
           >
@@ -157,14 +157,14 @@ const TableItem = ({ table, active, onClick, connectionId }: {
               <span>Open structure</span>
             </ContextMenu.Item>
 
-            <ContextMenu.Separator className="h-px bg-[#454545] my-1" />
+            <ContextMenu.Separator className="h-px bg-border-strong my-1" />
 
             <ContextMenu.Item className={menuItemClass} onClick={() => navigator.clipboard.writeText(table)}>
               <Copy size={14} />
               <span>Copy name</span>
             </ContextMenu.Item>
 
-            <ContextMenu.Separator className="h-px bg-[#454545] my-1" />
+            <ContextMenu.Separator className="h-px bg-border-strong my-1" />
 
             <ContextMenu.Item className={menuItemClass} onClick={handleClone}>
               <CopyPlus size={14} />
@@ -187,8 +187,8 @@ const TableItem = ({ table, active, onClick, connectionId }: {
       {/* Clone dialog */}
       {cloneDialogOpen && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[200]">
-          <div className="bg-[#252526] border border-[#454545] rounded-lg p-4 w-[360px] shadow-2xl">
-            <h3 className="text-sm font-semibold text-white mb-3">Clone Table</h3>
+          <div className="bg-sidebar border border-border-strong rounded-lg p-4 w-[360px] shadow-2xl">
+            <h3 className="text-sm font-semibold text-text-primary mb-3">Clone Table</h3>
             <p className="text-xs text-text-muted mb-3">
               Create a copy of <span className="font-mono text-accent">{table}</span>:
             </p>
@@ -200,12 +200,12 @@ const TableItem = ({ table, active, onClick, connectionId }: {
                 if (e.key === 'Enter') executeClone();
                 if (e.key === 'Escape') setCloneDialogOpen(false);
               }}
-              className="w-full bg-[#1e1e1e] border border-[#454545] rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-accent mb-4"
+              className="w-full bg-background border border-border-strong rounded px-3 py-1.5 text-xs text-text-primary focus:outline-none focus:border-accent mb-4"
               autoFocus
               placeholder="New table name"
             />
             <div className="flex justify-end gap-2">
-              <button onClick={() => setCloneDialogOpen(false)} className="px-3 py-1 text-xs text-text-muted hover:text-white rounded transition-colors">Cancel</button>
+              <button onClick={() => setCloneDialogOpen(false)} className="px-3 py-1 text-xs text-text-muted hover:text-text-primary rounded transition-colors">Cancel</button>
               <button onClick={executeClone} disabled={!cloneName.trim()} className="px-3 py-1 text-xs bg-accent text-white rounded hover:bg-accent/80 transition-colors disabled:opacity-50">Clone</button>
             </div>
           </div>
@@ -279,17 +279,17 @@ export const DatabaseExplorer = () => {
 
       <TreeItem 
         label="Views" 
-        icon={<Eye size={14} className="text-sky-500" />}
+        icon={<Eye size={14} className="text-sky-700 dark:text-sky-400" />}
       />
 
       <TreeItem 
         label="Indexes" 
-        icon={<Zap size={14} className="text-amber-500" />}
+        icon={<Zap size={14} className="text-amber-700 dark:text-amber-400" />}
       />
 
       <TreeItem 
         label="Functions" 
-        icon={<Hash size={14} className="text-emerald-500" />}
+        icon={<Hash size={14} className="text-emerald-700 dark:text-emerald-400" />}
       />
     </div>
   );

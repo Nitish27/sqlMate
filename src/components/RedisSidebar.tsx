@@ -4,7 +4,7 @@ import { Database, FolderOpen, KeyRound, Plus, RefreshCw, TerminalSquare } from 
 import { useDatabaseStore } from '../store/databaseStore';
 import { databaseLabel } from '../utils/redisKeys';
 
-const menuItemClass = 'flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-[#094771] focus:text-white cursor-default rounded-sm data-[disabled]:opacity-40';
+const menuItemClass = 'flex items-center gap-2 px-3 py-1.5 text-xs text-text-secondary outline-none focus:bg-accent focus:text-white cursor-default rounded-sm data-[disabled]:opacity-40';
 
 /** The databases of a Redis connection and how many keys each holds. Keys themselves open in a tab. */
 export const RedisSidebar = () => {
@@ -44,7 +44,7 @@ export const RedisSidebar = () => {
       </div>
 
       {keyspace?.old_server && (
-        <p role="status" className="mx-3 mb-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-200">
+        <p role="status" className="mx-3 mb-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] text-warning-text">
           Redis {keyspace.server_version} is older than 6.0. Some edits may fail.
         </p>
       )}
@@ -76,7 +76,7 @@ export const RedisSidebar = () => {
                 </button>
               </ContextMenu.Trigger>
               <ContextMenu.Portal>
-                <ContextMenu.Content className="min-w-[180px] bg-[#252526] border border-[#454545] rounded-md overflow-hidden p-1 shadow-xl z-[100] animate-in fade-in zoom-in duration-100">
+                <ContextMenu.Content className="min-w-[180px] bg-sidebar border border-border-strong rounded-md overflow-hidden p-1 shadow-xl z-[100] animate-in fade-in zoom-in duration-100">
                   <ContextMenu.Item className={menuItemClass} onSelect={() => open(database.index)}>
                     <FolderOpen size={14} /><span>Open keys</span>
                   </ContextMenu.Item>

@@ -5,7 +5,7 @@ import { useDatabaseStore } from '../store/databaseStore';
 import { BULK_TLS_LABELS, MAX_BULK_CONNECTIONS, bulkProfileSummary, previewBulkConnections, type BulkConnectionRow } from '../utils/bulkConnectionImport';
 
 const secondaryButton = 'rounded-md border border-border-strong px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
-const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
+const primaryButton = 'rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50';
 
 const statusLabels = {
   ready: 'Ready to import', existing: 'Already saved', duplicate: 'Duplicate in paste',
@@ -90,7 +90,7 @@ export function BulkConnectionImportDialog() {
     </Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm" />
-      <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-text-primary shadow-2xl"
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface text-text-primary shadow-2xl focus:outline-none"
         onOpenAutoFocus={event => { event.preventDefault(); inputRef.current?.focus(); }}
         onInteractOutside={event => event.preventDefault()}>
         <header className="flex items-start gap-3 border-b border-border px-5 py-4">

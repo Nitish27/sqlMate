@@ -45,7 +45,7 @@ export const DocumentEditor = ({ target, onApply, onClose }: DocumentEditorProps
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-[2px]" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-[81] flex h-[min(720px,calc(100vh-32px))] w-[min(860px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl"
+          className="fixed left-1/2 top-1/2 z-[81] flex h-[min(720px,calc(100vh-32px))] w-[min(860px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl focus:outline-none"
           onKeyDown={event => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
@@ -86,7 +86,7 @@ export const DocumentEditor = ({ target, onApply, onClose }: DocumentEditorProps
             />
           </div>
           <footer className="flex shrink-0 items-center gap-3 border-t border-border bg-surface px-5 py-3">
-            <p role={error ? 'alert' : 'status'} className={`min-w-0 flex-1 break-words text-xs ${error ? 'text-red-400' : 'text-text-muted'}`}>
+            <p role={error ? 'alert' : 'status'} className={`min-w-0 flex-1 break-words text-xs ${error ? 'text-danger-text' : 'text-text-muted'}`}>
               {error ?? 'Nothing is saved until you Save in the review below the documents.'}
             </p>
             <Dialog.Close className="rounded-md border border-border-strong px-3 py-1.5 text-xs hover:bg-hover">Cancel</Dialog.Close>

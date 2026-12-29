@@ -23,6 +23,9 @@ interface RangeKey {
   unsigned: boolean;
 }
 
+/** The count after a changed row's status: "1 changed field", "2 changed fields". */
+export const changedFieldsLabel = (count: number) => `${count} changed ${count === 1 ? 'field' : 'fields'}`;
+
 export interface PrimaryKeyRange {
   column: string;
   lower: string | null;

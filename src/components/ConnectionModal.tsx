@@ -21,14 +21,14 @@ import type { HostKeyCheck } from '../utils/sshHostTrust';
 
 const cn = (...inputs: any[]) => twMerge(clsx(inputs));
 const driverColor: Record<ConnectionType, string> = {
-  Postgres: 'bg-blue-500/15 text-blue-400',
-  MySql: 'bg-orange-500/15 text-orange-400',
-  Sqlite: 'bg-emerald-500/15 text-emerald-400',
-  DuckDb: 'bg-amber-500/15 text-amber-400',
-  SqlServer: 'bg-red-500/15 text-red-400',
-  ClickHouse: 'bg-yellow-500/15 text-yellow-400',
-  Redis: 'bg-rose-500/15 text-rose-400',
-  MongoDb: 'bg-green-500/15 text-green-400',
+  Postgres: 'bg-blue-500/15 text-blue-700 dark:text-blue-400',
+  MySql: 'bg-orange-500/15 text-orange-700 dark:text-orange-400',
+  Sqlite: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+  DuckDb: 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+  SqlServer: 'bg-red-500/15 text-red-700 dark:text-red-400',
+  ClickHouse: 'bg-yellow-500/15 text-yellow-700 dark:text-yellow-400',
+  Redis: 'bg-rose-500/15 text-rose-700 dark:text-rose-400',
+  MongoDb: 'bg-green-500/15 text-green-700 dark:text-green-400',
 };
 /** The same text as the backend's refusal, shown before the user tries. */
 const REDIS_TLS_OVER_SSH = 'TLS over SSH is not supported for Redis yet: the tunnel ends at localhost, so the server certificate cannot be checked. Use one or the other.';
@@ -533,9 +533,9 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 animate-in fade-in duration-200" />
-        <Dialog.Content className={cn("fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 max-h-[90vh] bg-[#1e1e1e] border border-[#333] rounded-lg shadow-2xl z-50 focus:outline-none animate-in zoom-in-95 duration-200 overflow-hidden flex flex-col", choosingType ? "w-[min(760px,calc(100vw-2rem))] h-[min(650px,90vh)]" : "w-[min(650px,calc(100vw-2rem))] h-[600px]") }>
+        <Dialog.Content className={cn("fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 max-h-[90vh] bg-background border border-border rounded-lg shadow-2xl z-50 focus:outline-none animate-in zoom-in-95 duration-200 overflow-hidden flex flex-col", choosingType ? "w-[min(760px,calc(100vw-2rem))] h-[min(650px,90vh)]" : "w-[min(650px,calc(100vw-2rem))] h-[600px]") }>
           {/* Header */}
-          <div className="flex items-center justify-between p-4 border-b border-[#333] shrink-0">
+          <div className="flex items-center justify-between p-4 border-b border-border shrink-0">
              <div className="flex items-center gap-2">
                <div className={cn("w-3 h-3 rounded-sm shadow-sm", {
                  'bg-gray-400': color === 'gray',
@@ -546,19 +546,19 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                  'bg-purple-500': color === 'purple',
                })} />
                <div>
-                 <Dialog.Title className="text-sm font-semibold text-white">
+                 <Dialog.Title className="text-sm font-semibold text-text-primary">
                    {choosingType ? 'Choose a database' : `${editingId ? 'Edit' : 'New'} ${CONNECTION_TYPES.find(type => type.id === selectedType)?.name} Connection`}
                  </Dialog.Title>
-                 {choosingType && <Dialog.Description className="text-[11px] text-gray-400 mt-0.5">Pick a supported database to set up a connection.</Dialog.Description>}
+                 {choosingType && <Dialog.Description className="text-[11px] text-text-secondary mt-0.5">Pick a supported database to set up a connection.</Dialog.Description>}
                </div>
              </div>
              <div className="flex items-center gap-3">
                {!choosingType && !editingId && (
-                 <button onClick={() => { setStep('choose'); setShowImportUrl(false); setError(null); }} className="flex items-center gap-1 text-[11px] text-gray-400 hover:text-white transition-colors">
+                 <button onClick={() => { setStep('choose'); setShowImportUrl(false); setError(null); }} className="flex items-center gap-1 text-[11px] text-text-secondary hover:text-text-primary transition-colors">
                    <ArrowLeft size={13} /> Types
                  </button>
                )}
-               <Dialog.Close aria-label="Close connection form" className="text-gray-400 hover:text-white transition-colors">
+               <Dialog.Close aria-label="Close connection form" className="text-text-secondary hover:text-text-primary transition-colors">
                  <X size={16} />
                </Dialog.Close>
              </div>
@@ -567,7 +567,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
           {choosingType ? (
             <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 custom-scrollbar">
               <label className="relative block">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
                 <input
                   autoFocus
                   aria-label="Search database types"
@@ -584,13 +584,13 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                     if (event.key === 'Enter') { event.preventDefault(); continueToDetails(); }
                   }}
                   placeholder="Search database types..."
-                  className="w-full rounded-lg border border-[#444] bg-[#252525] py-2.5 pl-10 pr-4 text-sm text-white placeholder:text-gray-500 outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+                  className="w-full rounded-lg border border-border-strong bg-sidebar py-2.5 pl-10 pr-4 text-sm text-text-primary placeholder:text-text-muted outline-none focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </label>
 
               <div className="mt-6 flex items-center justify-between gap-3">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-400">Available now</h3>
-                <span className="text-[11px] text-gray-500">{visibleTypes.length} {visibleTypes.length === 1 ? 'driver' : 'drivers'}</span>
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Available now</h3>
+                <span className="text-[11px] text-text-muted">{visibleTypes.length} {visibleTypes.length === 1 ? 'driver' : 'drivers'}</span>
               </div>
               {visibleTypes.length > 0 ? (
                 <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -603,24 +603,24 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         aria-pressed={activeChoice?.id === type.id}
                         onClick={() => { setSelectedType(type.id); setUnsupportedChoice(null); }}
                         onDoubleClick={() => { chooseType(type.id); setStep('details'); }}
-                        className={cn("flex min-h-[88px] items-center gap-3 rounded-xl border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent", activeChoice?.id === type.id ? "border-accent bg-accent/10" : "border-[#3b3b3b] bg-[#252525] hover:border-[#666] hover:bg-[#2b2b2b]")}
+                        className={cn("flex min-h-[88px] items-center gap-3 rounded-xl border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent", activeChoice?.id === type.id ? "border-accent bg-accent/10" : "border-border-strong bg-sidebar hover:border-text-muted hover:bg-surface")}
                       >
                         <span className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-lg', driverColor[type.id])}><Icon size={21} /></span>
                         <span className="min-w-0">
-                          <span className="block text-sm font-semibold text-white">{type.name}</span>
-                          <span className="mt-0.5 block text-[11px] leading-snug text-gray-400">{type.description}</span>
+                          <span className="block text-sm font-semibold text-text-primary">{type.name}</span>
+                          <span className="mt-0.5 block text-[11px] leading-snug text-text-secondary">{type.description}</span>
                         </span>
                       </button>
                     );
                   })}
                 </div>
               ) : (
-                <p className="mt-3 rounded-lg border border-[#333] bg-[#252525] px-4 py-5 text-sm text-gray-400">No supported driver matches this search.</p>
+                <p className="mt-3 rounded-lg border border-border bg-sidebar px-4 py-5 text-sm text-text-secondary">No supported driver matches this search.</p>
               )}
 
-              <div className="mt-6 border-t border-[#333] pt-4">
+              <div className="mt-6 border-t border-border pt-4">
                 {driverSearch.trim() ? (
-                  <div className="flex items-center justify-between gap-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-400">
+                  <div className="flex items-center justify-between gap-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">
                     <span>Other databases <span className="normal-case tracking-normal font-normal">(not supported yet)</span></span>
                     <span className="normal-case tracking-normal font-normal">{otherDatabases.length} matches</span>
                   </div>
@@ -629,7 +629,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                     type="button"
                     aria-expanded={showOtherDatabases}
                     onClick={() => setShowOtherDatabases(value => !value)}
-                    className="flex w-full items-center justify-between gap-3 text-left text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-400 hover:text-white"
+                    className="flex w-full items-center justify-between gap-3 text-left text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary hover:text-text-primary"
                   >
                     <span>Other databases <span className="normal-case tracking-normal font-normal">(not supported yet)</span></span>
                     <span className="normal-case tracking-normal font-normal">{showOtherDatabases ? 'Hide' : 'Show all'}</span>
@@ -643,16 +643,16 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           key={name}
                           type="button"
                           onClick={() => setUnsupportedChoice(name)}
-                          className="rounded-md border border-[#3b3b3b] bg-[#252525] px-2.5 py-1.5 text-xs text-gray-400 hover:border-[#666] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="rounded-md border border-border-strong bg-sidebar px-2.5 py-1.5 text-xs text-text-secondary hover:border-text-muted hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
-                          {name} <span className="ml-1 text-[10px] text-gray-500">Not yet</span>
+                          {name} <span className="ml-1 text-[10px] text-text-muted">Not yet</span>
                         </button>
                       ))}
                     </div>
-                  ) : <p className="mt-3 text-xs text-gray-500">No other database matches this search.</p>
+                  ) : <p className="mt-3 text-xs text-text-muted">No other database matches this search.</p>
                 )}
                 {unsupportedChoice && (
-                  <p role="status" className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <p role="status" className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-warning-text">
                     {unsupportedChoice} is not supported in this version. We are evaluating more database drivers; choose an available driver to connect today.
                   </p>
                 )}
@@ -661,8 +661,8 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
           ) : (
           <div className="flex flex-col sm:flex-row flex-1 min-h-0">
             {/* Sidebar with DB types */}
-            <div className="w-full sm:w-44 shrink-0 bg-[#1a1a1a] border-b sm:border-b-0 sm:border-r border-[#333] p-3 flex flex-row sm:flex-col gap-1 overflow-x-auto">
-               <h3 className="hidden sm:block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-2 px-2">Drivers</h3>
+            <div className="w-full sm:w-44 shrink-0 bg-background border-b sm:border-b-0 sm:border-r border-border p-3 flex flex-row sm:flex-col gap-1 overflow-x-auto">
+               <h3 className="hidden sm:block text-[10px] font-bold text-text-muted uppercase tracking-widest mb-2 px-2">Drivers</h3>
                {CONNECTION_TYPES.map((type) => (
                  <button
                    key={type.id}
@@ -673,7 +673,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                    onClick={() => chooseType(type.id)}
                    className={cn(
                      "flex shrink-0 items-center gap-2 whitespace-nowrap rounded px-3 py-1.5 text-left text-[13px] transition-all",
-                     selectedType === type.id ? "bg-[#333] text-white shadow-sm" : "text-gray-400 hover:bg-[#252525]"
+                     selectedType === type.id ? "bg-surface-elevated text-text-primary shadow-sm" : "text-text-secondary hover:bg-sidebar"
                    )}
                  >
                    {type.id === 'Sqlite' ? <Terminal size={13} className="shrink-0" /> : <Database size={13} className="shrink-0" />}
@@ -689,7 +689,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                    }}
                    className={cn(
                      "flex items-center gap-2 px-3 py-1.5 rounded text-[11px] font-bold transition-all",
-                     showImportUrl ? "bg-accent/20 text-accent" : "text-gray-500 hover:text-gray-300"
+                     showImportUrl ? "bg-accent/20 text-accent" : "text-text-muted hover:text-text-primary"
                    )}
                  >
                    Import from URL
@@ -698,11 +698,11 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
             </div>
 
             {/* Form Area or URL Import Area */}
-            <div className="flex-1 flex flex-col overflow-y-auto bg-[#1e1e1e]">
+            <div className="flex-1 flex flex-col overflow-y-auto bg-background">
               {showImportUrl ? (
                 <div className="p-8 flex flex-col gap-6 animate-in slide-in-from-right-4 duration-300">
                   <div className="space-y-2">
-                    <h2 className="text-lg font-semibold text-white">Import from URL</h2>
+                    <h2 className="text-lg font-semibold text-text-primary">Import from URL</h2>
                     <p className="text-xs text-text-muted leading-relaxed">
                       Paste a standard database connection string (e.g., <code className="text-accent/80">postgres://user:pass@host:port/db</code>, <code className="text-accent/80">redis://user:pass@host:6379/0</code> or <code className="text-accent/80">mongodb+srv://user:pass@cluster.example.net/db</code>). 
                       The form will be automatically populated based on the URL provided.
@@ -711,10 +711,10 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
 
                   <div className="space-y-4">
                     <div className="space-y-2">
-                      <label htmlFor="connection-url" className="text-[10px] font-bold text-gray-400 uppercase tracking-widest text-left block">Connection URL</label>
+                      <label htmlFor="connection-url" className="text-[10px] font-bold text-text-secondary uppercase tracking-widest text-left block">Connection URL</label>
                       <textarea 
                         id="connection-url"
-                        className="w-full h-32 bg-[#1a1a1a] border border-[#333] rounded-lg p-3 text-[13px] text-white focus:outline-none focus:border-accent/40 focus:bg-[#252526] transition-all overflow-hidden resize-none font-mono"
+                        className="w-full h-32 bg-background border border-border rounded-lg p-3 text-[13px] text-text-primary focus:outline-none focus:border-accent/40 focus:bg-sidebar transition-all overflow-hidden resize-none font-mono"
                         placeholder="postgres://user:password@localhost:5432/mydb"
                         value={importUrl}
                         onChange={(e) => setImportUrl(e.target.value)}
@@ -723,7 +723,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                     </div>
 
                     {error && (
-                      <div role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded animate-in slide-in-from-top-1">
+                      <div role="alert" className="text-[11px] text-danger-text bg-red-500/10 border border-red-500/20 p-2 rounded animate-in slide-in-from-top-1">
                         {error}
                       </div>
                     )}
@@ -734,7 +734,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           setShowImportUrl(false);
                           setError(null);
                         }}
-                        className="px-4 py-2 text-xs text-gray-400 hover:bg-[#2a2a2a] rounded transition-colors"
+                        className="px-4 py-2 text-xs text-text-secondary hover:bg-hover rounded transition-colors"
                       >
                         Cancel
                       </button>
@@ -751,43 +751,43 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
               ) : (
                 <div className="p-6 space-y-5 animate-in fade-in duration-300">
                   {error && (
-                    <div role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded animate-in slide-in-from-top-1">
+                    <div role="alert" className="text-[11px] text-danger-text bg-red-500/10 border border-red-500/20 p-2 rounded animate-in slide-in-from-top-1">
                       {error}
                     </div>
                   )}
                   {currentTestStatus?.result === 'error' && (
-                    <div role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">
+                    <div role="alert" className="text-[11px] text-danger-text bg-red-500/10 border border-red-500/20 p-2 rounded">
                       Could not connect to {currentTestStatus.target}: {currentTestStatus.message}
                     </div>
                   )}
                   {currentTestStatus?.result === 'success' && (
-                    <div role="status" className="text-[11px] text-green-400 bg-green-500/10 border border-green-500/20 p-2 rounded animate-in slide-in-from-top-1">
+                    <div role="status" className="text-[11px] text-success-text bg-green-500/10 border border-green-500/20 p-2 rounded animate-in slide-in-from-top-1">
                       Test passed for {currentTestStatus.target}. This did not save or open the connection.
                     </div>
                   )}
-                  <div className="rounded border border-[#333] bg-[#242424] px-3 py-2 text-[11px] text-gray-300" aria-label="Connection target preview">
-                    <span className="font-semibold text-white">{identity.environment}</span>
-                    <span className="mx-2 text-gray-500">|</span>
+                  <div className="rounded border border-border bg-sidebar px-3 py-2 text-[11px] text-text-primary" aria-label="Connection target preview">
+                    <span className="font-semibold text-text-primary">{identity.environment}</span>
+                    <span className="mx-2 text-text-muted">|</span>
                     <span className="break-all">{identity.target}</span>
-                    <p className="mt-1 text-gray-500">Environment is a label you choose, not a verification of the server.</p>
+                    <p className="mt-1 text-text-muted">Environment is a label you choose, not a verification of the server.</p>
                   </div>
                   
                   {/* Visual Metadata Row */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <label htmlFor="connection-name" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Name</label>
+                      <label htmlFor="connection-name" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Name</label>
                       <input 
                         id="connection-name"
-                        className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none transition-all"
+                        className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent focus:outline-none transition-all"
                         placeholder="My Database"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label htmlFor="connection-environment" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Environment / Color</label>
+                      <label htmlFor="connection-environment" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Environment / Color</label>
                       <div className="flex items-center gap-2 h-[34px]">
-                        <div className="flex gap-1.5 bg-[#252525] p-1 rounded border border-[#333]">
+                        <div className="flex gap-1.5 bg-sidebar p-1 rounded border border-border">
                           {['gray', 'blue', 'orange', 'green', 'red', 'purple'].map((c) => (
                             <button
                               key={c}
@@ -803,7 +803,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                                   'bg-green-500': c === 'green',
                                   'bg-red-500': c === 'red',
                                   'bg-purple-500': c === 'purple',
-                                  'ring-1 ring-white ring-offset-1 ring-offset-[#252525]': color === c
+                                  'ring-1 ring-text-primary ring-offset-1 ring-offset-sidebar': color === c
                                 }
                               )}
                             />
@@ -816,7 +816,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                             setAiEnabled(current => aiAccessAfterEnvironmentChange(tag, e.target.value, current));
                             setTag(e.target.value);
                           }}
-                          className="bg-[#252525] border border-[#333] rounded px-2 py-1.5 text-xs text-white focus:outline-none appearance-none flex-1"
+                          className="bg-sidebar border border-border rounded px-2 py-1.5 text-xs text-text-primary focus:outline-none appearance-none flex-1"
                         >
                           <option value="local">local</option>
                           <option value="test">test</option>
@@ -828,11 +828,11 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                     </div>
                   </div>
                   {editingId && previouslyRemembered && (!rememberCredentials || isLocalFile) && (
-                    <p className="text-[11px] text-amber-300">Saved keychain passwords will be removed. For server connections, re-enter passwords before connecting.</p>
+                    <p className="text-[11px] text-warning-text">Saved keychain passwords will be removed. For server connections, re-enter passwords before connecting.</p>
                   )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <label className="space-y-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
+                    <label className="space-y-1.5 text-[10px] font-bold text-text-secondary uppercase tracking-tighter">
                       Write protection
                       <select value={readOnlyPreview ? 'Safe' : safetyMode} disabled={readOnlyPreview} onChange={async (e) => {
                         const next = e.target.value as typeof safetyMode;
@@ -841,21 +841,21 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           actions: [{ id: 'lower', label: 'Lower protection', destructive: true }],
                         }) !== 'lower') return;
                         setSafetyMode(next);
-                      }} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white normal-case">
+                      }} className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary normal-case">
                         <option value="Safe">{safetyModeLabel.Safe}</option>
                         <option value="Alert">{safetyModeLabel.Alert}</option>
                         <option value="Silent">{safetyModeLabel.Silent}</option>
                       </select>
-                      <span className="block text-[11px] font-normal normal-case tracking-normal text-gray-500">{isClickHouse ? 'Use a login with readonly = 1 and SELECT access.' : isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' && safetyMode === 'Safe' ? 'The file is opened read-only, and queries cannot read other files.' : safetyModeDescription(safetyMode, selectedType)}</span>
+                      <span className="block text-[11px] font-normal normal-case tracking-normal text-text-muted">{isClickHouse ? 'Use a login with readonly = 1 and SELECT access.' : isSqlServer ? 'Use a SQL login with read-only permissions.' : selectedType === 'DuckDb' && safetyMode === 'Safe' ? 'The file is opened read-only, and queries cannot read other files.' : safetyModeDescription(safetyMode, selectedType)}</span>
                     </label>
                     {!isLocalFile && (
-                      <label className="flex items-center gap-2 self-end min-h-[34px] text-xs text-gray-300 normal-case">
+                      <label className="flex items-center gap-2 self-end min-h-[34px] text-xs text-text-primary normal-case">
                         <input type="checkbox" checked={rememberCredentials} onChange={(e) => setRememberCredentials(e.target.checked)} />
                         Remember passwords in OS keychain
                       </label>
                     )}
                   </div>
-                  <label className="flex items-start gap-2 rounded border border-[#333] bg-[#252525] px-3 py-2 text-xs text-gray-300">
+                  <label className="flex items-start gap-2 rounded border border-border bg-sidebar px-3 py-2 text-xs text-text-primary">
                     <input
                       type="checkbox"
                       checked={!readOnlyPreview && aiAvailable && aiEnabled}
@@ -865,7 +865,7 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                     />
                     <span>
                       Allow AI assistance for this connection
-                      <span className="block mt-1 text-[11px] text-gray-500">
+                      <span className="block mt-1 text-[11px] text-text-muted">
                         {readOnlyPreview ? 'AI is disabled for this preview.' : !aiAvailable ? 'AI assistance is not available for this database.' : pendingProductionTransition
                           ? 'Save the production tag first, then reopen this connection to explicitly enable AI.'
                           : 'AI may send schema details and prompts when you use it. Production connections require explicit opt-in.'}
@@ -879,20 +879,20 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                       {isMongo && (
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1.5">
-                            <label htmlFor="mongo-connection" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Connection</label>
+                            <label htmlFor="mongo-connection" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Connection</label>
                             <select id="mongo-connection" value={mongoSrv ? 'srv' : 'standard'} onChange={(e) => {
                               const srv = e.target.value === 'srv';
                               setMongoSrv(srv);
                               // SRV records usually point at TLS servers, such as every Atlas cluster.
                               if (srv) setSslEnabled(true);
-                            }} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                            }} className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary outline-none">
                               <option value="standard">Standard (host list)</option>
                               <option value="srv">SRV (mongodb+srv)</option>
                             </select>
                           </div>
                           <div className="space-y-1.5">
-                            <label htmlFor="mongo-auth" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Authentication</label>
-                            <select id="mongo-auth" value={mongoAuth} onChange={(e) => setMongoAuth(e.target.value as MongoAuth)} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                            <label htmlFor="mongo-auth" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Authentication</label>
+                            <select id="mongo-auth" value={mongoAuth} onChange={(e) => setMongoAuth(e.target.value as MongoAuth)} className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary outline-none">
                               <option value="none">None</option>
                               <option value="password">Username and password</option>
                               <option value="x509">X.509 certificate</option>
@@ -903,27 +903,27 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                       )}
                       <div className="grid grid-cols-3 gap-3">
                         <div className={cn(isMongo && mongoSrv ? 'col-span-3' : 'col-span-2', 'space-y-1.5')}>
-                          <label htmlFor="connection-host" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isMongo ? (mongoSrv ? 'SRV host name' : 'Hosts') : 'Host'}</label>
-                          <input id="connection-host" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isMongo ? (mongoSrv ? 'cluster0.example.mongodb.net' : '127.0.0.1 or h1:27017,h2:27017') : '127.0.0.1'} value={host} onChange={(e) => setHost(e.target.value)} />
+                          <label htmlFor="connection-host" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">{isMongo ? (mongoSrv ? 'SRV host name' : 'Hosts') : 'Host'}</label>
+                          <input id="connection-host" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" placeholder={isMongo ? (mongoSrv ? 'cluster0.example.mongodb.net' : '127.0.0.1 or h1:27017,h2:27017') : '127.0.0.1'} value={host} onChange={(e) => setHost(e.target.value)} />
                         </div>
                         {!(isMongo && mongoSrv) && (
                         <div className="space-y-1.5">
-                          <label htmlFor="connection-port" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isClickHouse ? 'HTTPS port' : 'Port'}</label>
-                          <input id="connection-port" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={String(defaultConnectionPort(selectedType))} value={port} onChange={(e) => setPort(e.target.value)} />
+                          <label htmlFor="connection-port" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">{isClickHouse ? 'HTTPS port' : 'Port'}</label>
+                          <input id="connection-port" inputMode="numeric" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" placeholder={String(defaultConnectionPort(selectedType))} value={port} onChange={(e) => setPort(e.target.value)} />
                         </div>
                         )}
                       </div>
-                      {isMongo && !mongoSrv && <p className="-mt-2 text-[11px] text-gray-500">The port applies to hosts listed without one.</p>}
+                      {isMongo && !mongoSrv && <p className="-mt-2 text-[11px] text-text-muted">The port applies to hosts listed without one.</p>}
 
                       {(!isMongo || mongoSignsIn) && (
                       <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
-                          <label htmlFor="connection-user" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isRedis ? 'Username (optional)' : 'User'}</label>
-                          <input id="connection-user" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isRedis ? 'default' : undefined} value={user} onChange={(e) => setUser(e.target.value)} />
+                          <label htmlFor="connection-user" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">{isRedis ? 'Username (optional)' : 'User'}</label>
+                          <input id="connection-user" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" placeholder={isRedis ? 'default' : undefined} value={user} onChange={(e) => setUser(e.target.value)} />
                         </div>
                         <div className="space-y-1.5">
-                          <label htmlFor="connection-password" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isRedis ? 'Password (optional)' : 'Password'}</label>
-                          <input id="connection-password" type="password" autoComplete="new-password" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500"
+                          <label htmlFor="connection-password" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">{isRedis ? 'Password (optional)' : 'Password'}</label>
+                          <input id="connection-password" type="password" autoComplete="new-password" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent"
                             placeholder={passwordPlaceholder({ editing: Boolean(editingId), remembered: previouslyRemembered && rememberCredentials, optional: isRedis })}
                             value={password} onChange={(e) => setPassword(e.target.value)} />
                         </div>
@@ -932,56 +932,56 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                       {isMongo && mongoAuth === 'password' && (
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1.5">
-                            <label htmlFor="mongo-mechanism" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Mechanism</label>
-                            <select id="mongo-mechanism" value={mongoMechanism} onChange={(e) => setMongoMechanism(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                            <label htmlFor="mongo-mechanism" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Mechanism</label>
+                            <select id="mongo-mechanism" value={mongoMechanism} onChange={(e) => setMongoMechanism(e.target.value)} className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary outline-none">
                               <option value="">Automatic</option>
                               {MONGO_MECHANISMS.map(mechanism => <option key={mechanism} value={mechanism}>{mechanism}</option>)}
                             </select>
                           </div>
                           <div className="space-y-1.5">
-                            <label htmlFor="mongo-auth-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Auth database</label>
-                            <input id="mongo-auth-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="admin" value={mongoAuthDb} onChange={(e) => setMongoAuthDb(e.target.value)} />
+                            <label htmlFor="mongo-auth-database" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Auth database</label>
+                            <input id="mongo-auth-database" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" placeholder="admin" value={mongoAuthDb} onChange={(e) => setMongoAuthDb(e.target.value)} />
                           </div>
                         </div>
                       )}
-                      {isMongo && mongoAuth === 'x509' && <p className="text-[11px] text-gray-500">Signs in as the subject of the client certificate. Turn on TLS and choose the PEM file below.</p>}
-                      {isMongo && mongoAuth === 'ldap' && <p className="text-[11px] text-gray-500">Signs in on $external. LDAP needs TLS, because it sends the password as plain text.</p>}
+                      {isMongo && mongoAuth === 'x509' && <p className="text-[11px] text-text-muted">Signs in as the subject of the client certificate. Turn on TLS and choose the PEM file below.</p>}
+                      {isMongo && mongoAuth === 'ldap' && <p className="text-[11px] text-text-muted">Signs in on $external. LDAP needs TLS, because it sends the password as plain text.</p>}
 
                       {isRedis ? (
                         <div className="space-y-1.5">
-                          <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database index</label>
-                          <input id="connection-database" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="0" value={database} onChange={(e) => setDatabase(e.target.value.replace(/\D/g, ''))} />
-                          <p className="text-[11px] text-gray-500">The database new tabs open in. Every database stays available in the sidebar.</p>
+                          <label htmlFor="connection-database" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Database index</label>
+                          <input id="connection-database" inputMode="numeric" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" placeholder="0" value={database} onChange={(e) => setDatabase(e.target.value.replace(/\D/g, ''))} />
+                          <p className="text-[11px] text-text-muted">The database new tabs open in. Every database stays available in the sidebar.</p>
                         </div>
                       ) : isMongo ? (
                         <>
                           <div className="space-y-1.5">
-                            <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Default database (optional)</label>
-                            <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" value={database} onChange={(e) => setDatabase(e.target.value)} />
-                            <p className="text-[11px] text-gray-500">Opens first, and is listed when this user may not list databases.</p>
+                            <label htmlFor="connection-database" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Default database (optional)</label>
+                            <input id="connection-database" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" value={database} onChange={(e) => setDatabase(e.target.value)} />
+                            <p className="text-[11px] text-text-muted">Opens first, and is listed when this user may not list databases.</p>
                           </div>
                           <div className="space-y-1.5">
-                            <label htmlFor="mongo-options" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Options</label>
-                            <input id="mongo-options" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder="replicaSet=rs0&readPreference=secondaryPreferred" value={mongoOptions} onChange={(e) => setMongoOptions(e.target.value)} />
-                            <p className="text-[11px] text-gray-500">Extra connection-string options. Sign-in and TLS have fields of their own.</p>
+                            <label htmlFor="mongo-options" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Options</label>
+                            <input id="mongo-options" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" placeholder="replicaSet=rs0&readPreference=secondaryPreferred" value={mongoOptions} onChange={(e) => setMongoOptions(e.target.value)} />
+                            <p className="text-[11px] text-text-muted">Extra connection-string options. Sign-in and TLS have fields of their own.</p>
                           </div>
                           {mongoBlocker && mongoBlocker !== mongoRouteConflict && (
-                            <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{mongoBlocker}</p>
+                            <p role="alert" className="text-[11px] text-danger-text bg-red-500/10 border border-red-500/20 p-2 rounded">{mongoBlocker}</p>
                           )}
                         </>
                       ) : (
                         <div className="space-y-1.5">
-                          <label htmlFor="connection-database" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database</label>
-                          <input id="connection-database" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={isClickHouse ? 'default' : isSqlServer ? 'Database name' : 'postgres'} value={database} onChange={(e) => setDatabase(e.target.value)} />
+                          <label htmlFor="connection-database" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Database</label>
+                          <input id="connection-database" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" placeholder={isClickHouse ? 'default' : isSqlServer ? 'Database name' : 'postgres'} value={database} onChange={(e) => setDatabase(e.target.value)} />
                         </div>
                       )}
                     </>
                   ) : (
                     <div className="space-y-1.5">
-                      <label htmlFor="connection-file" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Database File Path</label>
+                      <label htmlFor="connection-file" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Database File Path</label>
                       <div className="flex gap-2">
-                        <input id="connection-file" className="flex-1 bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-sm text-white focus:border-blue-500" placeholder={selectedType === 'DuckDb' ? '/path/to/db.duckdb' : '/path/to/db.sqlite'} value={database} onChange={(e) => setDatabase(e.target.value)} />
-                        <button onClick={() => pickFile(setDatabase)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">Open...</button>
+                        <input id="connection-file" className="flex-1 bg-sidebar border border-border rounded px-3 py-1.5 text-sm text-text-primary focus:border-accent" placeholder={selectedType === 'DuckDb' ? '/path/to/db.duckdb' : '/path/to/db.sqlite'} value={database} onChange={(e) => setDatabase(e.target.value)} />
+                        <button onClick={() => pickFile(setDatabase)} className="px-3 py-1.5 bg-surface-elevated text-xs text-text-primary rounded hover:bg-hover">Open...</button>
                       </div>
                     </div>
                   )}
@@ -994,22 +994,22 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         aria-expanded={sshEnabled}
                         className={cn(
                           "flex items-center gap-2 text-[11px] font-bold uppercase transition-colors px-3 py-1 rounded-full border",
-                          sshEnabled ? "bg-blue-500/10 border-blue-500/50 text-blue-400" : "bg-transparent border-[#333] text-gray-500 hover:text-gray-300"
+                          sshEnabled ? "bg-blue-500/10 border-blue-500/50 text-blue-700 dark:text-blue-400" : "bg-transparent border-border text-text-muted hover:text-text-primary"
                         )}
                       >
                         {sshEnabled ? "SSH Enabled" : "Over SSH"}
                       </button>
 
                       {sshEnabled && (
-                        <div className="p-4 bg-[#1a1a1a] border border-[#333] rounded-md space-y-4 animate-in slide-in-from-top-2">
+                        <div className="p-4 bg-background border border-border rounded-md space-y-4 animate-in slide-in-from-top-2">
                           <div className="grid grid-cols-3 gap-3">
                             <div className="col-span-2 space-y-1.5">
-                              <label htmlFor="ssh-host" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH Host</label>
-                              <input id="ssh-host" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshHost} onChange={(e) => { setSshHost(e.target.value); setSshFingerprint(''); setSshCheck(null); setSshCheckError(''); }} />
+                              <label htmlFor="ssh-host" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">SSH Host</label>
+                              <input id="ssh-host" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary" value={sshHost} onChange={(e) => { setSshHost(e.target.value); setSshFingerprint(''); setSshCheck(null); setSshCheckError(''); }} />
                             </div>
                             <div className="space-y-1.5">
-                              <label htmlFor="ssh-port" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH Port</label>
-                              <input id="ssh-port" inputMode="numeric" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPort} onChange={(e) => { setSshPort(e.target.value); setSshFingerprint(''); setSshCheck(null); setSshCheckError(''); }} />
+                              <label htmlFor="ssh-port" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">SSH Port</label>
+                              <input id="ssh-port" inputMode="numeric" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary" value={sshPort} onChange={(e) => { setSshPort(e.target.value); setSshFingerprint(''); setSshCheck(null); setSshCheckError(''); }} />
                             </div>
                           </div>
                           <SshHostVerification
@@ -1026,12 +1026,12 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           />
                           <div className="grid grid-cols-2 gap-3">
                             <div className="space-y-1.5">
-                              <label htmlFor="ssh-user" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH User</label>
-                              <input id="ssh-user" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshUser} onChange={(e) => setSshUser(e.target.value)} />
+                              <label htmlFor="ssh-user" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">SSH User</label>
+                              <input id="ssh-user" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary" value={sshUser} onChange={(e) => setSshUser(e.target.value)} />
                             </div>
                             <div className="space-y-1.5">
-                              <label htmlFor="ssh-auth" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH Auth</label>
-                              <select id="ssh-auth" value={sshAuth} onChange={(e) => { setSshAuth(e.target.value as typeof sshAuth); setSshPass(''); }} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                              <label htmlFor="ssh-auth" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">SSH Auth</label>
+                              <select id="ssh-auth" value={sshAuth} onChange={(e) => { setSshAuth(e.target.value as typeof sshAuth); setSshPass(''); }} className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary outline-none">
                                 <option value="password">Password</option>
                                 <option value="key">Private Key</option>
                                 <option value="agent">SSH Agent</option>
@@ -1039,36 +1039,36 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                             </div>
                           </div>
                           {sshAuth === 'agent' && (
-                            <p className="text-[11px] text-gray-400">Uses the keys in your running SSH agent. Add one with <code>ssh-add</code>.</p>
+                            <p className="text-[11px] text-text-secondary">Uses the keys in your running SSH agent. Add one with <code>ssh-add</code>.</p>
                           )}
                           {sshAuth === 'password' && (
                             <div className="space-y-1.5">
-                              <label htmlFor="ssh-password" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSH Password</label>
-                              <input id="ssh-password" type="password" autoComplete="new-password" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPass} onChange={(e) => setSshPass(e.target.value)} />
+                              <label htmlFor="ssh-password" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">SSH Password</label>
+                              <input id="ssh-password" type="password" autoComplete="new-password" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary" value={sshPass} onChange={(e) => setSshPass(e.target.value)} />
                             </div>
                           )}
                           {sshAuth === 'key' && (<>
                             <div className="space-y-1.5">
-                              <label htmlFor="ssh-key" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Private Key</label>
+                              <label htmlFor="ssh-key" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Private Key</label>
                               <div className="flex gap-2">
-                                <input id="ssh-key" className="flex-1 bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshKey} onChange={(e) => setSshKey(e.target.value)} />
-                                <button onClick={() => pickFile(setSshKey)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">Key...</button>
+                                <input id="ssh-key" className="flex-1 bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary" value={sshKey} onChange={(e) => setSshKey(e.target.value)} />
+                                <button onClick={() => pickFile(setSshKey)} className="px-3 py-1.5 bg-surface-elevated text-xs text-text-primary rounded hover:bg-hover">Key...</button>
                               </div>
                             </div>
                             <div className="space-y-1.5">
-                              <label htmlFor="ssh-passphrase" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Key Passphrase</label>
-                              <input id="ssh-passphrase" type="password" autoComplete="new-password" placeholder="Only if the key has one" className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white" value={sshPass} onChange={(e) => setSshPass(e.target.value)} />
+                              <label htmlFor="ssh-passphrase" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Key Passphrase</label>
+                              <input id="ssh-passphrase" type="password" autoComplete="new-password" placeholder="Only if the key has one" className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary" value={sshPass} onChange={(e) => setSshPass(e.target.value)} />
                             </div>
                           </>)}
                           {isMongo && (
                             <div className="space-y-1.5">
-                              <label htmlFor="mongo-route" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Route</label>
+                              <label htmlFor="mongo-route" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Route</label>
                               <select id="mongo-route" value={mongoRoute} onChange={(e) => setMongoRoute(e.target.value as MongoRoute)} aria-describedby="mongo-route-note"
-                                className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-xs text-white outline-none">
+                                className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-xs text-text-primary outline-none">
                                 <option value="replicaSet">Replica set (SOCKS5)</option>
                                 <option value="direct">Single host (direct)</option>
                               </select>
-                              <p id="mongo-route-note" className="text-[11px] text-gray-500">
+                              <p id="mongo-route-note" className="text-[11px] text-text-muted">
                                 {mongoRoute === 'replicaSet'
                                   ? 'Reaches every server through the SSH server by its own name, follows failover, and allows TLS.'
                                   : 'Forwards one port to the first host. No failover: writes fail if that server is or becomes a secondary. No TLS.'}
@@ -1097,27 +1097,27 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                         aria-expanded={sslEnabled}
                         className={cn(
                           "flex items-center gap-2 text-[11px] font-bold uppercase transition-colors px-3 py-1 rounded-full border",
-                          sslEnabled ? "bg-purple-500/10 border-purple-500/50 text-purple-400" : "bg-transparent border-[#333] text-gray-500 hover:text-gray-300"
+                          sslEnabled ? "bg-purple-500/10 border-purple-500/50 text-purple-700 dark:text-purple-400" : "bg-transparent border-border text-text-muted hover:text-text-primary"
                         )}
                       >
                         {isRedis || isMongo ? (sslEnabled ? 'TLS on' : 'Use TLS') : sslEnabled ? "SSL Enabled" : "Settings (SSL)"}
                       </button>
 
                       {redisTlsOverSsh && (
-                        <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{REDIS_TLS_OVER_SSH}</p>
+                        <p role="alert" className="text-[11px] text-danger-text bg-red-500/10 border border-red-500/20 p-2 rounded">{REDIS_TLS_OVER_SSH}</p>
                       )}
                       {mongoRouteConflict && (
-                        <p role="alert" className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 p-2 rounded">{mongoRouteConflict}</p>
+                        <p role="alert" className="text-[11px] text-danger-text bg-red-500/10 border border-red-500/20 p-2 rounded">{mongoRouteConflict}</p>
                       )}
 
                       {sslEnabled && (
-                        <div className="p-4 bg-[#1a1a1a] border border-[#333] rounded-md space-y-4 animate-in slide-in-from-top-2">
+                        <div className="p-4 bg-background border border-border rounded-md space-y-4 animate-in slide-in-from-top-2">
                           {isRedis || isMongo ? (
-                            <p className="text-[11px] text-gray-400">The server certificate is always checked. Without a CA file, the certificates your system trusts are used.</p>
+                            <p className="text-[11px] text-text-secondary">The server certificate is always checked. Without a CA file, the certificates your system trusts are used.</p>
                           ) : (
                           <div className="space-y-1.5">
-                            <label htmlFor="ssl-mode" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">SSL Mode</label>
-                            <select id="ssl-mode" value={sslMode} onChange={(e) => setSslMode(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-[11px] text-white outline-none">
+                            <label htmlFor="ssl-mode" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">SSL Mode</label>
+                            <select id="ssl-mode" value={sslMode} onChange={(e) => setSslMode(e.target.value)} className="w-full bg-sidebar border border-border rounded px-3 py-1.5 text-[11px] text-text-primary outline-none">
                               <option value="disable">Disable</option>
                               <option value="prefer">Preferred</option>
                               <option value="require">Required</option>
@@ -1128,26 +1128,26 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
                           )}
                           <div className="grid grid-cols-1 gap-3">
                             <div className="space-y-1.5">
-                              <label htmlFor="ssl-ca" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">CA Cert</label>
+                              <label htmlFor="ssl-ca" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">CA Cert</label>
                               <div className="flex gap-2">
-                                <input id="ssl-ca" className="flex-1 bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-[11px] text-white" value={sslCA} onChange={(e) => setSslCA(e.target.value)} />
-                                <button onClick={() => pickFile(setSslCA)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">CA...</button>
+                                <input id="ssl-ca" className="flex-1 bg-sidebar border border-border rounded px-3 py-1.5 text-[11px] text-text-primary" value={sslCA} onChange={(e) => setSslCA(e.target.value)} />
+                                <button onClick={() => pickFile(setSslCA)} className="px-3 py-1.5 bg-surface-elevated text-xs text-text-primary rounded hover:bg-hover">CA...</button>
                               </div>
                             </div>
                             <div className={cn('grid gap-3', isMongo ? 'grid-cols-1' : 'grid-cols-2')}>
                               <div className="space-y-1.5">
-                                <label htmlFor="ssl-cert" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">{isMongo ? 'Client certificate and key (one PEM file)' : 'Client Cert'}</label>
+                                <label htmlFor="ssl-cert" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">{isMongo ? 'Client certificate and key (one PEM file)' : 'Client Cert'}</label>
                                 <div className="flex gap-2">
-                                  <input id="ssl-cert" className="flex-1 bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-[11px] text-white" value={sslCert} onChange={(e) => setSslCert(e.target.value)} />
-                                  <button onClick={() => pickFile(setSslCert)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">Cert...</button>
+                                  <input id="ssl-cert" className="flex-1 bg-sidebar border border-border rounded px-3 py-1.5 text-[11px] text-text-primary" value={sslCert} onChange={(e) => setSslCert(e.target.value)} />
+                                  <button onClick={() => pickFile(setSslCert)} className="px-3 py-1.5 bg-surface-elevated text-xs text-text-primary rounded hover:bg-hover">Cert...</button>
                                 </div>
                               </div>
                               {!isMongo && (
                               <div className="space-y-1.5">
-                                <label htmlFor="ssl-key" className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Client Key</label>
+                                <label htmlFor="ssl-key" className="text-[10px] font-bold text-text-secondary uppercase tracking-tighter">Client Key</label>
                                 <div className="flex gap-2">
-                                  <input id="ssl-key" className="flex-1 bg-[#252525] border border-[#333] rounded px-3 py-1.5 text-[11px] text-white" value={sslKey} onChange={(e) => setSslKey(e.target.value)} />
-                                  <button onClick={() => pickFile(setSslKey)} className="px-3 py-1.5 bg-[#333] text-xs text-gray-300 rounded hover:bg-[#444]">Key...</button>
+                                  <input id="ssl-key" className="flex-1 bg-sidebar border border-border rounded px-3 py-1.5 text-[11px] text-text-primary" value={sslKey} onChange={(e) => setSslKey(e.target.value)} />
+                                  <button onClick={() => pickFile(setSslKey)} className="px-3 py-1.5 bg-surface-elevated text-xs text-text-primary rounded hover:bg-hover">Key...</button>
                                 </div>
                               </div>
                               )}
@@ -1164,18 +1164,18 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
           )}
 
           {/* Footer */}
-          <div className="p-4 bg-[#1a1a1a] border-t border-[#333] flex flex-wrap items-center justify-between gap-2">
+          <div className="p-4 bg-background border-t border-border flex flex-wrap items-center justify-between gap-2">
             {choosingType ? (
               <>
                 <button
                   type="button"
                   onClick={() => { setShowImportUrl(true); setStep('details'); setError(null); }}
-                  className="px-3 py-2 text-xs text-gray-400 hover:text-white hover:bg-[#2a2a2a] rounded transition-colors"
+                  className="px-3 py-2 text-xs text-text-secondary hover:text-text-primary hover:bg-hover rounded transition-colors"
                 >
                   Import from URL
                 </button>
                 <div className="flex items-center gap-3">
-                  <Dialog.Close className="px-4 py-2 text-xs text-gray-400 hover:bg-[#2a2a2a] rounded transition-colors">Cancel</Dialog.Close>
+                  <Dialog.Close className="px-4 py-2 text-xs text-text-secondary hover:bg-hover rounded transition-colors">Cancel</Dialog.Close>
                   <button type="button" onClick={continueToDetails} disabled={!activeChoice} className="flex items-center gap-2 rounded bg-accent px-5 py-2 text-xs font-semibold text-white hover:bg-accent/90 disabled:opacity-50">
                     Continue <ArrowRight size={14} />
                   </button>
@@ -1186,16 +1186,16 @@ export const ConnectionModal = ({ open, onOpenChange }: { open: boolean, onOpenC
             <div>
               <button
                 onClick={handleTestConnection}
-                className="px-4 py-1.5 text-xs text-gray-400 hover:text-white transition-colors flex items-center gap-2"
+                className="px-4 py-1.5 text-xs text-text-secondary hover:text-text-primary transition-colors flex items-center gap-2"
                 disabled={Boolean(loading) || showImportUrl || redisTlsOverSsh || Boolean(mongoBlocker)}
               >
                 {loading === 'test' ? <Loader2 size={12} className="animate-spin" /> : null}
                 {loading === 'test' ? 'Testing...' : 'Test Connection'}
               </button>
-              <span className="block px-4 text-[10px] text-gray-500">Tests only; does not save.</span>
+              <span className="block px-4 text-[10px] text-text-muted">Tests only; does not save.</span>
             </div>
             <div className="flex items-center gap-3">
-               <Dialog.Close className="px-4 py-1.5 text-xs text-gray-400 hover:bg-[#2a2a2a] rounded transition-colors" disabled={Boolean(loading)}>Cancel</Dialog.Close>
+               <Dialog.Close className="px-4 py-1.5 text-xs text-text-secondary hover:bg-hover rounded transition-colors" disabled={Boolean(loading)}>Cancel</Dialog.Close>
                <button 
                 onClick={handleConnect}
                 disabled={Boolean(loading) || showImportUrl || redisTlsOverSsh || Boolean(mongoBlocker)}

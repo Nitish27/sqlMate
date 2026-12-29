@@ -105,7 +105,7 @@ export const TabContentStructure = ({ tableName, connectionId, tabId }: TabConte
                 {structure.columns.map((col) => (
                   <tr key={col.name} className="hover:bg-hover transition-colors group">
                     <td className="px-4 py-2.5 font-mono text-accent flex items-center gap-2">
-                       {col.is_primary_key && <Key size={12} className="text-[#eab308]" />}
+                       {col.is_primary_key && <Key size={12} className="text-warning-text" />}
                        {col.name}
                     </td>
                     <td className="px-4 py-2.5 text-text-primary">{col.data_type}</td>
@@ -113,7 +113,7 @@ export const TabContentStructure = ({ tableName, connectionId, tabId }: TabConte
                     <td className="px-4 py-2.5 text-text-secondary italic font-mono">{col.default_value || 'NULL'}</td>
                     <td className="px-4 py-2.5">
                       {col.is_primary_key && (
-                        <span className="px-1.5 py-0.5 bg-[#eab308]/10 text-[#eab308] rounded text-[10px] font-bold uppercase tracking-tight border border-[#eab308]/20">
+                        <span className="px-1.5 py-0.5 bg-warning-text/10 text-warning-text rounded text-[10px] font-bold uppercase tracking-tight border border-warning-text/20">
                           PRI
                         </span>
                       )}

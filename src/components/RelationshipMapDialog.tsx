@@ -11,7 +11,9 @@ import {
 } from '../utils/relationshipMap';
 
 const CARD_WIDTH = 240;
-const CARD_HEIGHT = 142;
+// Fits a header, four columns and the "+N more columns" line.
+const CARD_HEIGHT = 152;
+const ROW_PITCH = CARD_HEIGHT + 24;
 const BOARD_WIDTH = 1260;
 
 interface Position { x: number; y: number }
@@ -21,12 +23,12 @@ function layoutGraph(graph: RelationshipGraph): Layout {
   const incoming = graph.nodes.filter(node => node.direction === 'incoming' || node.direction === 'both');
   const outgoing = graph.nodes.filter(node => node.direction === 'outgoing');
   const rows = Math.max(incoming.length, outgoing.length, 1);
-  const height = Math.max(560, rows * 166 + 240);
+  const height = Math.max(560, rows * ROW_PITCH + 240);
   const positions = new Map<string, Position>();
   positions.set(graph.centerKey, { x: 510, y: height / 2 - CARD_HEIGHT / 2 });
-  const start = height / 2 - (rows - 1) * 166 / 2 - CARD_HEIGHT / 2;
-  incoming.forEach((node, index) => positions.set(node.key, { x: 65, y: start + index * 166 }));
-  outgoing.forEach((node, index) => positions.set(node.key, { x: 955, y: start + index * 166 }));
+  const start = height / 2 - (rows - 1) * ROW_PITCH / 2 - CARD_HEIGHT / 2;
+  incoming.forEach((node, index) => positions.set(node.key, { x: 65, y: start + index * ROW_PITCH }));
+  outgoing.forEach((node, index) => positions.set(node.key, { x: 955, y: start + index * ROW_PITCH }));
   return { height, positions };
 }
 
@@ -75,11 +77,12 @@ function RelationshipCard({ node, center, matched, engine, onOpen }: {
       onClick={() => onOpen(node)}
       title={description}
       aria-label={`${tableLabel(node.schema, node.name)}. ${description}`}
-      className={`absolute h-[142px] w-[240px] overflow-hidden rounded-xl border text-left shadow-xl transition-[border-color,opacity] ${center ? 'border-accent bg-[#192d3b]' : 'border-border-strong bg-surface'} ${matched ? 'ring-2 ring-accent' : ''} ${canOpen ? 'hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : 'cursor-default'} `}
+      style={{ width: CARD_WIDTH, height: CARD_HEIGHT }}
+      className={`absolute flex flex-col overflow-hidden rounded-xl border text-left shadow-xl transition-[border-color,opacity] ${center ? 'border-accent bg-[color-mix(in_srgb,var(--color-accent)_14%,var(--color-surface))]' : 'border-border-strong bg-surface'} ${matched ? 'ring-2 ring-accent' : ''} ${canOpen ? 'hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent' : 'cursor-default'} `}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
             <span className="min-w-0 truncate font-mono text-xs font-semibold text-text-primary" title={tableLabel(node.schema, node.name)}>{tableLabel(node.schema, node.name)}</span>
-        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] uppercase tracking-wide ${center ? 'bg-accent/20 text-accent' : node.missing ? 'bg-amber-400/10 text-amber-300' : 'bg-[#3b3b3b] text-text-muted'}`}>{center ? 'Focus' : node.missing ? 'Missing' : node.direction}</span>
+        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] uppercase tracking-wide ${center ? 'bg-accent/20 text-accent' : node.missing ? 'bg-amber-400/10 text-warning-text' : 'bg-surface-elevated text-text-muted'}`}>{center ? 'Focus' : node.missing ? 'Missing' : node.direction}</span>
       </div>
       <div className="space-y-1.5 px-3 py-2 text-[10px] text-text-secondary">
         {node.table?.columns.slice(0, 4).map(column => (
@@ -88,8 +91,8 @@ function RelationshipCard({ node, center, matched, engine, onOpen }: {
             <span className="max-w-[90px] truncate text-text-muted" title={column.data_type}>{column.data_type || 'untyped'}</span>
           </div>
         ))}
-        {node.table && node.table.columns.length > 4 && <span className="text-text-muted">+{node.table.columns.length - 4} more columns</span>}
-        {node.missing && <span className="text-amber-300">Not in the selected database</span>}
+        {node.table && node.table.columns.length > 4 && <span className="block text-text-muted">+{node.table.columns.length - 4} more columns</span>}
+        {node.missing && <span className="block text-warning-text">Not in the selected database</span>}
       </div>
     </button>
   );
@@ -185,7 +188,7 @@ export function RelationshipMapDialog({ connectionId, database, tableName, onClo
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] flex h-[min(900px,calc(100vh-28px))] w-[min(1250px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] flex h-[min(900px,calc(100vh-28px))] w-[min(1250px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl focus:outline-none">
           <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-5 py-4">
             <div className="flex min-w-0 items-start gap-3">
               <span className="rounded-lg border border-accent/25 bg-accent/10 p-2 text-accent"><GitFork size={18} /></span>
@@ -211,7 +214,7 @@ export function RelationshipMapDialog({ connectionId, database, tableName, onClo
             </div>
           </div>
 
-          {error && <p role="alert" className="mx-5 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+          {error && <p role="alert" className="mx-5 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-danger-text">{error}</p>}
           {loading || !graph || !layout ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-text-muted">
               {loading ? <Loader2 size={30} className="animate-spin text-accent" /> : <GitFork size={30} className="text-accent/60" />}

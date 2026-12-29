@@ -63,7 +63,7 @@ export function DocumentExportDialog({ connectionId, db, collection, query, colu
         <Dialog.Content
           onEscapeKeyDown={event => { if (runningRef.current) event.preventDefault(); }}
           onPointerDownOutside={event => { if (runningRef.current) event.preventDefault(); }}
-          className="fixed left-1/2 top-1/2 z-[81] flex max-h-[calc(100vh-32px)] w-[min(460px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl"
+          className="fixed left-1/2 top-1/2 z-[81] flex max-h-[calc(100vh-32px)] w-[min(460px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl focus:outline-none"
         >
           <header className="flex items-start gap-3 border-b border-border bg-surface px-5 py-4">
             <span className="rounded-lg border border-accent/25 bg-accent/10 p-2 text-accent"><Download size={17} aria-hidden="true" /></span>

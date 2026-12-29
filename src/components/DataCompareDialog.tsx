@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeftRight, Database, GitCompare, Loader2, X } from 'lucide-react';
 import { useDatabaseStore } from '../store/databaseStore';
 import { comparableTargets, type SchemaSnapshot } from '../utils/schemaCompare';
-import { comparableTables, compareRows, comparisonCoverage, parsePrimaryKeyRange, type ComparableTable, type ComparedRow, type ComparisonRows, type PrimaryKeyRange } from '../utils/dataCompare';
+import { changedFieldsLabel, comparableTables, compareRows, comparisonCoverage, parsePrimaryKeyRange, type ComparableTable, type ComparedRow, type ComparisonRows, type PrimaryKeyRange } from '../utils/dataCompare';
 import { isSensitiveColumn } from '../utils/sensitiveData';
 import { engineCan } from '../utils/connectionTypes';
 
@@ -21,10 +21,10 @@ interface Result {
 }
 
 const tone: Record<ComparedRow['status'], string> = {
-  changed: 'text-orange-300 bg-orange-400/10 border-orange-400/25',
-  unchanged: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/25',
-  'source-only': 'text-amber-300 bg-amber-400/10 border-amber-400/25',
-  'target-only': 'text-sky-300 bg-sky-400/10 border-sky-400/25',
+  changed: 'text-orange-700 dark:text-orange-300 bg-orange-400/10 border-orange-400/25',
+  unchanged: 'text-success-text bg-emerald-400/10 border-emerald-400/25',
+  'source-only': 'text-warning-text bg-amber-400/10 border-amber-400/25',
+  'target-only': 'text-sky-700 dark:text-sky-300 bg-sky-400/10 border-sky-400/25',
   'not-checked': 'text-text-secondary bg-surface border-border-strong',
 };
 
@@ -137,7 +137,7 @@ export function DataCompareDialog({ onClose }: { onClose: () => void }) {
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-[2px]" />
-      <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] flex h-[min(850px,calc(100vh-32px))] w-[min(1160px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl">
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] flex h-[min(850px,calc(100vh-32px))] w-[min(1160px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-background text-text-primary shadow-2xl focus:outline-none">
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-5 py-4">
           <div className="flex items-start gap-3"><span className="rounded-lg border border-accent/25 bg-accent/10 p-2 text-accent"><GitCompare size={18} /></span><div>
             <Dialog.Title className="text-base font-semibold">Data Compare</Dialog.Title>
@@ -166,7 +166,7 @@ export function DataCompareDialog({ onClose }: { onClose: () => void }) {
                 </p>
                 {(['lower', 'upper'] as const).map(bound => (
                   <label key={bound} className="w-40 text-xs text-text-secondary">
-                    <span className="mb-1 block capitalize">{bound} bound <span className="normal-case text-text-muted">(inclusive)</span></span>
+                    <span className="mb-1 block">{bound === 'lower' ? 'Lower bound' : 'Upper bound'} <span className="text-text-muted">(inclusive)</span></span>
                     <input
                       type="text" autoComplete="off" spellCheck={false} maxLength={24}
                       aria-describedby="compare-range-help"
@@ -182,12 +182,12 @@ export function DataCompareDialog({ onClose }: { onClose: () => void }) {
               </div>
             </fieldset>
           ) : selectedTable && <p className="text-xs text-text-muted">Range filters require a single-column integer primary key.</p>}
-          {snapshots && !tables.length && <p className="text-xs text-amber-300">No common table has matching column definitions, supported scalar types, and a declared primary key.</p>}
+          {snapshots && !tables.length && <p className="text-xs text-warning-text">No common table has matching column definitions, supported scalar types, and a declared primary key.</p>}
         </div>
-        {error && <p role="alert" className="mx-5 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+        {error && <p role="alert" className="mx-5 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-danger-text">{error}</p>}
         {!result ? <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-text-muted">{loading ? <Loader2 size={30} className="animate-spin text-accent" /> : <Database size={30} className="text-accent/70" />}<p className="text-sm">{loading ? 'Reading bounded samples...' : snapshots ? 'Choose an eligible table to compare.' : 'Open two same-engine connections, then load their tables.'}</p><p className="max-w-md text-xs">Only the first selected number of rows on each side are checked. Values can change while the two connections are read.</p></div> : <>
           <div className="shrink-0 border-b border-border px-5 py-3 text-xs text-text-secondary">
-            <div className="flex flex-wrap items-center justify-between gap-2"><span><strong className="text-text-primary">{sourceConnection?.name}</strong> / {result.source.database} → <strong className="text-text-primary">{targetConnection?.name}</strong> / {result.target.database}</span><span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase text-emerald-300">Read-only</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><span><strong className="text-text-primary">{sourceConnection?.name}</strong> / {result.source.database} → <strong className="text-text-primary">{targetConnection?.name}</strong> / {result.target.database}</span><span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase text-success-text">Read-only</span></div>
             {result.range && <p className="mt-2 break-all text-xs text-text-secondary">
               Range: <code>{result.range.column} ({result.range.lower ?? 'no minimum'} to {result.range.upper ?? 'no maximum'}, inclusive)</code>
             </p>}
@@ -196,7 +196,7 @@ export function DataCompareDialog({ onClose }: { onClose: () => void }) {
           </div>
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
             <aside className="flex min-h-[160px] w-full shrink-0 flex-col border-b border-border bg-surface md:min-h-0 md:w-[280px] md:border-b-0 md:border-r" aria-label="Compared rows"><label className="flex items-center gap-2 border-b border-border p-3 text-xs text-text-secondary"><input type="checkbox" checked={showMatching} onChange={event => setShowMatching(event.target.checked)} className="accent-accent" /> Show matching rows</label><div className="min-h-0 flex-1 overflow-y-auto p-2">{visibleRows.map(row => <button key={row.key} type="button" onClick={() => setSelectedKey(row.key)} aria-current={selectedRow?.key === row.key ? 'true' : undefined} className={`mb-0.5 flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-hover ${selectedRow?.key === row.key ? 'bg-accent/15' : ''}`}><span className="min-w-0 truncate font-mono" title={rowLabel(row)}>{rowLabel(row)}</span><span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] ${tone[row.status]}`}>{labels[row.status]}</span></button>)}{!visibleRows.length && <p className="px-3 py-8 text-center text-xs text-text-muted">No differences in the checked sample. Show matching rows to inspect them.</p>}</div></aside>
-            <section className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5" aria-label="Row difference details">{selectedRow ? <><h3 className="mb-1 break-all font-mono text-sm font-semibold">Primary key: {rowLabel(selectedRow)}</h3><p className="mb-4 text-xs text-text-muted">{selectedRow.status === 'not-checked' ? 'The other sample may contain this key beyond its limit.' : labels[selectedRow.status]}{selectedRow.changedColumns.length ? ` · ${selectedRow.changedColumns.length} changed fields` : ''}</p><div className="overflow-x-auto rounded-lg border border-border-strong"><table className="w-full min-w-[560px] table-fixed text-left text-xs"><thead className="bg-surface text-[10px] uppercase tracking-wide text-text-muted"><tr><th className="w-[24%] px-3 py-2.5">Column</th><th className="w-[38%] px-3 py-2.5">Source</th><th className="w-[38%] px-3 py-2.5">Target</th></tr></thead><tbody className="divide-y divide-border">{result.columns.map((column, index) => <tr key={column} className={selectedRow.changedColumns.includes(column) ? 'bg-orange-400/[0.05]' : ''}><th scope="row" className="break-all px-3 py-3 text-left font-mono font-normal">{column}{isSensitiveColumn(column) && <span className="ml-1 text-[10px] text-text-muted">masked</span>}</th><td className="px-3 py-3 align-top"><Value value={selectedRow.source?.[index]} column={column} /></td><td className="px-3 py-3 align-top"><Value value={selectedRow.target?.[index]} column={column} /></td></tr>)}</tbody></table></div></> : <p className="flex h-full items-center justify-center text-center text-xs text-text-muted">Select a row to inspect its values.</p>}</section>
+            <section className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5" aria-label="Row difference details">{selectedRow ? <><h3 className="mb-1 break-all font-mono text-sm font-semibold">Primary key: {rowLabel(selectedRow)}</h3><p className="mb-4 text-xs text-text-muted">{selectedRow.status === 'not-checked' ? 'The other sample may contain this key beyond its limit.' : labels[selectedRow.status]}{selectedRow.changedColumns.length ? ` · ${changedFieldsLabel(selectedRow.changedColumns.length)}` : ''}</p><div className="overflow-x-auto rounded-lg border border-border-strong"><table className="w-full min-w-[560px] table-fixed text-left text-xs"><thead className="bg-surface text-[10px] uppercase tracking-wide text-text-muted"><tr><th className="w-[24%] px-3 py-2.5">Column</th><th className="w-[38%] px-3 py-2.5">Source</th><th className="w-[38%] px-3 py-2.5">Target</th></tr></thead><tbody className="divide-y divide-border">{result.columns.map((column, index) => <tr key={column} className={selectedRow.changedColumns.includes(column) ? 'bg-orange-400/[0.05]' : ''}><th scope="row" className="break-all px-3 py-3 text-left font-mono font-normal">{column}{isSensitiveColumn(column) && <span className="ml-1 text-[10px] text-text-muted">masked</span>}</th><td className="px-3 py-3 align-top"><Value value={selectedRow.source?.[index]} column={column} /></td><td className="px-3 py-3 align-top"><Value value={selectedRow.target?.[index]} column={column} /></td></tr>)}</tbody></table></div></> : <p className="flex h-full items-center justify-center text-center text-xs text-text-muted">Select a row to inspect its values.</p>}</section>
           </div>
         </>}
       </Dialog.Content>
