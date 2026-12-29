@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { invokeWithExecutionPolicy } from '../utils/executionPolicy';
 import { isSensitiveColumn } from '../utils/sensitiveData';
 import { listen } from '@tauri-apps/api/event';
+import { databaseDisplayName } from '../utils/connectionTypes';
 
 interface CsvPreview {
   columns: string[];
@@ -29,6 +30,7 @@ export const ImportDialog = () => {
   } = useDatabaseStore();
   // MySQL commits schema changes immediately, so a file cannot be one transaction there.
   const databaseType = savedConnections.find(connection => connection.id === activeConnectionId)?.type;
+  const databaseName = databaseDisplayName(activeDatabase ?? '', databaseType);
   const supportsTransaction = databaseType !== 'MySql';
 
   const [step, setStep] = useState<'selection' | 'config' | 'review' | 'progress'>('selection');
@@ -240,7 +242,7 @@ export const ImportDialog = () => {
             </div>
             <div>
               <h2 className="text-sm font-semibold text-white">Import Data</h2>
-              <p className="text-[11px] text-text-muted">Import CSV or SQL dump into {activeDatabase}</p>
+              <p className="text-[11px] text-text-muted">Import CSV or SQL dump into {databaseName}</p>
             </div>
           </div>
           <button
@@ -379,7 +381,7 @@ export const ImportDialog = () => {
                     <label htmlFor="stopOnError" className="text-xs text-text-secondary">Stop at the first error</label>
                   </div>
                   <p className="text-[11px] text-text-muted bg-[#252525] p-3 rounded border border-[#333]">
-                    Every statement in this file will run on {activeDatabase}. A file that contains USE or CREATE DATABASE can also change other databases, so import only files you trust.
+                    Every statement in this file will run on {databaseName}. A file that contains USE or CREATE DATABASE can also change other databases, so import only files you trust.
                     {!supportsTransaction && ' MySQL saves each statement as it runs, so an import that fails partway stays partly applied.'}
                   </p>
                 </div>
@@ -392,7 +394,7 @@ export const ImportDialog = () => {
             <div className="space-y-5">
               <div className="rounded-lg border border-accent/30 bg-accent/10 p-3 text-xs text-text-secondary">
                 <strong className="text-white">Review before import</strong>
-                <p className="mt-1">{csvPreview.total_rows.toLocaleString()} rows from {filePath?.split('/').pop()} into {activeDatabase}.{csvOptions.tableName.trim()}.</p>
+                <p className="mt-1">{csvPreview.total_rows.toLocaleString()} rows from {filePath?.split('/').pop()} into {databaseName}.{csvOptions.tableName.trim()}.</p>
                 <p className="mt-1">Rows are inserted in one transaction. A row error rolls them back. Creating a new table may leave an empty table if import fails.</p>
               </div>
               <div>

@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
-import { engineCan } from '../utils/connectionTypes';
+import { databaseDisplayName, engineCan } from '../utils/connectionTypes';
 
 export const ExportDialog = () => {
   const { 
@@ -17,6 +17,7 @@ export const ExportDialog = () => {
     savedConnections,
   } = useDatabaseStore();
   const databaseType = savedConnections.find(connection => connection.id === activeConnectionId)?.type;
+  const databaseName = databaseDisplayName(activeDatabase ?? '', databaseType);
 
   const canExportSchema = databaseType !== 'Postgres';
   const formats = engineCan(databaseType).parquet ? ['csv', 'json', 'sql', 'parquet'] as const : ['csv', 'json', 'sql'] as const;
@@ -148,7 +149,7 @@ export const ExportDialog = () => {
             </div>
             <div>
               <h2 className="text-sm font-semibold text-white">Export Data</h2>
-              <p className="text-[11px] text-text-muted">Extract tables from {activeDatabase}</p>
+              <p className="text-[11px] text-text-muted">Extract tables from {databaseName}</p>
             </div>
           </div>
           <button 

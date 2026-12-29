@@ -8,6 +8,9 @@ export const engineCan = (type: ConnectionType = 'Postgres') => engines[type] ??
 /** A preview always runs in Safe mode, with one database for each saved connection. */
 export const isReadOnlyPreview = (type?: ConnectionType) => !engineCan(type).writes;
 export const isFileConnection = (type?: ConnectionType) => engineCan(type).file;
+/** A file database is known by its file name; the folders around it stay out of view. */
+export const databaseDisplayName = (database: string, type?: ConnectionType) =>
+  isFileConnection(type) ? database.split(/[\\/]/).pop() || database : database;
 
 export type EngineModel = 'sql' | 'keyValue' | 'document';
 /** Tables and SQL, keys and values, or documents. Decides which sidebar, tabs and editor a connection gets. */

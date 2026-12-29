@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  CONNECTION_TYPES, assertNever, connectionBadge, connectionUsesSql, engineModel, isDocumentConnection, isKeyValueConnection, isSqlConnection,
+  CONNECTION_TYPES, assertNever, connectionBadge, connectionUsesSql, databaseDisplayName, engineModel, isDocumentConnection, isKeyValueConnection, isSqlConnection,
 } from '../src/utils/connectionTypes.ts';
 
 test('every engine but Redis and MongoDB holds tables and runs SQL', () => {
@@ -46,4 +46,15 @@ test('each engine has its own two-letter badge', () => {
   const badges = CONNECTION_TYPES.map(type => connectionBadge(type.id));
   assert.deepEqual(badges, ['Po', 'My', 'Sq', 'Du', 'MS', 'Ch', 'Re', 'Mo']);
   assert.equal(new Set(badges.map(badge => badge.toUpperCase())).size, badges.length, 'two engines share a badge');
+});
+
+test('a file database shows its file name, not the folders that hold it', () => {
+  assert.equal(databaseDisplayName('/Users/sam/data/sales_2026.duckdb', 'DuckDb'), 'sales_2026.duckdb');
+  assert.equal(databaseDisplayName('C:\\Users\\sam\\shop.sqlite', 'Sqlite'), 'shop.sqlite');
+  assert.equal(databaseDisplayName('shop.sqlite', 'Sqlite'), 'shop.sqlite');
+});
+
+test('a server database keeps its name, even with a slash in it', () => {
+  assert.equal(databaseDisplayName('larkspur_staging', 'Postgres'), 'larkspur_staging');
+  assert.equal(databaseDisplayName('reports/2026', 'MySql'), 'reports/2026');
 });

@@ -9,7 +9,7 @@ import { databaseLabel } from '../utils/redisKeys';
 import { connectionIdentity, requiresProtectionDowngradeConfirmation, safetyModeDescription, safetyModeLabel, type SafetyMode } from '../utils/connectionClarity';
 import { requestReview } from '../utils/actionReview';
 import { tableDisplayName } from '../utils/sqlIdentifiers';
-import { isReadOnlyPreview, engineCan, isFileConnection } from '../utils/connectionTypes';
+import { isReadOnlyPreview, engineCan, isFileConnection, databaseDisplayName } from '../utils/connectionTypes';
 
 interface ToolbarProps {
   onQuickOpen?: () => void;
@@ -74,6 +74,10 @@ export const Toolbar = ({
   const readOnlyPreview = isReadOnlyPreview(connection?.type);
   const can = engineCan(connection?.type);
   const connectionDetails = connection ? connectionIdentity(connection) : null;
+  // A Redis database is a number, and a file database is a path: show each by its short name.
+  const activeDatabaseName = !activeDatabase ? ''
+    : connection?.type === 'Redis' ? databaseLabel(Number(activeDatabase))
+    : databaseDisplayName(activeDatabase, connection?.type);
 
   // Handle switching to a different saved connection
   const handleSwitchConnection = async (conn: SavedConnection) => {
@@ -332,12 +336,12 @@ export const Toolbar = ({
                   setShowDatabaseSelector(true);
                 }}
                 disabled={readOnlyPreview}
-                aria-label={readOnlyPreview ? `Connected database: ${activeDatabase}` : 'Open database'}
+                aria-label={readOnlyPreview ? `Connected database: ${activeDatabaseName}` : 'Open database'}
                 title={readOnlyPreview ? 'This preview uses one database per profile' : 'Open Database (Cmd/Ctrl+K)'}
                 className="flex h-full items-center gap-1 rounded px-2 py-1 text-text-secondary transition-colors enabled:hover:bg-surface enabled:hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Database size={12} className="shrink-0 opacity-70" />
-                <span className="toolbar-breadcrumb-name max-w-[120px]">{activeDatabase && connection?.type === 'Redis' ? databaseLabel(Number(activeDatabase)) : activeDatabase || 'Select database'}</span>
+                <span className="toolbar-breadcrumb-name max-w-[120px]" title={activeDatabase && isFileConnection(connection?.type) ? activeDatabase : undefined}>{activeDatabaseName || 'Select database'}</span>
               </button>
             </>
           )}
