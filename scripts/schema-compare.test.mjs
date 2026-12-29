@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 });
-const { compareSchemas, comparableTargets } = await import(
+const { compareSchemas, comparableTargets, columnDifferenceLabel } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
 );
 
@@ -69,4 +69,11 @@ test('comparison picker lists only other open connections using the source engin
     comparableTargets(connections[0], connections, ['source', 'target', 'other-engine']).map(connection => connection.id),
     ['target'],
   );
+});
+
+test('a table counts its column differences in words, one or many', () => {
+  const columns = statuses => ({ columns: statuses.map(status => ({ status })) });
+  assert.equal(columnDifferenceLabel(columns(['changed', 'unchanged'])), '1 column difference');
+  assert.equal(columnDifferenceLabel(columns(['changed', 'source-only', 'target-only'])), '3 column differences');
+  assert.equal(columnDifferenceLabel(columns(['unchanged', 'unchanged'])), 'No column differences');
 });

@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 });
-const { planPostgresMigration, formatMigrationPreview } = await import(
+const { planPostgresMigration, formatMigrationPreview, migrationPreviewSummary } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
 );
 
@@ -84,7 +84,14 @@ test('export is a review-only script with source, target and a partial-diff warn
   assert.match(script, /^-- SqlMate PostgreSQL migration preview/);
   assert.match(script, /-- Source: "Dev \/ app\\nline"/);
   assert.match(script, /-- Target: "Staging \/ app"/);
-  assert.match(script, /1.+manual review/i);
+  assert.match(script, /^-- 1 difference left for manual review\.$/m);
   assert.ok(script.endsWith(`${plan.statements[0]}\n`));
   assert.equal(formatMigrationPreview({ ...plan, statements: [] }, 'Dev', 'Staging'), '');
+});
+
+test('the preview counts its statements and manual differences in words, one or many', () => {
+  const plan = (statements, manual) => ({ statements: Array(statements).fill('SELECT 1;'), manual: Array(manual).fill({ table: 't', reason: 'Manual' }) });
+  assert.equal(migrationPreviewSummary(plan(1, 1)), '1 SQL statement · 1 difference for manual review');
+  assert.equal(migrationPreviewSummary(plan(3, 0)), '3 SQL statements · 0 differences for manual review');
+  assert.match(formatMigrationPreview(plan(1, 2), 'Dev', 'Staging'), /^-- 2 differences left for manual review\.$/m);
 });

@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeftRight, Database, GitCompareArrows, Loader2, Search, X } from 'lucide-react';
 import { useDatabaseStore, type SavedConnection } from '../store/databaseStore';
 import { connectionTargetFingerprint } from '../utils/connectionTarget';
-import { comparableTargets, compareSchemas, type ColumnDiff, type SchemaDiff, type SchemaSnapshot, type TableDiff } from '../utils/schemaCompare';
+import { columnDifferenceLabel, comparableTargets, compareSchemas, type ColumnDiff, type SchemaDiff, type SchemaSnapshot, type TableDiff } from '../utils/schemaCompare';
 import { MigrationPreviewPanel } from './MigrationPreviewPanel';
 import { engineCan } from '../utils/connectionTypes';
 
@@ -254,7 +254,7 @@ export function SchemaCompareDialog({ onClose }: { onClose: () => void }) {
                   {selectedTable ? (
                     <>
                       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0"><h3 className="break-all font-mono text-sm font-semibold">{selectedTable.schema && <span className="text-text-muted">{selectedTable.schema}.</span>}{selectedTable.name}</h3><p className="mt-1 text-xs text-text-muted">{selectedTable.columns.filter(column => column.status !== 'unchanged').length} column differences</p></div>
+                        <div className="min-w-0"><h3 className="break-all font-mono text-sm font-semibold">{selectedTable.schema && <span className="text-text-muted">{selectedTable.schema}.</span>}{selectedTable.name}</h3><p className="mt-1 text-xs text-text-muted">{columnDifferenceLabel(selectedTable)}</p></div>
                         <span className={`rounded border px-2 py-1 text-[10px] font-medium ${statusTone(selectedTable.status)}`}>{statusLabel(selectedTable.status)}</span>
                       </div>
                       <div className="overflow-x-auto rounded-lg border border-border-strong">
