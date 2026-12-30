@@ -354,7 +354,7 @@ interface DatabaseState {
   resolvedTheme: ResolvedTheme;
   appearanceSettings: AppearanceSettings;
   showPreferences: boolean;
-  preferencesSection: 'appearance' | 'ai';
+  preferencesSection: 'appearance' | 'ai' | 'privacy';
   appearancePreferencesScope: AppearanceScope;
 
   setActiveConnection: (id: string | null) => void;
@@ -398,7 +398,7 @@ interface DatabaseState {
   setAppearancePreferencesScope: (scope: AppearanceScope) => void;
   openAppearancePreferences: (scope?: AppearanceScope) => void;
   openAiPreferences: () => void;
-  setPreferencesSection: (section: 'appearance' | 'ai') => void;
+  setPreferencesSection: (section: 'appearance' | 'ai' | 'privacy') => void;
   closePreferences: () => void;
   
   // Tab actions

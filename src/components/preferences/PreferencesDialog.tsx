@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
-import { SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { ShieldCheck, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { useDatabaseStore } from '../../store/databaseStore';
 import { AppearanceThemeList } from './AppearanceThemeList';
 import { AppearanceScopeTabs } from './AppearanceScopeTabs';
 import { AppearancePreferencesPanel } from './AppearancePreferencesPanel';
 import { AiPreferencesPanel } from './AiPreferencesPanel';
+import { PrivacyPreferencesPanel } from './PrivacyPreferencesPanel';
 
 export const PreferencesDialog = () => {
   const isOpen = useDatabaseStore((state) => state.showPreferences);
@@ -44,11 +45,11 @@ export const PreferencesDialog = () => {
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent/10 text-accent">
-              {section === 'ai' ? <Sparkles size={18} /> : <SlidersHorizontal size={18} />}
+              {section === 'ai' ? <Sparkles size={18} /> : section === 'privacy' ? <ShieldCheck size={18} /> : <SlidersHorizontal size={18} />}
             </div>
             <div>
               <div className="text-sm font-semibold text-text-primary">Preferences</div>
-              <div className="text-xs text-text-muted">{section === 'ai' ? 'Connect your own AI provider, then test it before use.' : 'Tune the appearance of SqlMate across editor, tables, and sidebars.'}</div>
+              <div className="text-xs text-text-muted">{section === 'ai' ? 'Connect your own AI provider, then test it before use.' : section === 'privacy' ? 'Choose whether sqlMate sends usage data.' : 'Tune the appearance of SqlMate across editor, tables, and sidebars.'}</div>
             </div>
           </div>
 
@@ -66,10 +67,11 @@ export const PreferencesDialog = () => {
         <div className="flex items-center gap-1 border-b border-border px-6 py-2" aria-label="Preference sections">
           <button aria-pressed={section === 'appearance'} onClick={() => setSection('appearance')} className={`rounded-lg px-3 py-1.5 text-xs font-medium ${section === 'appearance' ? 'bg-accent/15 text-accent' : 'text-text-muted hover:bg-hover hover:text-text-primary'}`}>Appearance</button>
           <button aria-pressed={section === 'ai'} onClick={() => setSection('ai')} className={`rounded-lg px-3 py-1.5 text-xs font-medium ${section === 'ai' ? 'bg-accent/15 text-accent' : 'text-text-muted hover:bg-hover hover:text-text-primary'}`}>AI</button>
+          <button aria-pressed={section === 'privacy'} onClick={() => setSection('privacy')} className={`rounded-lg px-3 py-1.5 text-xs font-medium ${section === 'privacy' ? 'bg-accent/15 text-accent' : 'text-text-muted hover:bg-hover hover:text-text-primary'}`}>Privacy</button>
           {section === 'appearance' && <div className="ml-auto"><AppearanceScopeTabs /></div>}
         </div>
 
-        {section === 'appearance' ? <div className="flex min-h-0 flex-1"><AppearanceThemeList /><AppearancePreferencesPanel /></div> : <AiPreferencesPanel />}
+        {section === 'appearance' ? <div className="flex min-h-0 flex-1"><AppearanceThemeList /><AppearancePreferencesPanel /></div> : section === 'privacy' ? <PrivacyPreferencesPanel /> : <AiPreferencesPanel />}
       </div>
     </div>
   );

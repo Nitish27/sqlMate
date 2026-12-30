@@ -292,6 +292,18 @@ async fn authorize_execution(
     .await
 }
 
+/// Whether usage data is on, and whether `DO_NOT_TRACK` overrides it (Preferences > Privacy).
+#[tauri::command]
+fn telemetry_preference() -> Result<telemetry::TelemetryPreference, String> {
+    telemetry::preference()
+}
+
+/// Turns usage data on or off; it applies at once.
+#[tauri::command]
+fn set_telemetry_enabled(enabled: bool) -> Result<telemetry::TelemetryPreference, String> {
+    telemetry::set_enabled(enabled)
+}
+
 #[tauri::command]
 async fn get_execution_context(
     state: State<'_, AppState>,
@@ -1788,6 +1800,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             connect,
             credential_status,
+            telemetry_preference,
+            set_telemetry_enabled,
             disconnect,
             forget_connection,
             get_execution_context,
