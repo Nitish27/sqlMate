@@ -1,6 +1,6 @@
 [package]
 name = "sqlmate-db"
-version = "0.24.1"
+version = "0.24.2"
 description = "SqlMate — A native database client"
 authors = ["you"]
 edition = "2021"

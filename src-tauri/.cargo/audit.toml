@@ -11,9 +11,11 @@ ignore = [
   "RUSTSEC-2026-0429",
   "RUSTSEC-2026-0545",
   "RUSTSEC-2026-0548",
-  # zbus 3.15.2: reached only through keyring 2's Linux secret-service backend, which is compiled
-  # only for Linux, and sqlMate ships no Linux release yet (issue #84). Must be fixed before the
-  # first Linux release, by moving keyring to a version and Linux backend without zbus 3.
-  # zbus 5, used by tauri-plugin-opener, is at 5.19.2, which has the fix.
+  # zbus 3.15.2 and zvariant 3.15.2: reached only through keyring 2's Linux secret-service backend,
+  # which is compiled only for Linux, and sqlMate ships no Linux release yet (issue #84). Must be
+  # fixed before the first Linux release, by moving keyring to a version and Linux backend without
+  # zbus 3. zbus 5 (5.19.2) and zvariant 5 (5.15.2), used by tauri-plugin-opener, have the fixes.
   "RUSTSEC-2026-0724",
+  "RUSTSEC-2026-0740",
+  "RUSTSEC-2026-0741",
 ]
