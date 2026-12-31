@@ -1,36 +1,53 @@
 <p align="center">
   <a href="https://sqlmate.io">
-    <img src="assets/sqlmate-logo.svg" width="300" alt="SqlMate Logo" />
+    <img src="assets/sqlmate-logo.svg" width="300" alt="SqlMate" />
   </a>
 </p>
 
+<p align="center">
+  A free, open-source database client for macOS and Windows.<br />
+  PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, Redis, Valkey and MongoDB, with read-only previews for SQL Server and ClickHouse.
+</p>
+
+<p align="center">
+  <a href="https://sqlmate.io/download/"><b>Download</b></a> ·
+  <a href="https://sqlmate.io">Website</a> ·
+  <a href="https://sqlmate.io/release-notes/">Release notes</a> ·
+  <a href="https://github.com/Nitish27/sqlMate/issues">Report a bug</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/main-window-dark.webp" />
+    <img src="assets/screenshots/main-window-light.webp" width="880" alt="SqlMate showing the orders table of a staging database, with three edited totals waiting as pending changes. The footer lists the exact UPDATE statements that will run on Commit." />
+  </picture>
+</p>
+
+## Download
+
+- **macOS**, for Apple Silicon and Intel Macs: the `.dmg` is signed and notarized by Apple.
+- **Windows** (64-bit): an `.exe` installer or an `.msi`. They aren't code-signed yet, so Windows SmartScreen may warn before installing; choose **More info**, then **Run anyway**.
+- **Linux**: not yet. Follow [#84](https://github.com/Nitish27/sqlMate/issues/84).
+
+Get them from [sqlmate.io/download](https://sqlmate.io/download/) or [GitHub Releases](https://github.com/Nitish27/sqlMate/releases/latest). SqlMate checks GitHub Releases for a newer version after it starts. Updates are signed, and you choose when to install them.
+
 ## Screenshots
 
-<p align="center">
-  <img src="assets/main_interface.png" width="800" style="max-width: 100%; height: auto;" alt="Main Interface" />
-  <br />
-  <em>The modern, clean workspace in SqlMate</em>
-</p>
-
-<p align="center">
-  <img src="assets/welcome_screen.png" width="400" style="max-width: 100%; height: auto;" alt="Welcome Screen" />
-  <img src="assets/connection_modal.png" width="400" style="max-width: 100%; height: auto;" alt="Connection Management" />
-  <br />
-  <em>Welcome screen and connection management</em>
-</p>
-
-<p align="center">
-  <img src="assets/ai-image.png" width="800" style="max-width: 100%; height: auto;" alt="AI provider preferences with API key setup and connection test" />
-  <br />
-  <em>Connect your own AI provider, then test it before use</em>
-</p>
-
-> [!TIP]
-> **Capturing High-Quality Screenshots**: To avoid blurriness, capture screenshots on a Retina display (MacBooks) using `Cmd + Shift + 4`, then `Space` to select the window. This saves a high-DPI image. The README is configured to display these at half-width for maximum sharpness.
+<table>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/confirm-prompt-dark.webp" /><img src="assets/screenshots/confirm-prompt-light.webp" alt="SqlMate asking for confirmation before an UPDATE runs on a production database, showing the connection and the statement." /></picture><br /><sub>Writes ask first, showing the connection and the exact statement.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/structure-editor-dark.webp" /><img src="assets/screenshots/structure-editor-light.webp" alt="The structure of a bikes table with a new warranty_until column. The footer shows the ALTER TABLE statement waiting to be applied." /></picture><br /><sub>Structure changes wait in a footer that shows the SQL.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/mongodb-document-dark.webp" /><img src="assets/screenshots/mongodb-document-light.webp" alt="A bike document in tree view, with its colour changed. The footer shows the exact updateOne that will run." /></picture><br /><sub>MongoDB edits show the exact update before it runs.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/redis-keys-dark.webp" /><img src="assets/screenshots/redis-keys-light.webp" alt="The keys of a Redis database: carts and sessions with expiry times, a stream, a set and a sorted set. A stream is open, showing its entries." /></picture><br /><sub>Redis keys, found with SCAN, and their values.</sub></td>
+  </tr>
+</table>
 
 ## Features
 
 - **Multi-Database Support**: Connect to PostgreSQL, MySQL, SQLite, local DuckDB files, Microsoft SQL Server, ClickHouse, Redis or Valkey, and MongoDB.
+- **Connection-Aware Write Protection**: New writable connections default to **Confirm queries & writes**. Review the target and SQL before execution. **Read-only** allows one read-only `SELECT` at a time and blocks row edits and other writes; use a read-only database account for stronger protection. **No confirmation** runs operations without an approval prompt.
 - **Redis and Valkey**: Browse the keys of each database with filters by pattern and type, view and edit strings, hashes, lists, sets, and sorted sets, view streams, and run commands in a console. Changes follow the connection's safety setting. See [Redis](#redis).
 - **MongoDB**: Browse databases and collections, page through documents in grid, JSON, or tree views, edit them with a review of the exact update and a check that nobody changed them first, run shell statements in a console, and export to JSON or CSV. Works with MongoDB 4.4 and later, including replica sets, sharded clusters, and Atlas. See [MongoDB](#mongodb).
 - **ClickHouse (read-only preview)**: Use verified HTTPS to browse tables and views, inspect columns, page through rows, and run bounded SELECT queries. Chart and export loaded query results using the existing result tools.
@@ -39,27 +56,25 @@
 - **Table Structure Editor**: Create tables and change their columns, primary key, indexes, and foreign keys from the **Structure** view, on PostgreSQL, MySQL, MariaDB, SQLite, and DuckDB. Changes wait in a footer that shows the exact SQL; nothing runs until you apply it. See [Editing Table Structure](#editing-table-structure).
 - **Transactions per Tab**: Each query tab keeps its own database session on PostgreSQL, MySQL, MariaDB, SQLite, and DuckDB. `BEGIN`, `COMMIT`, `ROLLBACK`, temporary tables, and session settings work as they do in the database's own client. An open transaction is marked on the tab, with **Commit** and **Roll back** in the editor.
 - **AI Assistant**: Generate, explain, and fix SQL with your own Gemini, Groq, Claude, or OpenAI API key. Review the outbound request and proposed SQL before use.
-- **Modern Sidebar Experience**:
+- **Sidebar**:
   - **Items**: Explore your databases, schemas, and tables.
   - **Queries**: Manage your saved SQL scripts.
   - **History**: A persistent, searchable log of all executed queries, grouped by date.
-- **Advanced Query History**:
+- **Query History**:
   - **Automatic Tracking**: Every query executed (manually or via table browsing) is recorded.
   - **Date Grouping**: Queries are logically grouped by day with collapsible sections.
   - **Search & Filter**: Quickly find past queries using the integrated search.
-  - **Replay**: Instant replay of any historical query into a new editor tab.
+  - **Replay**: Open any past query in a new editor tab.
 - **Unified Quick Open**: Press `Cmd+P` on macOS or `Ctrl+P` on Windows to find open connections, databases, tables, tabs, saved SQL, and recent history. Opening a query fills an editor for review; it never runs automatically.
 - **Persistence**: Your connection settings and query history are saved on this computer. Query history is encrypted with a key in the OS keychain; you can pause it or clear it at any time.
 - **Bulk Connection Import**: On the welcome screen, paste up to 100 PostgreSQL, MySQL, MariaDB, Redis, or MongoDB URLs (one per line), including `mongodb+srv://` URLs. Preview new profiles and skipped lines before saving. Passwords are discarded and nothing connects automatically. Imported profiles verify the server identity by default; use `sslmode` to specify a different TLS mode.
 - **Unsaved SQL Protection**: Modified query tabs show a dot and offer to save a library copy before closing. Use `Cmd/Ctrl+W` to close the active tab and `Cmd/Ctrl+Shift+T` to reopen a recently closed tab in the current database during the same session.
 - **Connection Removal Review**: Deleting a saved connection requires confirmation and review of unsaved SQL. It removes the profile and stored credentials, not the database or local database file.
 - **SSH Host Verification**: SqlMate checks the server's host key before it sends SSH credentials. Keys already in `~/.ssh/known_hosts` are trusted without asking; a new server takes one click. A changed key blocks the connection until your administrator confirms it.
-- **Native Performance**: Leverages Rust for backend operations and Tauri for a smooth desktop experience.
 - **Sensitive Data Guard**: Likely secret columns are masked in table and query results. Hold the eye control to reveal one value, or use a column's eye toggle to correct a classification or mask an alias. Raw copying and potentially sensitive table exports require confirmation.
 - **Export Query Results**: Use **Export Results** in the SQL result pane to save selected or all loaded rows as CSV or JSON without rerunning the query. The dialog flags capped results, and files redact likely-sensitive and manually masked columns even if revealed in the grid. Exports are limited to 32 MiB per file.
 - **Query Result Charts**: Open **Chart** in the SQL result pane to plot a numeric column as bars or a line. Choose an X label or use row numbers. Charts use the first 200 loaded rows in result order, skip nonnumeric values, and exclude sensitive and manually masked columns. No query is rerun.
 - **Cell Value Inspector**: Press `Space` on a focused table or query-result cell, or choose **Inspect value** from its context menu, to read the full value and explore searchable JSON. Large or deeply nested values remain available as raw text. Sensitive values stay hidden by default; persistent reveal and raw copying require separate confirmations.
-- **Connection-Aware Write Protection**: New writable connections default to **Confirm queries & writes**. Review the target and SQL before execution. **Read-only** allows one read-only `SELECT` at a time and blocks row edits and other writes; use a read-only database account for stronger protection. **No confirmation** runs operations without an approval prompt.
 - **Query Plan Inspector**: Explain the selected or cursor `SELECT` without executing it. Inspect estimated plan steps or raw output for PostgreSQL, MySQL/MariaDB, SQLite, and DuckDB. `EXPLAIN ANALYZE` is intentionally unavailable.
 - **Foreign-Key Navigation**: Follow declared references from table cells into a separate, browse-only filtered tab, then return to the source. Composite keys are supported; masked source values must be revealed before following.
 - **Schema-Aware PostgreSQL Browsing**: The sidebar shows one schema at a time, picked at its bottom (`public` first, or **All schemas**), and remembers the choice per connection. Search still finds `schema.table` in every schema. Same-named tables stay distinct in tabs, relationships, metadata, edits, and exports. SQL Server and DuckDB work the same way.
@@ -68,13 +83,22 @@
 - **Read-Only Data Compare**: Compare up to 200 primary-key-ordered rows per side across open same-engine connections. For a single-column integer primary key, set an inclusive lower bound, upper bound, or both to compare a specific range. Incomplete samples are marked as unchecked, and sensitive values stay masked.
 - **Relationship Map**: Explore a table's declared foreign-key links to nearby tables in a read-only, pannable diagram. Follow a linked table without loading database rows into the map.
 
-## Getting Started
+## Privacy
+
+SqlMate needs no account. This is what leaves your computer:
+
+- **Database traffic** goes straight from your computer to your databases, never through a SqlMate server.
+- **Update checks** ask GitHub Releases whether there is a newer version.
+- **Usage data**: when SqlMate starts, and every three minutes while it's open, it sends a random installation ID, the app version, your operating system and how SqlMate was installed to SqlMate's own server, whose code is in [sqlMate-telemetry](https://github.com/Nitish27/sqlMate-telemetry). It never sends database contents, queries, hostnames or credentials. From version 0.24.2 you can turn it off in **Preferences > Privacy**, or by setting `DO_NOT_TRACK=1` in the environment or in the per-user `.env` described under [AI Assistant](#ai-assistant).
+- **AI requests** go only to the provider you chose, only when you use the assistant, and only after you have seen the request.
+
+## Build from source
 
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/)
 - [Rust](https://www.rust-lang.org/)
-- [Tauri Dependencies](https://tauri.app/v1/guides/getting-started/prerequisites)
+- [Tauri prerequisites](https://tauri.app/start/prerequisites/)
 
 ### Installation
 
@@ -93,6 +117,8 @@
    ```bash
    npm run tauri dev
    ```
+
+## Using SqlMate
 
 ### SSH Connections
 
