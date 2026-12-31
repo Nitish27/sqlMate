@@ -3,8 +3,9 @@
 This project ships Windows installers for SqlMate (Tauri v2) as an **NSIS `.exe`** and a **WiX `.msi`**, built in CI on GitHub Actions and attached to the same GitHub release as the macOS build.
 
 The current Windows build is **unsigned**. It works, but Windows SmartScreen shows an
-"unknown publisher" warning on first run (users click **More info → Run anyway**). See
-[Code signing](#code-signing-optional-deferred) below to remove that warning later.
+"unknown publisher" warning on first run (users click **More info → Run anyway**). The release
+workflow is ready to sign through the SignPath Foundation and starts as soon as the SignPath
+settings exist: see [Code signing](#code-signing-signpath-foundation).
 
 ## What gets built
 
@@ -24,24 +25,44 @@ The repo includes [`.github/workflows/release-windows.yml`](../.github/workflows
 
 It:
 
-- runs on tag pushes like `v0.4.1` (and `workflow_dispatch`)
+- runs on tag pushes like `v0.4.1`, and by hand (`workflow_dispatch`), where the `publish`
+  input decides whether it uploads anything (see [Test runs](#test-runs))
+- checks that the tag matches the version in `src-tauri/tauri.conf.json`
 - builds on a pinned `windows-2025` runner (see note below)
 - installs Node (LTS) + the Rust version in `rust-toolchain.toml`, with a Rust build cache
 - installs NASM (see [native build notes](#native-build-notes))
-- builds and bundles the NSIS `.exe` and MSI via `tauri-apps/tauri-action`
-- creates signed updater artifacts and `latest.json`
-- uploads both installers to the GitHub release **draft** for that tag
 
-The workflow uses the repository secrets described in [In-app updates](updates.md):
-`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Windows
-Authenticode signing is separate and remains optional.
+Then it works in four steps, because each signature has to be made over the final bytes of
+what it signs:
+
+1. **The app.** `npx tauri build --no-bundle` builds `src-tauri/target/release/sqlmate-db.exe`
+   on its own. When signing is on, SignPath signs it here.
+2. **The installers.** `npx tauri bundle --bundles nsis,msi --no-sign` packs the NSIS `.exe`
+   and the MSI around that app. `--no-sign` also skips the updater signatures, because step 3
+   changes the installers' bytes.
+3. **The installers' signatures.** When signing is on, SignPath signs both installers in one
+   request, and the workflow checks all three files with `Get-AuthenticodeSignature`.
+4. **The updater signatures.** `npx tauri signer sign` writes a `.sig` next to each installer,
+   and [`scripts/verify-updater-signature.mjs`](../scripts/verify-updater-signature.mjs) checks
+   each one against the public key in `tauri.conf.json`. The app refuses an update whose
+   signature doesn't match the file it downloaded.
+
+Finally it uploads both installers and their `.sig` files to the GitHub release **draft**
+for that tag, and adds the Windows entries to the draft's `latest.json` with
+[`scripts/windows-updater-json.mjs`](../scripts/windows-updater-json.mjs). Entries that
+`release-macos.yml` already wrote are kept.
+
+The updater signatures use the repository secrets described in [In-app updates](updates.md):
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Windows code signing
+has its own settings, below. `tauri-apps/tauri-action` is used only by `release-macos.yml`.
 
 ### One release, both platforms
 
-`release-windows.yml` and `release-macos.yml` use the **same** `tagName` (`v__VERSION__`)
-and `releaseName` (`SqlMate v__VERSION__`). `tauri-action` finds the existing release draft
-for that tag and appends its assets, so a single `v*` tag produces **one** draft release
-containing the macOS `.dmg`/`.app` **and** the Windows `.exe`/`.msi`.
+Both workflows put their files in one draft release per tag, named `SqlMate v<version>`.
+On macOS, `tauri-action` finds the draft for the tag or creates it. On Windows, the
+"Upload to the release draft" step does the same with `gh`, and refuses to change a release
+that is already published. So a single `v*` tag produces **one** draft release containing the
+macOS `.dmg`/`.app` **and** the Windows `.exe`/`.msi`, with one `latest.json` for both.
 
 Because both workflows trigger on the same tag push, they share a **`concurrency` lane**:
 
@@ -106,42 +127,119 @@ Output lands in:
 > The first build is slow — it compiles DuckDB and SQLite from source and the full `sqlx` stack.
 > Subsequent builds are cached.
 
-## Code signing (optional, deferred)
+## Code signing (SignPath Foundation)
 
-Unsigned installers trigger a SmartScreen "unknown publisher" warning. Two paths to sign:
+Windows code signing is free for open-source projects through the
+[SignPath Foundation](https://signpath.org). The certificate is issued to SignPath Foundation,
+so Windows names **SignPath Foundation** as the publisher, not SqlMate. SignPath has to accept
+the project first ([signpath.org/apply](https://signpath.org/apply)). Until its settings exist
+in GitHub, the signing steps are skipped and the installers ship unsigned.
 
-### Azure Artifact Signing (recommended; formerly Trusted Signing)
+### What gets signed
 
-A cloud signing service, about $10 a month, with no physical token. The release workflow is ready
-for it and starts signing as soon as the settings below exist. Until then it builds unsigned.
+- `sqlmate-db.exe`, the app itself. SignPath can sign the files inside an MSI but not inside
+  an NSIS installer, so the app is signed on its own before the installers are built around
+  it. Both installers then contain the signed app.
+- `SqlMate_<version>_x64-setup.exe` and `SqlMate_<version>_x64_en-US.msi`.
 
-1. Create an Artifact Signing account in Azure, pass the identity validation, and create a
-   certificate profile of type *Public Trust*. Microsoft's guide:
-   <https://learn.microsoft.com/azure/trusted-signing/quickstart>
-2. Create an App Registration with a client secret, and give it the *Certificate Profile Signer*
-   role on that account.
-3. In GitHub, under **Settings → Secrets and variables → Actions**, add these **variables**:
-   `AZURE_SIGNING_ENDPOINT` (for example `https://weu.codesigning.azure.net`),
-   `AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE`.
-4. In the same place, add these **secrets**: `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` and
-   `AZURE_TENANT_ID`.
-5. Run the `release-windows` workflow by hand once, and check the installer's
-   **Properties → Digital Signatures** tab before the next release.
+Not signed yet: the uninstaller inside the NSIS installer. Tauri can only sign it while it
+builds the installer, and that happens before SignPath sees anything.
 
-SmartScreen may still warn about a newly signed app until it has built up a reputation.
+### Two approvals per release
 
-### Classic signtool with a PFX certificate
+Each release sends two signing requests to SignPath: `app` in step 1, then `installers` in
+step 3. Each waits up to two hours for approval on signpath.io, and the job waits with it.
+Approve the first. The second arrives about a minute later, once the installers are built
+around the signed app.
 
-Buy an OV or EV code-signing certificate, export it as a password-protected `.p12`/`.pfx`,
-base64-encode it, and add:
+If a request is denied or times out, the job fails before anything is uploaded, so the draft
+is unchanged. Start a new run on the same tag:
 
-- `WINDOWS_CERTIFICATE` — base64 of the `.pfx`
-- `WINDOWS_CERTIFICATE_PASSWORD` — its export password
+```bash
+gh workflow run release-windows.yml --ref v<version> -f publish=true
+```
 
-then set `bundle.windows.certificateThumbprint` and `timestampUrl` in `tauri.conf.json`.
-An OV certificate still shows the warning until download reputation accrues; EV does not.
+Re-running the failed job works too, unless the SignPath policy refuses re-runs.
 
-Tauri's Windows signing guide: <https://v2.tauri.app/distribute/sign/windows/>
+### Settings
+
+In SignPath, the project needs:
+
+- the GitHub.com trusted build system linked to it
+- a release-signing policy with approval on
+- GitHub-hosted runners only (`runners.require_github_hosted`), which SignPath requires for
+  open-source projects
+- two artifact configurations, with the slugs `app` and `installers`:
+
+```xml
+<!-- app -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="sqlmate-db.exe" product-name="SqlMate" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
+```
+
+```xml
+<!-- installers -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="SqlMate_*_x64-setup.exe" product-name="SqlMate" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <msi-file path="SqlMate_*_x64_en-US.msi">
+      <authenticode-sign />
+    </msi-file>
+  </zip-file>
+</artifact-configuration>
+```
+
+The product name and version in these rules must match the files. The workflow's
+"Show the version details" step prints them for the app and the NSIS installer.
+
+In GitHub, under **Settings → Secrets and variables → Actions**:
+
+- the **secret** `SIGNPATH_API_TOKEN`: the API token of a SignPath user who can submit
+  signing requests for the project
+- the **variables** `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and
+  `SIGNPATH_SIGNING_POLICY_SLUG`
+
+Signing turns on when `SIGNPATH_PROJECT_SLUG` is set. Set all four together: with only some
+of them, the signing steps run and fail. The workflow's `actions: read` permission is what
+lets SignPath fetch the files to sign from the run's artifacts.
+
+### Test runs
+
+Start the workflow by hand with `publish` off:
+
+```bash
+gh workflow run release-windows.yml --ref <branch> -f publish=false
+```
+
+It builds, and signs when signing is on, exactly as a release would, but touches no release.
+The installers and their `.sig` files are kept as the run's `windows-installers` artifact.
+To check the updater signatures on a Mac:
+
+```bash
+gh run download <run-id> -n windows-installers -D <dir>
+node scripts/verify-updater-signature.mjs <dir>/nsis/SqlMate_<version>_x64-setup.exe <dir>/msi/SqlMate_<version>_x64_en-US.msi
+```
+
+With signing on, the "Check the Windows signatures" step must show `Valid` for all three
+files. On Windows, the installer's **Properties → Digital Signatures** tab shows the same.
+
+### SmartScreen
+
+No certificate, EV included, removes the SmartScreen warning at once; it fades as people
+download the signed files.
 
 ## Configuring the AI (text-to-SQL) key
 
@@ -183,8 +281,11 @@ with contents:
    git push origin v0.4.1
    ```
 
-4. Wait for **both** `release-windows` and `release-macos` workflows to finish.
-5. Open the draft GitHub release — it should contain the `.exe`, `.msi`, `.dmg`, and `.app`.
-6. Download the `.exe` and test it on a clean Windows machine (expect the SmartScreen
-   click-through until signing is added).
+4. Wait for **both** `release-windows` and `release-macos` workflows to finish. Once signing
+   is on, approve the two SignPath requests on signpath.io while `release-windows` runs (see
+   [Two approvals per release](#two-approvals-per-release)).
+5. Open the draft GitHub release — it should contain the `.exe`, `.msi`, `.dmg`, and `.app`,
+   their `.sig` files and one `latest.json`.
+6. Download the `.exe` and test it on a clean Windows machine. No certificate, EV included,
+   removes the SmartScreen warning at once; it fades as people download the signed files.
 7. Publish the release.
