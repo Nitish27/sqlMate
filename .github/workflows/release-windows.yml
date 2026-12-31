@@ -2,12 +2,19 @@ name: release-windows
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Upload to the release draft. Leave it off for a test run: the installers are then kept as this run's artifacts."
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
 
 permissions:
   contents: write
+  # SignPath fetches the files to sign from this run's artifacts, using GITHUB_TOKEN.
+  actions: read
 
 # Shared release lane with release-macos.yml so the two release workflows never run
 # concurrently on the same tag. This prevents the tauri-action duplicate-draft race
@@ -28,6 +35,10 @@ jobs:
     # migrate again (VS 2026) during 2026; pinning avoids the toolchain changing under us.
     # `windows-latest` would also work today if you prefer to track the moving alias.
     runs-on: windows-2025
+    env:
+      # Signing starts once the SignPath project exists: see "Code signing" in docs/windows-distribution.md.
+      SIGN: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -65,39 +76,171 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      # Skipped until the Azure account exists: see "Code signing" in docs/windows-distribution.md.
-      - name: Set up Authenticode signing
-        if: vars.AZURE_SIGNING_ACCOUNT != ''
-        shell: pwsh
-        env:
-          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          PROFILE_NAME: ${{ vars.AZURE_SIGNING_PROFILE }}
+      - name: Read the version
+        shell: bash
         run: |
-          cargo install artifact-signing-cli --locked --version 0.12.0
-          $sign = "artifact-signing-cli -e $env:ENDPOINT -a $env:ACCOUNT -c $env:PROFILE_NAME -d SqlMate %1"
-          @{ bundle = @{ windows = @{ signCommand = $sign } } } | ConvertTo-Json -Depth 5 | Set-Content signing.json
-          "SIGNING_ARGS=--config $((Resolve-Path signing.json).Path -replace '\\', '/')" >> $env:GITHUB_ENV
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in tauri.conf.json"
+            exit 1
+          fi
+          {
+            echo "VERSION=$version"
+            echo "APP=src-tauri/target/release/sqlmate-db.exe"
+            echo "NSIS=src-tauri/target/release/bundle/nsis/SqlMate_${version}_x64-setup.exe"
+            echo "MSI=src-tauri/target/release/bundle/msi/SqlMate_${version}_x64_en-US.msi"
+          } >> "$GITHUB_ENV"
 
-      # Builds the NSIS (.exe) and MSI installers, updater signatures, and latest.json,
-      # then uploads them into the SAME draft
-      # release (tag v__VERSION__ / "SqlMate v__VERSION__") that release-macos.yml creates.
-      # tauri-action finds the existing draft by tag and appends the Windows assets.
-      - name: Build and upload Windows installers
-        uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      # 1. The app on its own. It is signed before the installers are built, because SignPath
+      #    can sign inside an MSI but not inside the NSIS installer.
+      - name: Build the app
+        run: npx tauri build --no-bundle
+
+      - name: Upload the app for signing
+        id: unsigned-app
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          tagName: v__VERSION__
-          releaseName: SqlMate v__VERSION__
-          releaseBody: Windows installers and signed updater artifacts for SqlMate.
-          releaseDraft: true
-          prerelease: false
-          uploadUpdaterJson: true
-          updaterJsonPreferNsis: true
-          args: --bundles nsis,msi ${{ env.SIGNING_ARGS }}
+          name: unsigned-app
+          path: ${{ env.APP }}
+          if-no-files-found: error
+
+      - name: Sign the app (approve the request on signpath.io)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signing/signed-app
+          parameters: |
+            version: ${{ toJSON(env.VERSION) }}
+
+      - name: Use the signed app
+        if: env.SIGN == 'true'
+        shell: bash
+        run: cp signing/signed-app/sqlmate-db.exe "$APP"
+
+      # 2. The installers, around the app. --no-sign: no Authenticode here, and no updater
+      #    signatures yet, because signing the installers in step 3 changes their bytes.
+      - name: Build the installers
+        run: npx tauri bundle --bundles nsis,msi --no-sign
+
+      # 3. Both installers in one signing request.
+      - name: Collect the installers for signing
+        if: env.SIGN == 'true'
+        shell: bash
+        run: mkdir -p signing/unsigned-installers && cp "$NSIS" "$MSI" signing/unsigned-installers/
+
+      - name: Upload the installers for signing
+        id: unsigned-installers
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installers
+          path: signing/unsigned-installers/
+          if-no-files-found: error
+
+      - name: Sign the installers (approve the request on signpath.io)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: installers
+          github-artifact-id: ${{ steps.unsigned-installers.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signing/signed-installers
+          parameters: |
+            version: ${{ toJSON(env.VERSION) }}
+
+      - name: Use the signed installers
+        if: env.SIGN == 'true'
+        shell: bash
+        run: |
+          cp "signing/signed-installers/$(basename "$NSIS")" "$NSIS"
+          cp "signing/signed-installers/$(basename "$MSI")" "$MSI"
+
+      - name: Check the Windows signatures
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($file in @($env:APP, $env:NSIS, $env:MSI)) {
+            $signature = Get-AuthenticodeSignature $file
+            "{0}  {1}  {2}" -f $signature.Status, $signature.SignerCertificate.Subject, $file
+            if ($signature.Status -ne 'Valid') { $failed = $true }
+          }
+          if ($failed) { exit 1 }
+
+      # What SignPath's file rules match on (product name and version), for its artifact configurations.
+      - name: Show the version details
+        shell: pwsh
+        run: |
+          foreach ($file in @($env:APP, $env:NSIS)) {
+            $info = (Get-Item $file).VersionInfo
+            "{0}: ProductName='{1}' ProductVersion='{2}' FileVersion='{3}' CompanyName='{4}'" -f $file, $info.ProductName, $info.ProductVersion, $info.FileVersion, $info.CompanyName
+          }
+
+      # 4. Updater signatures last, from the final bytes: the app refuses an update whose
+      #    signature does not match the file it downloaded.
+      - name: Make the updater signatures
+        shell: bash
+        env:
+          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npx tauri signer sign "$NSIS"
+          npx tauri signer sign "$MSI"
+          node scripts/verify-updater-signature.mjs "$NSIS" "$MSI"
+
+      - name: Keep the installers (test run)
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            ${{ env.NSIS }}
+            ${{ env.NSIS }}.sig
+            ${{ env.MSI }}
+            ${{ env.MSI }}.sig
+          if-no-files-found: error
+
+      # The first of release-windows and release-macos to run creates the draft; the other adds to it.
+      - name: Upload to the release draft
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          repo="$GITHUB_REPOSITORY"
+          id=$(gh api "repos/$repo/releases?per_page=100" --jq "map(select(.tag_name == \"$tag\"))[0].id // empty")
+          if [ -z "$id" ]; then
+            id=$(gh api -X POST "repos/$repo/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+              -f name="SqlMate $tag" -f body="Windows installers and signed updater artifacts for SqlMate." \
+              -F draft=true -F prerelease=false --jq .id)
+          fi
+          if [ "$(gh api "repos/$repo/releases/$id" --jq .draft)" != "true" ]; then
+            echo "::error::$tag is already published. Not changing it."
+            exit 1
+          fi
+          gh release upload "$tag" "$NSIS" "$NSIS.sig" "$MSI" "$MSI.sig" --clobber
+          mkdir -p signing
+          gh api "repos/$repo/releases/$id" > signing/release.json
+          existing=-
+          if gh api "repos/$repo/releases/$id" --jq '.assets[].name' | grep -qx latest.json; then
+            gh release download "$tag" -p latest.json -O signing/draft-latest.json --clobber
+            existing=signing/draft-latest.json
+          fi
+          node scripts/windows-updater-json.mjs signing/release.json "$existing" "$NSIS" "$MSI" signing/latest.json
+          gh release upload "$tag" signing/latest.json --clobber
