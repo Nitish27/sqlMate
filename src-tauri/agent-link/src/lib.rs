@@ -3,3 +3,4 @@
 //! quickly on every platform, Windows included.
 pub mod handshake;
 pub mod paths;
+pub mod transport;
