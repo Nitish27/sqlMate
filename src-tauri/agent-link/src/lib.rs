@@ -2,5 +2,6 @@
 //! and carries the client's messages. Nothing here knows MCP or Tauri, so it builds and tests
 //! quickly on every platform, Windows included.
 pub mod handshake;
+pub mod helper;
 pub mod paths;
 pub mod transport;

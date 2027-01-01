@@ -60,3 +60,4 @@ sqlparser = { version = "=0.53.0", features = ["visitor"] }
 reqwest = { version = "0.12", features = ["json"] }
 dotenvy = "0.15"
 dirs = "5.0"
+sqlmate-agent-link = { path = "agent-link" }
