@@ -56,8 +56,9 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      # --workspace: also the agent-link crate (the MCP helper's socket and handshake).
       - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
       # The MongoDB servers start only for their own tests. With all eight mongod running, the
       # runner was slow enough that the SSH tunnel test missed its 5 s wait for new pool connections.
@@ -80,3 +81,36 @@ jobs:
       - name: Stop disposable databases
         if: always()
         run: docker compose -f smoke/compose.yml down
+
+  # The MCP helper's pipe and handshake on Windows, and a check that a program without a console
+  # (as the release app is) still answers over the pipes AI clients give it. It builds only the
+  # small agent-link crate, so it takes minutes, not the app's full build.
+  agent-link-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      # Keep in line with rust-toolchain.toml and the release workflows.
+      - name: Install Rust 1.100.1
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Test agent-link
+        run: cargo test --manifest-path src-tauri/Cargo.toml -p sqlmate-agent-link
+
+      - name: Build the stdio check
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml -p sqlmate-agent-link --bin stdio_check
+
+      - name: Answer over pipes without a console
+        run: node scripts/agent-stdio-check.mjs src-tauri/target/release/stdio_check.exe
