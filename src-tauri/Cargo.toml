@@ -1,3 +1,8 @@
+# The MCP helper's socket and handshake live in their own small crate, so they build and test
+# quickly on Windows too.
+[workspace]
+members = ["agent-link"]
+
 [package]
 name = "sqlmate-db"
 version = "0.24.2"
